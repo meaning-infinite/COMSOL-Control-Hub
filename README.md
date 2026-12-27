@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v3.2.1" src="https://img.shields.io/badge/version-v3.2.1-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v3.3.0" src="https://img.shields.io/badge/version-v3.3.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -18,9 +18,9 @@
   <a href="docs/API.md">命令行参考</a>
 </p>
 
-![设备列表。光子实验室 01 是计算目标，光标停在 02。](assets/terminal-devices.png)
+![工作区。已选择两个模型、一份配方，CPU 组为自动。](assets/desktop-workspace-v3.3.png)
 
-<p align="center"><sub>绿色勾选标记当前提交目标，蓝色箭头标记光标位置。图中设备、版本、延迟和进度均为模拟示例。</sub></p>
+<p align="center"><sub>绿色勾选标记已选项，蓝色箭头标记光标。图中模型与 CPU 数据为模拟示例。</sub></p>
 
 ## 第一次运行
 
@@ -28,6 +28,8 @@
 2. 双击工具文件夹里的 **`run.bat`**。按 `M` 切换「求解并导出」「仅求解」「仅导出」。
 3. 用 `↑` `↓` 或 `W` `S` 移动，空格多选。按 `Tab` 切换模型、配方和 CPU 组。仅求解会跳过配方。
 4. 在任意分区按 **`Enter`** 提交并查看进度。要接着建下一批，按 **`Ctrl+Enter`** 提交并留在工作区。
+
+桌面窗口可点击底栏操作，按 **F1** 查看当前页面的操作和键位。鼠标悬停可查看模型或配方全名。
 
 提交成功后，已选模型会清空，配方和 CPU 组保留。
 

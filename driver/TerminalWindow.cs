@@ -31,7 +31,7 @@ namespace ComsolCli
             return new Size(width,height);
         }
 
-        sealed class Window : Form
+        sealed partial class Window : Form
         {
             readonly Terminal ui;
             readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
@@ -51,8 +51,8 @@ namespace ComsolCli
                     ui=owner;
                     BorderStyle=BorderStyle.None;
                     ImeMode=ImeMode.On;
-                    BackColor=Color.FromArgb(26,38,54);
-                    ForeColor=Color.FromArgb(227,235,246);
+                    BackColor=Grid.Background;
+                    ForeColor=Grid.Foreground;
                     Visible=false;
                     ShortcutsEnabled=true;
                 }
@@ -111,7 +111,7 @@ namespace ComsolCli
                 ImeMode = ImeMode.Disable;
                 editor=new NameEditor(ui);
                 Controls.Add(editor);
-                BackColor = Color.FromArgb(13,18,26);
+                BackColor = Grid.Background;
                 KeyPreview = true;
                 DoubleBuffered = true;
                 // Let Windows maximize inside this monitor's work area, including
@@ -219,14 +219,29 @@ namespace ComsolCli
                 Rectangle changed;
                 using (var g = Graphics.FromImage(image)) changed = grid.PaintFrame(ui,g,cols,rows,ref lines);
                 SyncEditor();
-                if (!changed.IsEmpty) { changed.Offset(offsetX,offsetY); Invalidate(changed); Update(); }
+                if (!changed.IsEmpty) {
+                    if(changed.IntersectsWith(hover)) HoverButton(null);
+                    if(actionMenu.Visible && changed.Contains(0,ui.badgeY*grid.CellHeight)) actionMenu.Close();
+                    changed.Offset(offsetX,offsetY);
+                    Invalidate(changed);
+                    Update();
+                }
             }
             protected override void OnPaint(PaintEventArgs e) {
                 if (image != null) e.Graphics.DrawImageUnscaled(image,offsetX,offsetY);
+                if(!hover.IsEmpty) {
+                    using(var pen=new Pen(Grid.Foreground))
+                        e.Graphics.DrawRectangle(pen,offsetX+hover.X,offsetY+hover.Y,hover.Width-1,hover.Height-1);
+                }
             }
             protected override bool IsInputKey(Keys keyData) { return true; }
             protected override void OnKeyDown(KeyEventArgs e) {
                 if (e.Alt) { base.OnKeyDown(e); return; }
+                if(e.KeyCode==Keys.F1) {
+                    e.Handled=e.SuppressKeyPress=true;
+                    ShowActions();
+                    return;
+                }
                 if (e.KeyCode == Keys.F11) {
                     e.Handled = e.SuppressKeyPress = true;
                     WindowState = WindowState == FormWindowState.Maximized
@@ -248,6 +263,11 @@ namespace ComsolCli
             }
             void PointInput(MouseEventArgs e, bool wheel) {
                 if (e.X < offsetX || e.Y < offsetY) return;
+                if(!wheel) {
+                    if(e.Clicks>1) return;
+                    var action=grid.Hit(new Point(e.X-offsetX,e.Y-offsetY));
+                    if(action!=null) { Dispatch(action); return; }
+                }
                 var input = new Input { Type=2, Repeat=1, MouseX=(short)((e.X-offsetX)/grid.CellWidth),
                     MouseY=(short)((e.Y-offsetY)/grid.CellHeight) };
                 if (wheel) { input.Control = 4; input.Wheel = (short)e.Delta; }
@@ -263,6 +283,8 @@ namespace ComsolCli
             }
             protected override void Dispose(bool disposing) {
                 if (disposing) {
+                    details.Dispose();
+                    actionMenu.Dispose();
                     timer.Dispose();
                     if (appIcon != null) appIcon.Dispose();
                     if (editorFont != null) editorFont.Dispose();

@@ -762,7 +762,16 @@ namespace ComsolCli
                 campusCount>0&&campusCount<linkActions.Length&&h-linkY>=cards+6;
             if(routeGrid){
                 linkY+=3;linkStep=h-linkY>=cards*2+3?2:1;linkTop=0;linkCount=linkActions.Length;
-                while(lines.Count<linkY+cards*linkStep)lines.Add("");
+                // Desktop invalidation compares frame rows. Include both columns and
+                // their focus state even though the cards are drawn independently.
+                while(lines.Count<linkY)lines.Add("");
+                for(int row=0;row<cards;row++){
+                    int right=campusCount+row;
+                    string a=row<campusCount?(row==linkChoice?Cursor:Panel)+linkActions[row]:"";
+                    string b=right<linkActions.Length?(right==linkChoice?Cursor:Panel)+linkActions[right]:"";
+                    lines.Add(a+Base+b);
+                    if(linkStep==2)lines.Add("");
+                }
                 return;
             }
             for(int i=linkTop;i<linkTop+linkCount;i++){

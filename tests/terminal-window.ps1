@@ -185,6 +185,20 @@ try {
         }
         $ui.Key('Escape',0,$false,$false)
         Write-Output 'PASS device pointer targets, stale rows, idle and compact layouts, manual transfers'
+        $ui.SetManagedDevice('right')
+        $routes=@('校园  ·  恢复校园直连','校园  ·  复制接收地址','飞连  ·  粘贴计算端线路')
+        $ui.SetLink(1,'已选 · 校园直连','线路测试',$routes,@(),-1,$false,'routes',0)
+        $null=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
+        if (!(Read-GridField routeGrid)) { throw 'Missing two-column route selector' }
+        foreach($move in @('DownArrow','RightArrow','LeftArrow')) {
+            $ui.Key($move,0,$false,$false)
+            $change=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
+            if (!$change.Contains(0,((Read-GridField linkY)*$grid.CellHeight))) { throw "Stale route focus after $move" }
+            $change=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
+            if (!$change.IsEmpty) { throw 'Idle route page repainted' }
+        }
+        $ui.SetManagedDevice('')
+        Write-Output 'PASS route selection repaints both columns only on change'
     } finally { $g.Dispose(); $bitmap.Dispose(); $grid.Dispose() }
     if ([Environment]::UserInteractive) {
         # Construct the real form without showing it or switching focus on the desktop.
@@ -233,6 +247,46 @@ try {
             $ui.Notify('')
             $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Escape)))
             Write-Output 'PASS native text control accepts Chinese input and rejects control characters and overlong names'
+            # Exercise the native overflow menu without displaying it or sending system input.
+            $private=[Reflection.BindingFlags]'Instance,NonPublic'
+            $build=$type.GetMethod('BuildActions',$private)
+            $menu=$type.GetField('actionMenu',$private).GetValue($form)
+            foreach($attempt in 1,2) {
+                if (!$build.Invoke($form,@())) { throw 'Command menu unavailable' }
+                $shortcuts=@($menu.Items | Where-Object Tag | ForEach-Object ShortcutKeyDisplayString)
+                foreach($expected in 'Enter','Ctrl+Enter','N','P','G','M','Ctrl+D','F11') {
+                    if (@($shortcuts -eq $expected).Count -ne 1) { throw "Missing or duplicate $expected" }
+                }
+            }
+            function Invoke-DesktopButton([string]$shortcut,[int]$clicks=1) {
+                $surface=$type.GetField('grid',$private).GetValue($form)
+                $buttons=$surface.GetType().GetField('buttons',$private).GetValue($surface)
+                foreach($button in $buttons) {
+                    $action=$button.GetType()
+                    if ($action.GetField('Shortcut',$private).GetValue($button) -ne $shortcut) { continue }
+                    $bounds=$action.GetField('Bounds',$private).GetValue($button)
+                    $x=$type.GetField('offsetX',$private).GetValue($form)+$bounds.X+2
+                    $y=$type.GetField('offsetY',$private).GetValue($form)+$bounds.Y+2
+                    $event=[Windows.Forms.MouseEventArgs]::new('Left',$clicks,$x,$y,0)
+                    $type.GetMethod('OnMouseDown',$private).Invoke($form,@($event))
+                    return
+                }
+                throw "No visible button $shortcut"
+            }
+            Invoke-DesktopButton Enter 2
+            if ($ui.Next(0)) { throw 'Double click sent an extra command' }
+            for ($step=0; $step -lt 3 -and (Read-GridField workspace).pane -ne 0; $step++) {
+                $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Tab)))
+            }
+            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::R)))
+            if ($build.Invoke($form,@()) -or !(Read-GridField pendingConfirmation)) { throw 'Confirmation bypass' }
+            Invoke-DesktopButton Esc
+            if ((Read-GridField pendingConfirmation) -or $ui.Next(0)) { throw 'Cancel dispatched work' }
+            Invoke-DesktopButton F2
+            if (!(Read-GridField settings)) { throw 'Settings button missed' }
+            Invoke-DesktopButton F2
+            if (Read-GridField settings) { throw 'Settings button did not return' }
+            Write-Output 'PASS command menu, clickable footer, double-click guard and confirmation cancellation'
             $enter = [Windows.Forms.Keys]::Return
             $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new($enter -bor [Windows.Forms.Keys]::Control)))
             $request = $ui.Next(0)
