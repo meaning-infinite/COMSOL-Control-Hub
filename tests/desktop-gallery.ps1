@@ -2,8 +2,8 @@
 # Offline fixtures only. The production renderer draws directly to an offscreen bitmap.
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateRange(640,7680)][int]$Width = 1280,
-    [ValidateRange(480,4320)][int]$Height = 720,
+    [ValidateRange(985,7680)][int]$Width = 1280,
+    [ValidateRange(605,4320)][int]$Height = 720,
     [ValidateRange(96,384)][int]$Dpi = 96
 )
 $ErrorActionPreference = 'Stop'
@@ -14,11 +14,14 @@ $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFrom
 Add-Type -AssemblyName System.Drawing
 Import-CliRuntime -Desktop
 
-function Save-DesktopFrame([string]$Page, [string]$Expected) {
-    $frame = ($ui.Frame($cols,$rows) -replace '\x1b\[[0-9;]+m','') -join ' '
-    if (!$frame.Contains($Expected)) { throw "Unexpected page for $Page, missing $Expected" }
-    $path = Join-Path $destination "terminal-$Page.png"
-    $image = $grid.Snapshot($ui,$cols,$rows)
+function Save-DesktopFrame([string]$Page) {
+    $form.Render()
+    [Windows.Forms.Application]::DoEvents()
+    for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
+    $path = Join-Path $destination "studio-$Page.png"
+    $image = [Drawing.Bitmap]::new($form.ClientSize.Width,$form.ClientSize.Height)
+    $origin=[Drawing.Point]::Empty
+    $form.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$form.Size))
     try {
         $stream = [IO.File]::Open($path,'CreateNew','Write','None')
         try { $image.Save($stream,[Drawing.Imaging.ImageFormat]::Png) }
@@ -39,13 +42,10 @@ $groups = @(
     [ComsolCli.CpuGroup]@{Id=1;Count=32;Idle=26}
     [ComsolCli.CpuGroup]@{Id=2;Count=32;Idle=12}
 )
-$grid = [ComsolCli.Terminal+Grid]::new($Dpi,$Width,$Height)
-$cols = [int][Math]::Floor($Width / $grid.CellWidth)
-$rows = [int][Math]::Floor($Height / $grid.CellHeight)
 $ui = [ComsolCli.Terminal]::new($version,$groups)
 try {
-    $ui.LoadIcon((Join-Path $repo 'assets/comsol-tui.ico'))
-    $ui.GetType().GetField('windowHint','Instance,NonPublic').SetValue($ui,'还原')
+    $ui.LoadIcon((Join-Path $repo 'assets/waveguide.ico'))
+    $ui.GetType().GetField('windowHint',[Reflection.BindingFlags]'Instance,NonPublic').SetValue($ui,'还原')
     $ui.SetDevices(@(
         [ComsolCli.DeviceInfo]@{Id='local';Name='本机工作站';Online=$true;Detail='3 个 CPU 组'}
         [ComsolCli.DeviceInfo]@{Id='lab1';Name='光子实验室 01';Online=$true;Paired=$true;Controller=$true;Latency='6 ms';Version=$version;Detail='校园直连 · 正在求解 2 项'}
@@ -58,11 +58,11 @@ try {
         @('solved/参考结构.mph'),@('01_波长域通用大表','02_特征频率通用大表','80_共振场图导出','99_求解器历史记录导出'))
     $ui.SetSample($groups)
     # Keep the sample clock consistent with the two job estimates in the screenshots.
-    $ui.GetType().GetField('workspace','Instance,NonPublic').GetValue($ui).sampledAt = '10:35:00'
+    $ui.GetType().GetField('workspace',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($ui).sampledAt = '10:35:00'
     Send-DesktopKey Spacebar
     Send-DesktopKey DownArrow
     Send-DesktopKey Spacebar
-    Save-DesktopFrame create '正入射'
+
 
     $finished = @(
         [ComsolCli.UiJob]@{Dir='d';Name='薄膜_透射光谱';Status='done';Stage='导出完成';When='09:32';Elapsed=298;Detail='output/薄膜_透射光谱'}
@@ -73,42 +73,65 @@ try {
         [ComsolCli.UiJob]@{Dir='b';Name='光子晶体_斜入射';Status='running';Group=2;Stage='求解';Pct=32;When='10:17';Elapsed=1080;Eta=2295;At=[datetime]'2026-12-01 10:35';Detail='波长扫描 · 16 / 50'}
         [ComsolCli.UiJob]@{Dir='c';Name='波导_模式分析';Status='pending';Stage='排队';When='10:05';Detail='等待 CPU 组'}
     ) + $finished)
+    $ui.SetDirectories('D:\COMSOL','D:\COMSOL\models','D:\COMSOL\output','D:\COMSOL\script\recipes')
+    $ui.SetDashboard('lab1',@([ComsolCli.UiJob]@{Dir='remote1';Name='超表面_偏振扫描';Stage='求解';Status='running';Pct=43}))
+    $ui.SetDashboard('lab2',@([ComsolCli.UiJob]@{Dir='remote2';Name='微环_谐振频率';Stage='导出';Status='running';Pct=89}))
+    $type=$ui.GetType().GetNestedType('Window','NonPublic')
+    $form=[Activator]::CreateInstance($type,@($ui,[Windows.Forms.Screen]::PrimaryScreen))
+    $form.WindowState='Normal'
+    $form.ShowInTaskbar=$false
+    $form.Opacity=0
+    $form.FormBorderStyle='None'
+    $type.GetMethod('ScaleFor',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($Dpi))
+    $form.ClientSize=[Drawing.Size]::new($Width,$Height)
+    $form.Show()
+    $ui.Notify('')
+    Save-DesktopFrame create
     Send-DesktopKey P
-    Save-DesktopFrame progress '光子晶体'
+    Save-DesktopFrame progress
     Send-DesktopKey H
     $null = $ui.Next(0)
     $ui.SetHistory($finished)
-    Save-DesktopFrame history '微环'
+    Save-DesktopFrame history
     Send-DesktopKey H
     Send-DesktopKey G
     $null = $ui.Next(0)
     $ui.SetArchive(@('光子晶体_参考结构.mph','薄膜_透射光谱.mph','微环_谐振频率.mph','介质光栅_周期扫描.mph'))
-    Save-DesktopFrame archive '参考结构'
+    Save-DesktopFrame archive
     $ui.SetUpdates($true,$true,$true,'meaning-infinite/COMSOL-Control-Hub','','已是最新版本',$false,$false)
     Send-DesktopKey F2
-    Save-DesktopFrame settings '自动更新'
+    Save-DesktopFrame settings
     Send-DesktopKey Escape
 
     if (!$ui.SwitchDevice('lab1')) { throw 'Missing sample device' }
+    $ui.SetFileTransfer($true)
+    $ui.SetJobs($finished)
+    $ui.SetTransferState('lab1',7,'ready','',-1,0,$false,'')
+    $type.GetMethod('Navigate',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@(2))
+    $page=$type.GetField('transfers',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
+    $page.GetType().GetField('path',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($page).Text=(Join-Path $repo 'recipes')
+    $page.GetType().GetField('reload',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($page).PerformClick()
+    Start-Sleep -Milliseconds 200
+    Save-DesktopFrame files
     Send-DesktopKey D -Ctrl
     Send-DesktopKey DownArrow
-    Save-DesktopFrame devices '光子实验室 02'
+    Save-DesktopFrame devices
     Send-DesktopKey R
-    Save-DesktopFrame rename '24'
+    Save-DesktopFrame rename
     Send-DesktopKey Escape
     Send-DesktopKey F4
     $null = $ui.Next(0)
     $ui.Notify('')
     $ui.SetLink(1,'校园直连','选择当前设备使用的网络线路',@('校园  ·  已连接 · 返回概览',
         '校园  ·  更换本机接收地址','校园  ·  复制接收地址','飞连  ·  粘贴计算端线路'),@(),-1,$true,'routes')
-    Save-DesktopFrame routes '校园直连'
+    Save-DesktopFrame routes
     $ui.SetLink(2,'Agent 权限','仅开放已开启的操作。远程操作还需计算端授权。',@(
         'Agent    查看模型、配方与进度    开','Agent    提交计算    关','Agent    取回结果    开',
         'Agent    读取结果表格    开','Agent    更新此计算端中台    关','返回'),@(),-1,$true,'policy')
-    Save-DesktopFrame permissions 'Agent'
+    Save-DesktopFrame permissions
     $ui.SetLink(3,'接收文件','核对文件清单',@('拒绝接收','选择接收目录'),@('透射光谱.csv','谐振场分布.png'),-1,$true,'review')
-    Save-DesktopFrame transfer '核对文件清单'
+    Save-DesktopFrame transfer
 } finally {
+    if($form){$form.Dispose()}
     $ui.Dispose()
-    $grid.Dispose()
 }

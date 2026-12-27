@@ -411,17 +411,17 @@ function Invoke-WorkspaceClient($link,$state,$cmd,$ui,$catalog) {
             if (@($state.Rows | Where-Object { $_.Dir -eq $cmd.JobDir -and $_.MonitorOnly }).Count) {throw '此项仅同步进度，请从计算端发送结果'}
             $q=[ComsolCli.WorkspaceRequest]::new()
             $q.Action=3;$q.Job=$cmd.JobDir
-            $q.LocalFolder=Get-WorkspaceDownloadRoot $link $false
+            $q.LocalFolder=if ($cmd.Name) { [IO.Path]::GetFullPath($cmd.Name) } else { Get-WorkspaceDownloadRoot $link $false }
         }
         'SendFile' {
-            $file=Show-WorkspaceOpenFile ('选择要发送的文件 · '+$state.Name)
+            $file=if ($cmd.Name) { $cmd.Name } else { Show-WorkspaceOpenFile ('选择要发送的文件 · '+$state.Name) }
             if (!$file) { $ui.Notify('已取消发送文件');return }
             $item=Get-Item -LiteralPath $file
             $q=[ComsolCli.WorkspaceRequest]::new()
             $q.Action=4;$q.LocalFile=$item.FullName
         }
         'ReceiveFile' {
-            $folder=Show-WorkspaceFolder ('选择接收文件的保存目录 · '+$state.Name)
+            $folder=if ($cmd.Name) { [IO.Path]::GetFullPath($cmd.Name) } else { Show-WorkspaceFolder ('选择接收文件的保存目录 · '+$state.Name) }
             if (!$folder) { $ui.Notify('已取消接收文件');return }
             $q=[ComsolCli.WorkspaceRequest]::new()
             $q.Action=5;$q.LocalFolder=$folder
@@ -442,6 +442,12 @@ function Invoke-WorkspaceClient($link,$state,$cmd,$ui,$catalog) {
         }
         default {throw '当前远程工作区不支持此操作'}
     }
+    if ($cmd.Name -and $q.Action -in 3,4,5) {
+        if ($q.Action -in 3,5 -and ![IO.Directory]::Exists($q.LocalFolder)) { throw '本机接收目录已失效' }
+        if ($q.Action -eq 4 -and ![IO.File]::Exists($q.LocalFile)) { throw '本机文件已失效' }
+        $mask=if ($q.Action -eq 4) { 2 } else { 4 }
+        if ($state.Frame.Protocol -ge 28 -and !($state.Frame.RemoteMask -band $mask)) { throw '计算端未授权此操作' }
+    }
     if(!$link.Queue($q)){throw '连接忙，请稍后再试'}
     if ($cmd.Kind -eq 'Submit') { $state.Stay=$cmd.StayOnCreate }
 }
@@ -459,6 +465,11 @@ function Step-WorkspaceClient($link,$state,$ui,$catalog,[bool]$active=$true) {
                 $ui.SetJobs([ComsolCli.UiJob[]]$state.Rows)
             } else { $state.Submission=$done }
         }else{
+            if ($done.Action -in 3,4,5) {
+                $state.TransferResult=[string]$done.Result
+                $state.TransferSequence=1+[long]$state.TransferSequence
+                $state.TransferSuccess=[bool]$done.Accepted
+            }
             if ($done.Action -eq 3) {
                 if ($done.Accepted) {
                     $state.Results[$done.Job]=$done.LocalFolder

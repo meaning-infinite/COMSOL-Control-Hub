@@ -4,7 +4,8 @@ $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'driver/CpuPlacement.ps1')
 . (Join-Path $repo 'driver/ConsoleUi.ps1')
-Import-CliRuntime
+Import-CliRuntime -Desktop
+$script:DesktopTicket="fixture"
 Initialize-WorkspaceTypes
 $base=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $folder=Join-Path $base ('TEMP_hub_'+[guid]::NewGuid().ToString('N'))
@@ -77,8 +78,13 @@ try {
     Step-DeviceHub $hub $session $ui $catalog $controllers $agent
     Assert-Hub ($a.State.Frame -and $b.State.Frame -and $x.State.Key -eq $x.Id -and $y.State.Key -eq $y.Id -and
         $x.State.Root -ne $y.State.Root -and ($ui.Frame(112,25) -join '') -match '本机模型') 'one tick serves two controllers and polls two compute hosts without changing local UI'
+    $b.State.Frame=[pscustomobject]@{Jobs=@(@{Dir='b'*64;Name='计算项目 B';Status='running';Stage='求解';Pct=47;Group=1})}
+    Sync-HubDisplay $hub $ui
+    $dashboard=$ui.GetType().GetField('dashboard','Instance,NonPublic').GetValue($ui)
+    Assert-Hub ($dashboard[$b.Id][0].Pct -eq 47 -and $dashboard[$b.Id][0].Name -eq '计算项目 B' -and !$ui.Remote) 'inactive host publishes authorized progress'
     $b.State.Frame=[pscustomobject]@{Restricted=$true}
     Sync-HubDisplay $hub $ui
+    Assert-Hub ($dashboard[$b.Id].Count -eq 0) 'restriction clears prior dashboard jobs'
     Assert-Hub ($b.Info.Detail -eq '访问受限' -and $a.Info.Detail -ne '访问受限') 'access state belongs to one peer only'
     Set-FrameFixture $b 'B.mph'
     Step-DeviceHub $hub $session $ui $catalog $controllers $agent

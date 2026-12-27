@@ -1,5 +1,32 @@
 ﻿#requires -Version 5.1
 # Per-user preferences and per-installation view state, independent of the scheduler.
+function Save-TerminalDirectories($request) {
+    $folders = @{Models=$request.Name; Output=$request.JobDir; Recipes=$request.Policy}
+    $defaults = @{Models=(Join-Path $Root 'models'); Output=(Join-Path $Root 'output'); Recipes=(Join-Path $ScriptDir 'recipes')}
+    foreach ($key in @($folders.Keys)) {
+        $raw = ([string]$folders[$key]).Trim()
+        if ($raw -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)' -or $raw -match '[\x00-\x1f*?"<>|]') {
+            throw "请为 $key 选择有效的绝对路径。"
+        }
+        $path = [IO.Path]::GetFullPath($raw).TrimEnd('\','/')
+        if ($path.Length -le 2 -or [IO.File]::Exists($path)) { throw "请为 $key 选择文件夹。" }
+        $folders[$key] = $path
+    }
+    foreach ($key in 'Models','Output','Recipes') {
+        foreach ($other in 'Models','Output','Recipes') {
+            if ($other -ne $key -and ($folders[$key]+'\').StartsWith(($folders[$other]+'\'),[StringComparison]::OrdinalIgnoreCase)) {
+                throw '模型、输出、配方目录请分别存放，避免重叠。'
+            }
+        }
+    }
+    if (![IO.Directory]::Exists($folders.Recipes)) { throw '请选择已有配方目录。' }
+    foreach ($key in 'Models','Output','Recipes') {
+        if ($key -ne 'Recipes') { [void][IO.Directory]::CreateDirectory($folders[$key]) }
+        if ($folders[$key] -eq $defaults[$key]) { $folders[$key] = '' }
+    }
+    Save-Config -field Directories -folders $folders
+}
+
 function Write-TerminalJson($path, $value) {
     $temp = Join-Path ([IO.Path]::GetDirectoryName($path)) ('TEMP_' + [guid]::NewGuid().ToString('N'))
     try {

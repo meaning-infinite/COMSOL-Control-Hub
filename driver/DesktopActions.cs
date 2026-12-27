@@ -1,202 +1,185 @@
-// Desktop command strip and native keyboard-accessible overflow menu.
-// Dispatch uses the same guarded command path as physical keys.
 namespace ComsolCli
 {
-    using System.Collections.Generic;
     using System.Drawing;
     using System.Windows.Forms;
 
     public sealed partial class Terminal
     {
-        internal sealed class DesktopAction
-        {
-            internal readonly string Shortcut, Caption;
-            internal readonly Keys Key;
-            internal Rectangle Bounds;
-
-            internal DesktopAction(string shortcut, string caption) {
-                Shortcut=shortcut;
-                Caption=caption;
-                Keys code;
-                switch(shortcut) {
-                    case "空格": code=Keys.Space; break;
-                    case "Del": code=Keys.Delete; break;
-                    case "Esc": code=Keys.Escape; break;
-                    case "Ctrl+Enter": code=Keys.Control | Keys.Enter; break;
-                    case "Ctrl+A": code=Keys.Control | Keys.A; break;
-                    case "Ctrl+V": code=Keys.Control | Keys.V; break;
-                    case "Ctrl+D": code=Keys.Control | Keys.D; break;
-                    case "Shift+Tab": code=Keys.Shift | Keys.Tab; break;
-                    case "PgUp": code=Keys.PageUp; break;
-                    case "PgDn": code=Keys.PageDown; break;
-                    case "←": code=Keys.Left; break;
-                    case "→": code=Keys.Right; break;
-                    default: if(!Enum.TryParse(shortcut,out code)) code=Keys.None; break;
-                }
-                Key=code;
-            }
-        }
-
-        public sealed partial class Grid
-        {
-            readonly List<DesktopAction> buttons=new List<DesktopAction>();
-            internal DesktopAction Hit(Point point) {
-                return buttons.Find(a=>a.Bounds.Contains(point));
-            }
-            internal static List<DesktopAction> Actions(Terminal ui) {
-                var result=new List<DesktopAction>();
-                if(ui.pendingConfirmation!=null) {
-                    result.Add(new DesktopAction("Esc","取消"));
-                    result.Add(new DesktopAction("Y","确认"));
-                    return result;
-                }
-                string[] hints=ui.footerHints;
-                for(int i=0;i<hints.Length;i+=2) {
-                    switch(hints[i]) {
-                        case "W/S":
-                            result.Add(new DesktopAction("W","上一项"));
-                            result.Add(new DesktopAction("S","下一项"));
-                            break;
-                        case "PgUp/Dn":
-                            result.Add(new DesktopAction("PgUp","上页"));
-                            result.Add(new DesktopAction("PgDn","下页"));
-                            break;
-                        case "←/→":
-                            result.Add(new DesktopAction("←","左栏"));
-                            result.Add(new DesktopAction("→","右栏"));
-                            break;
-                        default: result.Add(new DesktopAction(hints[i],hints[i+1])); break;
-                    }
-                }
-                if(!ui.renaming) {
-                    result.Add(new DesktopAction("F11",ui.windowHint));
-                    result.Add(new DesktopAction("F1","操作"));
-                }
-                return result;
-            }
-            void Footer(Graphics g,Terminal ui,int x,int y,int w) {
-                buttons.Clear();
-                int h=CellHeight, cy=y+h/2, right=x+w;
-                bool confirm=ui.pendingConfirmation!=null;
-                int badge=confirm?right:x+ui.badgeX*CellWidth;
-                g.FillRectangle(Brush(Card),0,y,ui.width*CellWidth,h);
-                Line(g,Edge,0,y,ui.width*CellWidth);
-                foreach(var a in Actions(ui)) {
-                    bool menu=a.Key==Keys.F1;
-                    bool primary=a.Key==Keys.Enter || a.Key==Keys.Y;
-                    int kw=Math.Max(U(25),U(Width(a.Shortcut)*8.8+12));
-                    int tw=U(15*a.Caption.Length+5), size=kw+tw+U(13);
-                    int left=menu?badge-U(82):x;
-                    if(!menu && x+size>badge-(confirm||ui.renaming?0:U(85))) continue;
-                    if(primary) Box(g,left,y+1,size,h-2,U(6),confirm?Error:Sky);
-                    if(primary) Label(g,a.Shortcut,key,Card,left,y,kw,h,StringAlignment.Center);
-                    else Keycap(g,a.Shortcut,left,cy,kw);
-                    Label(g,a.Caption,small,primary?Card:menu?Sky:Soft,left+kw+U(6),y,tw,h);
-                    a.Bounds=new Rectangle(left,y,size,h);
-                    if(a.Key!=Keys.None) buttons.Add(a);
-                    if(!menu) x+=size+U(9);
-                }
-                if(confirm) return;
-                bool update=!ui.deviceMenu && ui.updateVersion.Length!=0;
-                Box(g,badge,y+1,right-badge,h-2,U(6),update?Gold:Active);
-                Label(g,ui.badgeText,small,update?Card:Sky,badge,y,right-badge,h,StringAlignment.Center);
-                buttons.Add(new DesktopAction(ui.deviceMenu?"Esc":"F2",ui.badgeText) {
-                    Bounds=new Rectangle(badge,y,right-badge,h)
-                });
-            }
-        }
-
         sealed partial class Window
         {
-            readonly ContextMenuStrip actionMenu=new ContextMenuStrip { ShowImageMargin=false };
-            Rectangle hover;
-            void AddAction(DesktopAction action) {
-                if(action.Key==Keys.None || action.Key==Keys.F1) return;
-                foreach(ToolStripItem old in actionMenu.Items)
-                    if(old.Tag is Keys && (Keys)old.Tag==action.Key) return;
-                var item=new ToolStripMenuItem(action.Caption) {
-                    ShortcutKeyDisplayString=action.Shortcut, Tag=action.Key
+            readonly StudioPanel devicesPage=new StudioPanel { BackColor=Snow };
+            readonly ListView deviceList=new ListView { View=System.Windows.Forms.View.Details, FullRowSelect=true,
+                MultiSelect=false, HideSelection=false, BorderStyle=BorderStyle.None, HeaderStyle=ColumnHeaderStyle.Nonclickable };
+            readonly ListBox actions=new ListBox { IntegralHeight=false, BorderStyle=BorderStyle.None,
+                DrawMode=DrawMode.OwnerDrawFixed, HorizontalScrollbar=true };
+            readonly TextBox note=new TextBox { Multiline=true, ReadOnly=true, BorderStyle=BorderStyle.None,
+                ScrollBars=ScrollBars.Vertical, BackColor=Paper, ForeColor=Slate };
+            readonly TextBox rename=new TextBox { MaxLength=24, ImeMode=ImeMode.On };
+            readonly Label heading=Caption("",Ocean);
+            readonly Button[] deviceTools=new Button[7];
+            bool bindingDevices;
+            int displayedRevision;
+            void BuildDevices() {
+                var sizing=new ImageList { ImageSize=new Size(1,U(42)) };
+                deviceList.SmallImageList=sizing;
+                deviceList.Disposed+=delegate {sizing.Dispose();};
+                foreach(string caption in new[]{"设备名称","角色","连接","中台版本","延迟","活动"}) deviceList.Columns.Add(caption);
+                deviceList.SelectedIndexChanged+=delegate {
+                    if(bindingDevices || deviceList.SelectedItems.Count==0) return;
+                    var id=(string)deviceList.SelectedItems[0].Tag;
+                    Modify(delegate { ui.FocusDevice(id); });
                 };
-                item.Click+=delegate { Dispatch(action); };
-                actionMenu.Items.Add(item);
+                deviceList.DoubleClick+=delegate { if(deviceList.SelectedItems.Count!=0) Run(ConsoleKey.Enter); };
+                actions.DrawItem+=delegate(object sender,DrawItemEventArgs e) {
+                    if(e.Index<0 || e.Index>=actions.Items.Count) return;
+                    bool current=e.Index==actions.SelectedIndex;
+                    using(var b=new SolidBrush(current?Ice:Snow)) e.Graphics.FillRectangle(b,e.Bounds);
+                    WriteLine(e.Graphics,actions.Items[e.Index].ToString(),Font,current?Ocean:Navy,
+                        new Rectangle(e.Bounds.Left+14,e.Bounds.Y,Math.Max(e.Bounds.Width,actions.HorizontalExtent)-20,e.Bounds.Height));
+                };
+                actions.SelectedIndexChanged+=delegate {
+                    if(bindingDevices || actions.SelectedIndex<0) return;
+                    lock(ui.sync) if(ui.linkRevision==displayedRevision && actions.SelectedIndex<ui.linkActions.Length)
+                        ui.linkChoice=actions.SelectedIndex;
+                };
+                actions.DoubleClick+=delegate { if(actions.SelectedIndex>=0) Run(ConsoleKey.Enter); };
+                rename.TextChanged+=delegate {
+                    lock(ui.sync) if(!bindingDevices && ui.renaming) ui.ReplaceName(rename.Text);
+                };
+                var keys=new[]{ConsoleKey.Enter,ConsoleKey.Escape,ConsoleKey.R,ConsoleKey.M,ConsoleKey.F4,ConsoleKey.F6,ConsoleKey.F3};
+                string[] labels={"切换目标","返回","改名","管理","线路","权限","添加设备"};
+                for(int i=0;i<keys.Length;i++) {
+                    var key=keys[i];
+                    deviceTools[i]=Tool(labels[i],delegate {
+                        if(key==ConsoleKey.Enter && ui.linkPage && displayedRevision!=ui.linkRevision) { RefreshPage(); return; }
+                        Run(key);
+                    },i==0);
+                    devicesPage.Controls.Add(deviceTools[i]);
+                }
+                devicesPage.Controls.AddRange(new Control[]{heading,deviceList,note,actions,rename});
             }
-            bool BuildActions() {
-                lock(ui.sync) {
-                    if(ui.renaming || ui.busy || ui.installing || ui.restoringDevice ||
-                       ui.pendingConfirmation!=null || ui.footerHints==null) return false;
-                    for(int i=actionMenu.Items.Count-1;i>=0;i--) actionMenu.Items[i].Dispose();
-                    foreach(var a in Grid.Actions(ui)) AddAction(a);
-                    if(ui.deviceMenu) {
-                        foreach(var code in ui.DeviceActionKeys) {
-                            if(code==ConsoleKey.R) AddAction(new DesktopAction("R","改名"));
-                            if(code==ConsoleKey.M) AddAction(new DesktopAction("M","管理"));
+            void LayoutDevices() {
+                int w=devicesPage.Width,h=devicesPage.Height,p=U(18),line=U(35),y=h-p-line;
+                int cursor=p;
+                for(int i=0;i<deviceTools.Length;i++) {
+                    int width=U(i==0?133:i==6?103:76);
+                    deviceTools[i].SetBounds(cursor,y,width,line);
+                    if(deviceTools[i].Visible) cursor+=width+U(8);
+                }
+                heading.SetBounds(p,p,w-2*p,line);
+                rename.SetBounds(p,p+line+U(8),w-2*p,line);
+                int top=p+line+U(12),info=Math.Max(U(90),(h-top)/3);
+                note.SetBounds(p,top,w-2*p,info);
+                actions.SetBounds(p,top+info+U(12),w-2*p,Math.Max(1,y-top-info-U(20)));
+                actions.ItemHeight=U(39);
+                deviceList.SetBounds(p,top,w-2*p,Math.Max(1,y-top-p));
+                int[] spans={25,12,12,14,11,26};
+                for(int i=0;i<spans.Length;i++) deviceList.Columns[i].Width=(w-2*p-U(24))*spans[i]/100;
+                ui.deviceCount=Math.Max(1,deviceList.Height/U(24)-1);
+                ui.linkCount=Math.Max(1,actions.Height/actions.ItemHeight);
+                ui.linkVisible=Math.Max(1,note.Height/Font.Height);
+            }
+            void BindDevices() {
+                bindingDevices=true;
+                try {
+                    bool link=ui.linkPage, edit=ui.renaming;
+                    heading.Text=link?ui.linkTitle:edit?"设备名称":"已连接和已配对的设备";
+                    note.Visible=actions.Visible=link;
+                    deviceList.Visible=!link && !edit;
+                    rename.Visible=edit;
+                    deviceTools[0].Text=edit?"保存":link?"执行所选操作":ui.DeviceAction;
+                    deviceTools[0].Enabled=!link || ui.linkActions.Length>0;
+                    for(int i=2;i<7;i++) deviceTools[i].Visible=!edit && (!link || i==4 || i==5);
+                    if(link) {
+                        displayedRevision=ui.linkRevision;
+                        string text=ui.linkNote+Environment.NewLine+String.Join(Environment.NewLine,ui.linkItems);
+                        if(note.Text!=text) note.Text=text;
+                        if(actions.Tag!=ui.linkActions) {
+                            actions.BeginUpdate();
+                            actions.Items.Clear(); actions.Items.AddRange(ui.linkActions); actions.Tag=ui.linkActions;
+                            int extent=0;
+                            foreach(string line in ui.linkActions) extent=Math.Max(extent,TextRenderer.MeasureText(line,Font).Width+40);
+                            actions.HorizontalExtent=extent;
+                            actions.EndUpdate();
                         }
-                    } else if(!ui.settings && !ui.linkPage) {
-                        if(!ui.monitor && !ui.inArchive) AddAction(new DesktopAction("M","切换模式"));
-                        if(ui.monitor && !ui.workspace.history && ui.workspace.undoDir!=null)
-                            AddAction(new DesktopAction("U","撤销移除"));
+                        if(ui.linkChoice<actions.Items.Count) actions.SelectedIndex=ui.linkChoice;
+                    } else if(edit) {
+                        if(!rename.Focused) { rename.Text=ui.renameText; rename.Focus(); rename.SelectAll(); }
+                    } else {
+                        if(deviceList.Tag!=ui.devices) {
+                            deviceList.BeginUpdate();
+                            deviceList.Items.Clear();
+                            foreach(var d in ui.devices) {
+                                var row=new ListViewItem(new[]{(d.Id==ui.activeId?"●  ":"")+d.Name,d.Role,d.Status,ui.DeviceVersion(d),d.Latency??"",d.Detail??""});
+                                row.Tag=d.Id; row.ForeColor=d.Id==ui.activeId?Ocean:Navy;
+                                deviceList.Items.Add(row);
+                            }
+                            deviceList.EndUpdate(); deviceList.Tag=ui.devices;
+                        }
+                        var selected=deviceList.Items[ui.deviceIndex];
+                        if(!selected.Selected) { selected.Selected=true; selected.EnsureVisible(); }
                     }
-                    actionMenu.Items.Add(new ToolStripSeparator());
-                    if(!ui.deviceMenu && !ui.linkPage) {
-                        AddAction(new DesktopAction("N","工作区"));
-                        AddAction(new DesktopAction("P","作业进度"));
-                        AddAction(new DesktopAction("G","模型归档"));
+                    LayoutDevices();
+                } finally { bindingDevices=false; }
+            }
+
+            void ShowKeys() {
+                using(var dialog=new Form {Text="快捷键",BackColor=Snow,Font=Font,StartPosition=FormStartPosition.CenterParent,
+                    MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false,KeyPreview=true,ClientSize=new Size(U(610),U(510))}) {
+                    var list=new ListView {Dock=DockStyle.Fill,View=System.Windows.Forms.View.Details,FullRowSelect=true,
+                        HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None};
+                    list.Columns.Add("按键",U(213)); list.Columns.Add("功能",U(365));
+                    foreach(string pair in new[]{
+                        "Ctrl + /    ·    F1|查看快捷键","Ctrl + ,    ·    F2|设置","N    /    P    /    G|工作区及刷新   /   作业进度   /   模型归档",
+                        "Ctrl + D|切换计算目标","F3    /    F4    /    F6|添加设备   /   线路   /   权限","F11|最大化或还原",
+                        "M    /    Shift + M|切换模式","Tab    /    Shift + Tab|切换分区","方向键    /    W、S|移动光标",
+                        "Home、End    /    PgUp、PgDn|首尾   /   翻页","空格    /    A|多选   /   全选","数字、逗号、退格|输入编号、分隔、修正",
+                        "Enter    /    Ctrl + Enter|提交并查看进度   /   连续提交","F5|重新读取列表","H|切换作业历史",
+                        "D    /    O|下载远程结果   /   打开目录","Del    /    U|移除记录   /   撤销移除","K|终止选中作业",
+                        "R|归档、恢复或设备改名","Y    /    Esc|确认   /   取消或返回","Q|退出窗口，后台继续计算"})
+                        list.Items.Add(new ListViewItem(pair.Split('|')));
+                    dialog.Controls.Add(list);
+                    dialog.KeyDown+=delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Escape || e.KeyCode==Keys.F1 || e.Control && e.KeyCode==Keys.OemQuestion) dialog.Close(); };
+                    dialog.ShowDialog(this);
+                }
+            }
+            protected override bool ProcessCmdKey(ref Message msg,Keys data) {
+                Keys key=data&Keys.KeyCode;
+                bool ctrl=(data&Keys.Control)!=0,shift=(data&Keys.Shift)!=0;
+                if((data&Keys.Alt)!=0) return base.ProcessCmdKey(ref msg,data);
+                if((msg.LParam.ToInt64()&(1L<<30))!=0 && (key==Keys.Enter || key==Keys.Space || key==Keys.Delete || key==Keys.F11)) return true;
+                if(key==Keys.F11) {
+                    WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;
+                    return true;
+                }
+                if(ctrl && (key==Keys.OemQuestion || key==Keys.Divide) || key==Keys.F1) { ShowKeys(); return true; }
+                if(ui.pendingConfirmation!=null) { Run(key==Keys.Y?ConsoleKey.Y:ConsoleKey.Escape); return true; }
+                if(ui.renaming) {
+                    if(key!=Keys.Enter && key!=Keys.Escape) return base.ProcessCmdKey(ref msg,data);
+                    Run((ConsoleKey)key); return true;
+                }
+                if((ctrl && key==Keys.Oemcomma) || key==Keys.F2) {
+                    if(page==preferences) Run(ConsoleKey.Escape); else Navigate(5);
+                    return true;
+                }
+                if(ctrl && key==Keys.D) { Run(ConsoleKey.D,true); return true; }
+                if(cpu.DroppedDown) return base.ProcessCmdKey(ref msg,data);
+                if(page==preferences || page==transfers) {
+                    if(key==Keys.Escape) { if(page==preferences) Run(ConsoleKey.Escape); else Navigate(0); return true; }
+                    Control focused=ActiveControl;
+                    while(focused is ContainerControl) focused=((ContainerControl)focused).ActiveControl;
+                    if(!(focused is TextBoxBase) && (key==Keys.N || key==Keys.P || key==Keys.G)) {
+                        Navigate(key==Keys.N?0:key==Keys.P?1:4);
+                        return true;
                     }
-                    if(!ui.deviceMenu) AddAction(new DesktopAction("F2","设置"));
-                    AddAction(new DesktopAction("Ctrl+D","设备"));
-                    AddAction(new DesktopAction("F3","添加设备"));
-                    AddAction(new DesktopAction("F4","网络线路"));
-                    AddAction(new DesktopAction("F6","权限"));
-                    AddAction(new DesktopAction("F11",ui.windowHint));
-                    AddAction(new DesktopAction("Q","退出"));
+                    if(key!=Keys.F3 && key!=Keys.F4 && key!=Keys.F6 && (key!=Keys.Q || focused is TextBoxBase)) return base.ProcessCmdKey(ref msg,data);
                 }
-                return true;
-            }
-            void ShowActions() {
-                if(!BuildActions()) return;
-                actionMenu.Show(this,new Point(ClientSize.Width-12,offsetY+ui.badgeY*grid.CellHeight),
-                    ToolStripDropDownDirection.AboveLeft);
-            }
-            void Dispatch(DesktopAction action) {
-                lock(ui.sync) {
-                    if(ui.installing || ui.restoringDevice || ui.busy) return;
-                    if((action.Key==Keys.Y) && ui.pendingConfirmation==null) return;
-                }
-                if(action.Key==Keys.F1) { ShowActions(); return; }
-                if(editing && action.Key==(Keys.Control|Keys.A)) { editor.SelectAll(); return; }
-                if(editing && action.Key==(Keys.Control|Keys.V)) { editor.Paste(); return; }
-                OnKeyDown(new KeyEventArgs(action.Key));
-            }
-            void HoverButton(DesktopAction action) {
-                Rectangle next=action==null?Rectangle.Empty:action.Bounds;
-                if(next==hover) return;
-                if(!hover.IsEmpty) Invalidate(new Rectangle(hover.X+offsetX,hover.Y+offsetY,hover.Width,hover.Height));
-                hover=next;
-                Cursor=action==null?Cursors.Default:Cursors.Hand;
-                if(!hover.IsEmpty) Invalidate(new Rectangle(hover.X+offsetX,hover.Y+offsetY,hover.Width,hover.Height));
-            }
-            readonly ToolTip details=new ToolTip { InitialDelay=450, AutoPopDelay=15000, ShowAlways=true };
-            string RowText(Point point) {
-                lock(ui.sync) {
-                    if(ui.settings || ui.deviceMenu || ui.linkPage || ui.monitor) return "";
-                    int x=point.X/grid.CellWidth-ui.inset, row=point.Y/grid.CellHeight-ui.itemsY;
-                    if(x<0 || x>=ui.inner || row<0 || row>=ui.rows) return "";
-                    var list=ui.inArchive?ui.workspace.archived:x<ui.leftWidth?ui.Models:ui.workspace.recipes;
-                    if(!ui.inArchive && x>=ui.leftWidth && (ui.workspace.mode==1 || x<ui.leftWidth+2)) return "";
-                    int index=list.Top+row;
-                    return index>=0 && index<list.Items.Length?list.Items[index]:"";
-                }
-            }
-            protected override void OnMouseMove(MouseEventArgs e) {
-                var point=new Point(e.X-offsetX,e.Y-offsetY);
-                HoverButton(grid.Hit(point));
-                string text=RowText(point);
-                if(details.GetToolTip(this)!=text) details.SetToolTip(this,text);
-                base.OnMouseMove(e);
-            }
-            protected override void OnMouseLeave(EventArgs e) {
-                HoverButton(null);
-                base.OnMouseLeave(e);
+                if(ctrl && key!=Keys.Enter && key!=Keys.C) return base.ProcessCmdKey(ref msg,data);
+                if(key==Keys.ControlKey || key==Keys.ShiftKey) return base.ProcessCmdKey(ref msg,data);
+                char ch=key>=Keys.D0 && key<=Keys.D9?(char)key:key>=Keys.NumPad0 && key<=Keys.NumPad9?
+                    (char)('0'+(int)key-(int)Keys.NumPad0):key==Keys.Oemcomma?',':'\0';
+                ui.Key((ConsoleKey)key,ch,shift,ctrl);
+                Render(); return true;
             }
         }
     }

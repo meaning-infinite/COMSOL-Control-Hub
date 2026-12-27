@@ -326,7 +326,9 @@ function Start-Terminal {
         } catch { Write-Verbose $_.Exception.Message }
         $opened = $false
         if ($script:DesktopTicket) {
-            try { $ui.LoadIcon((Join-Path $ScriptDir 'assets/comsol-tui.ico')) } catch { Write-Verbose $_.Exception.Message }
+            try { $ui.LoadIcon((Join-Path $ScriptDir 'assets/waveguide.ico')) } catch { Write-Verbose $_.Exception.Message }
+            $ui.SetDirectories($Root,$Models,$JobsDir,$RecipeDir)
+            $ui.TransferFolder=$session.Folder
             $opened=$ui.StartWindow()
             if (!$opened) { throw '桌面窗口启动失败' }
         }
@@ -419,6 +421,10 @@ function Start-Terminal {
                             if ($controller) { [void]$controllers.Add($controller) }
                         }
                         'History' { $ui.SetHistory([ComsolCli.UiJob[]]@(Get-TerminalHistory $session 3>$null)) }
+                        'SavePaths' {
+                            Save-TerminalDirectories $request
+                            $ui.Notify('已保存。下次启动时生效，原文件保留在原目录。')
+                        }
                         'Toggle' {
                             Update-TerminalPreference $updates $ui $request.Mode
                             $ui.Notify('')
@@ -467,7 +473,7 @@ function Start-Terminal {
                     $controller.Dispose()
                 }
             }
-            if (-not $ui.Watching) { $watching = $false; continue }
+            if (-not $opened -and -not $ui.Watching) { $watching = $false; continue }
             if ($watching -and $last -and [datetime]::UtcNow -lt $poll) { continue }
             $poll = [datetime]::UtcNow.AddSeconds(1)
             try {
@@ -477,7 +483,8 @@ function Start-Terminal {
                 if ($changed -or $snapshot.Workers.Count -or -not $watching) {
                     $tracked=Get-HubTrackedJobs $hub $session
                     $snapshot = Get-TerminalSnapshot $tracked.Dirs $snapshot $tracked.Owners 3>$null
-                    $ui.SetJobs($snapshot.Rows,$snapshot.Total,$snapshot.Ended)
+                    if ($opened) { $ui.SetLocalDashboard($snapshot.Rows,$snapshot.Total,$snapshot.Ended) }
+                    else { $ui.SetJobs($snapshot.Rows,$snapshot.Total,$snapshot.Ended) }
                     $last = $stampNow
                 }
             } catch { $ui.Notify($_.Exception.Message) }

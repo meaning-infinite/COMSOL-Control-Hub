@@ -168,6 +168,21 @@ function Sync-HubDisplay($hub,$ui) {
         $info=$entry.Info
         $name=Get-HubDisplayName $entry
         $online=$entry.Id -eq 'local' -or $link.Online
+        # Only project summaries already authorized for this pair enter the desktop overview.
+        if ($script:DesktopTicket -and $link.Personal -and $entry.Id -ne 'local' -and
+            (![object]::ReferenceEquals($entry.DashboardFrame,$entry.State.Frame) -or $entry.DashboardOnline -ne $online)) {
+            $frame=$entry.State.Frame
+            $projects=[ComsolCli.UiJob[]]@(if ($online -and $frame -and !$frame.Restricted) {
+                foreach ($job in $frame.Jobs) {
+                    if ($job.Status -notin 'running','pending' -or $job.Dir -notmatch '^[a-f0-9]{64}$') { continue }
+                    [ComsolCli.UiJob]@{Dir=$job.Dir; Name=(ConvertTo-WorkspaceText $job.Name)
+                        Status=$job.Status; Stage=(ConvertTo-WorkspaceText $job.Stage); Pct=$job.Pct; Group=$job.Group}
+                }
+            })
+            $ui.SetDashboard($entry.Id,$projects)
+            $entry.DashboardFrame=$frame
+            $entry.DashboardOnline=$online
+        }
         $version=if ($entry.Id -eq 'local') { [string]$script:CliVersion } else { [string]$link.PeerVersion }
         $pending=$current.Stage -in 'receive','review'
         $detail=switch ($current.Stage) {
@@ -202,6 +217,12 @@ function Sync-HubDisplay($hub,$ui) {
     }
     $frame=$active.State.Frame
     $ui.SetFileTransfer($ui.Remote -and $active.Link.Online -and $frame -and $frame.FileTransfer -ge 2 -and !$frame.Restricted)
+    if ($ui.Remote -and $ui.PSObject.Methods['SetTransferState']) {
+        $mask=if (!$active.Link.Online -or !$frame -or $frame.Restricted -or $frame.HubInstalling) { 0 }
+              elseif ($frame.Protocol -ge 28) { [int]$frame.RemoteMask } else { 7 }
+        $ui.SetTransferState($active.Id,$mask,$active.Screen.Stage,$active.Screen.Note,[int]$active.Screen.Percent,
+            [long]$active.State.TransferSequence,[bool]$active.State.TransferSuccess,[string]$active.State.TransferResult)
+    }
 }
 
 function Reset-HubConnection($hub,$device,$ui) {

@@ -174,7 +174,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v3.3.0'
+$script:CliVersion = 'v4.0.0'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -877,11 +877,6 @@ function Resolve-ModelsFolder([string]$Models) {
         }
         else { $Models = $cfgTmp.Models }
     }
-    # 配置里存的是旧的单数 model 时，若同级已有 models 目录，以 models 为准
-    if ($Models -and ((Split-Path -Leaf $Models) -eq 'model')) {
-        $sib = Join-Path (Split-Path -Parent $Models) 'models'
-        if (Test-Path -LiteralPath $sib) { $Models = $sib }
-    }
     if ($script:UseTerminal -and -not (Test-Path -LiteralPath $Models -PathType Container)) { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Models) }
     $Models = Convert-Path -LiteralPath $Models -ErrorAction Stop
     return $Models
@@ -1192,11 +1187,11 @@ function Enter-StateWrite([string]$fileName = 'queue.write.lock') {
 }
 
 function Read-Config {
-    $cfg = @{ ComsolBatch = ''; Models = ''; ProgressStyle = '' }
+    $cfg = @{ ComsolBatch = ''; Models = ''; Output = ''; Recipes = ''; ProgressStyle = '' }
     if (Test-Path -LiteralPath $ConfigFile) {
         try {
             $c = Import-PowerShellDataFile -LiteralPath $ConfigFile
-            foreach ($k in @('ComsolBatch', 'Models', 'ProgressStyle')) {
+            foreach ($k in @('ComsolBatch', 'Models', 'Output', 'Recipes', 'ProgressStyle')) {
                 if ($null -ne $c[$k]) { $cfg[$k] = [string]$c[$k] }
             }
         } catch { }
@@ -1204,15 +1199,20 @@ function Read-Config {
     return $cfg
 }
 
-function Save-Config([ValidateSet('ComsolBatch','Models')][string]$field, [string]$value) {
+function Save-Config([ValidateSet('ComsolBatch','Models','Directories')][string]$field, [string]$value, [hashtable]$folders) {
     [void][IO.Directory]::CreateDirectory($StateDir)
     $lock = Enter-StateWrite 'config.write.lock'
     $tmp = $ConfigFile + '.tmp'
     try {
         $cfg = Read-Config
-        $cfg[$field] = $value
+        if ($field -eq 'Directories') {
+            foreach ($key in 'Models','Output','Recipes') { $cfg[$key] = [string]$folders[$key] }
+        } else { $cfg[$field] = $value }
         $lines = @('@{', ("    ComsolBatch = '" + $cfg.ComsolBatch.Replace("'","''") + "'"),
                          ("    Models = '" + $cfg.Models.Replace("'","''") + "'"))
+        foreach ($key in 'Output','Recipes') {
+            if ($cfg[$key]) { $lines += "    $key = '" + $cfg[$key].Replace("'","''") + "'" }
+        }
         if ($cfg.ProgressStyle) { $lines += "    ProgressStyle = '" + $cfg.ProgressStyle.Replace("'","''") + "'" }
         $lines += '}'
         [IO.File]::WriteAllLines($tmp,$lines,[Text.Encoding]::UTF8)
@@ -3488,7 +3488,7 @@ function Open-QueueGuard {
 function Publish-JobBatch($TerminalSession = $null) {
     if ($DryRun -or -not $publishReady -or -not $plans.Count) { throw '没有待提交的作业。' }
     $pairId=$TerminalSession.PairId
-    $outDir = if ($pairId) { $TerminalSession.JobOutputRoot } else { Join-Path $Root 'output' }
+    $outDir = if ($pairId) { $TerminalSession.JobOutputRoot } else { $JobsDir }
     $solvedRoot = Join-Path $Models 'solved'
     if ($pairId) {
         if ($pairId -cnotmatch '\A[0-9a-f]{32}\z' -or
@@ -3622,6 +3622,10 @@ function Publish-JobBatch($TerminalSession = $null) {
     } finally { $transaction.Dispose() }
     return $jobs
 }
+
+$directoryConfig = Read-Config
+if ($directoryConfig.Output) { $JobsDir = $directoryConfig.Output }
+if ($directoryConfig.Recipes) { $RecipeDir = $directoryConfig.Recipes }
 
 if ($PSBoundParameters.ContainsKey('RecoverRemote')) {
     if ([string]::IsNullOrWhiteSpace($RecoverRemote)) { throw '请指定模型名片段' }

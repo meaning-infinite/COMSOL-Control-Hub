@@ -11,7 +11,7 @@ $groups = @([ComsolCli.CpuGroup]@{Id=0;Count=64;Idle=63},[ComsolCli.CpuGroup]@{I
 $ui = [ComsolCli.Terminal]::new('v9.8.7',$groups)
 function Lines([int]$cols,[int]$rows) { $ui.Frame($cols,$rows) -replace '\x1b\[[0-9;]+m','' }
 try {
-    $ico = Join-Path $repo 'assets/comsol-tui.ico'
+    $ico = Join-Path $repo 'assets/waveguide.ico'
     $ui.LoadIcon($ico)
     $iconStream = [IO.File]::Open($ico,'Open','Read','None')
     $iconStream.Dispose()
@@ -49,271 +49,83 @@ try {
         if ($frame -notmatch '配方_300' -or $frame -notmatch '波长_300.mph') { throw 'Lost list cursor after resize' }
     }
     Write-Output 'PASS both lists expand by 16 rows and retain focus after resize'
-    foreach ($case in @(@(1024,720,96),@(1366,728,120),@(1920,1040,96),@(1920,1040,120),
-                       @(1920,1040,144),@(2560,1392,168),@(3840,2080,192))) {
-        $size = [Drawing.Size]::new($case[0],$case[1])
-        $w = $size.Width; $h = $size.Height
-        $grid = [ComsolCli.Terminal+Grid]::new($case[2],$w,$h)
-        try {
-            $cols = [int][math]::Floor($w/$grid.CellWidth)
-            $rows = [int][math]::Floor($h/$grid.CellHeight)
-            if ($cols -lt 80 -or $rows -lt 20) {throw "DPI fit $case"}
-            $bitmap = $grid.Snapshot($ui,$cols,$rows)
-            try {
-                if ($bitmap.Width -gt $w -or $bitmap.Height -gt $h) { throw 'Clipped frame' }
-                $view = Lines $cols $rows
-                if (-not ($view -match 'COMSOL 控制中台') -or -not ($view -match 'CPU 组')) {throw 'Missing header or CPU'}
-            } finally { $bitmap.Dispose() }
-            Write-Output ("PASS {0}x{1} at {2}% = {3} columns x {4} rows, {5}px pitch" -f $case[0],$case[1],($case[2]/0.96),$cols,$rows,$grid.CellHeight)
-        } finally { $grid.Dispose() }
+    $ui.SetDirectories('D:\Lab','D:\Lab\models','D:\Lab\output','D:\Lab\script\recipes')
+    $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='本机';Online=$true},
+        [ComsolCli.DeviceInfo]@{Id='peer';Name='计算端';Online=$true;Paired=$true;Controller=$true}))
+    $ui.SetDashboard('peer',@([ComsolCli.UiJob]@{Dir='remote';Name='测试';Status='running';Pct=46}))
+    $ui.SetLocalDashboard(@([ComsolCli.UiJob]@{Dir='a';Name='模型';Status='running';Pct=30}),1,0)
+    $flags=[Reflection.BindingFlags]'Instance,NonPublic'
+    $type=$ui.GetType().GetNestedType('Window','NonPublic')
+    $form=[Activator]::CreateInstance($type,@($ui,[Windows.Forms.Screen]::PrimaryScreen))
+    function Field($name){ $type.GetField($name,$flags).GetValue($form) }
+    function Press([Windows.Forms.Keys]$value){
+        $argsList=[object[]]@([Windows.Forms.Message]::new(),$value)
+        if(!$type.GetMethod('ProcessCmdKey',$flags).Invoke($form,$argsList)){throw "Key missed $value"}
     }
-    $grid = [ComsolCli.Terminal+Grid]::new(96,1280,720)
-    $bitmap = [Drawing.Bitmap]::new(112*$grid.CellWidth,24*$grid.CellHeight)
-    $g = [Drawing.Graphics]::FromImage($bitmap)
-    [string[]]$previous = $null
     try {
-        $null = $grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        $change = $grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        if (-not $change.IsEmpty) { throw 'Idle frame changed' }
-        $groups[1].Idle=0
-        $ui.SetSample($groups)
-        $change = $grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        if ($change.Height -ne 2*$grid.CellHeight -or $change.Y -ne 19*$grid.CellHeight) { throw "CPU invalidation $change" }
-        Write-Output 'PASS idle frame skips drawing and updated CPU sample repaints only two rows'
-        foreach ($keyName in 'P','F2','Escape','N','G') {
-            $ui.Key($keyName,0,$false,$false)
-            if ($keyName -eq 'N') {
-                if ($ui.Next(0).Kind -ne 'Refresh') { throw 'Missing workspace request' }
-                $ui.Notify('')
-            }
-            if ($keyName -eq 'G') {
-                if ($ui.Next(0).Kind -ne 'ListArchive') { throw 'Missing archive request' }
-                $ui.SetArchive(@('first.mph','second.mph'))
-            }
-            $change = $grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-            if ($change.Height -ne $bitmap.Height) { throw "Stale page after $keyName" }
-        }
-        Write-Output 'PASS page changes repaint the full navigation and body'
-        function Invoke-GridClick([int]$column,[int]$row) {
-            $type = $ui.GetType()
-            $inputEvent = [Activator]::CreateInstance($type.GetNestedType('Input','NonPublic'))
-            $inputEvent.Type = 2
-            $inputEvent.Repeat = 1
-            $inputEvent.MouseX = $column
-            $inputEvent.MouseY = $row
-            $type.GetMethod('Mouse',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($ui,@($inputEvent))
-        }
-        Invoke-GridClick 37 1
-        if ($ui.ViewingArchive -or $ui.Watching -or $ui.Next(0).Kind -ne 'Refresh') { throw 'Workspace tab missed' }
-        $ui.Notify('')
-        Invoke-GridClick 37 1
-        if ($ui.Next(0).Kind -ne 'Refresh') { throw 'Clicking active workspace did not reload it' }
-        $ui.Notify('')
-        Invoke-GridClick 56 1
-        if (-not $ui.Watching) { throw 'Progress tab missed' }
-        $ui.SetJobs(@([ComsolCli.UiJob]@{Dir='test';Status='running';Name='busy';Group=1;Stage='求解';Pct=35}))
-        $ui.SetSample($groups)
-        $null=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        $groups[1].Idle=24
-        $ui.SetSample($groups)
-        $change=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        $lines=$previous -replace '\x1b\[[0-9;]+m',''
-        if ($change.Height -ne 2*$grid.CellHeight -or -not ($lines -match 'G1 24核 [^%]+ 0%') -or
-            -not ($lines -match 'G1 +作业 -- 核')) { throw 'Group-only change leaked into worker load or did not repaint' }
-        $viewState=$ui.GetType().GetField('workspace','Instance,NonPublic').GetValue($ui)
-        $viewState.sampleTick=[long]0
-        $null=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        if (-not (($previous -join '') -match '总占用 --%')) { throw 'Stale group reading still displayed' }
-        Write-Output 'PASS progress repaints CPU without input or focus, worker readout stays separate and stale readings expire'
-        Invoke-GridClick 75 1
-        if (-not $ui.ViewingArchive -or $ui.Next(0).Kind -ne 'ListArchive') { throw 'Archive tab missed' }
-        $ui.SetArchive(@('first.mph','second.mph'))
-        $null = $grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        Invoke-GridClick 18 6
-        $ui.Key('Enter',0,$false,$false)
-        $ui.Key('Y',0,$false,$false)
-        $cmd = $ui.Next(0)
-        if ($cmd.Kind -ne 'Restore' -or $cmd.Models.Count -ne 1 -or $cmd.Models[0] -ne 1) { throw 'Archive click picked the wrong file' }
-        $ui.SetArchive(@())
-        $ui.Key('N',0,$false,$false)
-        if ($ui.Next(0).Kind -ne 'Refresh') { throw 'N did not refresh after leaving archive' }
-        $ui.Notify('')
-        Write-Output 'PASS all three tab hit targets and archive row selection'
-        function Read-GridField([string]$name) { $ui.GetType().GetField($name,'Instance,NonPublic').GetValue($ui) }
-        $hostDevice=[ComsolCli.DeviceInfo]@{Id='local';Name='此电脑';Online=$true}
-        $left=[ComsolCli.DeviceInfo]@{Id='left';Name='计算甲';Online=$true;Controller=$true;Paired=$true;Version='v3.1.0'}
-        $right=[ComsolCli.DeviceInfo]@{Id='right';Name='计算乙';Online=$true;Controller=$true;Paired=$true}
-        $ui.SetDevices(@($hostDevice,$left,$right))
-        $null=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        $button=(Read-GridField inset)+(Read-GridField deviceButtonX)+1
-        Invoke-GridClick $button 1
-        $null=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        if (!(Read-GridField deviceMenu)) { throw 'Title did not open device picker' }
-        $row=(Read-GridField deviceY)+(Read-GridField deviceStep)
-        $col=(Read-GridField inset)+(Read-GridField deviceX)+8
-        $ui.SetDevices(@($hostDevice,$right,$left))
-        Invoke-GridClick $col $row
-        if ($ui.Next(0)) { throw 'Stale pointer target after reordering' }
-        $null=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        $change=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        if (!$change.IsEmpty) { throw 'Idle picker repainted' }
-        $left.Version='v3.2.0'
-        $ui.SetDevices(@($hostDevice,$right,$left))
-        $change=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        if ($change.IsEmpty -or ($previous -join '') -notmatch 'v3\.2\.0' -or ($previous -join '') -notmatch '版本未知') {
-            throw 'Changing only a peer version did not repaint live and unknown versions'
-        }
-        Invoke-GridClick $col $row
-        $cmd=$ui.Next(0)
-        if ($cmd.Kind -ne 'Switch' -or $cmd.DeviceId -ne 'right') { throw 'Pointer selected the wrong device' }
-        $null=$ui.SwitchDevice($cmd.DeviceId)
-        $ui.SetCatalog(@('right.mph'),@(),@('测试'))
-        $ui.SetFileTransfer($true)
-        $ui.Key('F2',0,$false,$false)
-        $null=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        $col=(Read-GridField inset)+(Read-GridField settingsX)+(Read-GridField settingsSide)+6
-        Invoke-GridClick $col ((Read-GridField settingY)+7*(Read-GridField settingStep))
-        $cmd=$ui.Next(0)
-        if ($cmd.Kind -ne 'ReceiveFile' -or $cmd.DeviceId -ne 'right') { throw 'Transfer row missed its target' }
-        $ui.Notify('')
-        $null=$ui.SwitchDevice('local')
-        $ui.Key('D',0,$false,$true)
-        $ui.GetType().GetField('windowHint','Instance,NonPublic').SetValue($ui,'还原')
-        foreach($size in @(@(42,12),@(64,15),@(78,18),@(112,24))) {
-            $shot=$grid.Snapshot($ui,$size[0],$size[1])
-            $shot.Dispose()
-        }
-        $ui.Key('Escape',0,$false,$false)
-        Write-Output 'PASS device pointer targets, stale rows, idle and compact layouts, manual transfers'
-        $ui.SetManagedDevice('right')
-        $routes=@('校园  ·  恢复校园直连','校园  ·  复制接收地址','飞连  ·  粘贴计算端线路')
-        $ui.SetLink(1,'已选 · 校园直连','线路测试',$routes,@(),-1,$false,'routes',0)
-        $null=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-        if (!(Read-GridField routeGrid)) { throw 'Missing two-column route selector' }
-        foreach($move in @('DownArrow','RightArrow','LeftArrow')) {
-            $ui.Key($move,0,$false,$false)
-            $change=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-            if (!$change.Contains(0,((Read-GridField linkY)*$grid.CellHeight))) { throw "Stale route focus after $move" }
-            $change=$grid.PaintFrame($ui,$g,112,24,[ref]$previous)
-            if (!$change.IsEmpty) { throw 'Idle route page repainted' }
-        }
-        $ui.SetManagedDevice('')
-        Write-Output 'PASS route selection repaints both columns only on change'
-    } finally { $g.Dispose(); $bitmap.Dispose(); $grid.Dispose() }
-    if ([Environment]::UserInteractive) {
-        # Construct the real form without showing it or switching focus on the desktop.
-        Add-Type -AssemblyName System.Windows.Forms
-        $screen = [Windows.Forms.Screen]::PrimaryScreen
-        $type = $ui.GetType().GetNestedType('Window','NonPublic')
-        $form = [Activator]::CreateInstance($type,@($ui,$screen))
-        try {
+        $form.WindowState='Normal'
+        $form.Opacity=0
+        $form.ShowInTaskbar=$false
+        $form.Show()
+        foreach ($case in @(@(1024,650,96),@(1366,728,120),@(1920,1040,144),@(2560,1392,168),@(3840,2080,192))) {
+            $type.GetMethod('ScaleFor',$flags).Invoke($form,@($case[2]))
+            $form.ClientSize=[Drawing.Size]::new($case[0],$case[1])
             $form.Render()
-            $key = $type.GetMethod('OnKeyDown',[Reflection.BindingFlags]'Instance,NonPublic')
-            $custom = $type.GetField('appIcon','Instance,NonPublic').GetValue($form)
-            if (-not $custom -or $form.Icon.Handle -ne $custom.Handle -or -not $form.ShowInTaskbar) {
-                throw 'The taskbar window must use the app icon'
+            if((Field strip).Count -ne 2 -or (Field picks)[0].Height -lt 70 -or
+                (Field submit).Right -gt (Field home).Width -or (Field picks)[1].Left -lt (Field picks)[0].Right) {
+                throw "Layout collision at $case"
             }
-            Write-Output 'PASS taskbar window uses the custom icon'
-            $f11 = [Windows.Forms.Keys]::F11
-            $hint = $ui.GetType().GetField('windowHint','Instance,NonPublic')
-            for ($step = 0; $step -lt 3; $step++) {
-                if ($step) { $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new($f11))) }
-                if ($form.FormBorderStyle -ne 'Sizable' -or -not $form.ControlBox) { throw 'Native window controls missing' }
-                if ($step -ne 1) {
-                    if ($form.WindowState -ne 'Maximized' -or $hint.GetValue($ui) -ne '还原') { throw 'Expected native maximize' }
-                } elseif ($form.WindowState -ne 'Normal' -or $form.Width -ge $screen.WorkingArea.Width -or
-                          $form.Height -ge $screen.WorkingArea.Height -or $hint.GetValue($ui) -ne '最大化') {
-                    throw 'F11 did not restore the window'
-                }
-            }
-            $form.WindowState = 'Normal'
-            $form.Render()
-            if ($hint.GetValue($ui) -ne '最大化') { throw 'Restore via title bar left stale F11 hint' }
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new($f11)))
-            if ($form.WindowState -ne 'Maximized') { throw 'F11 ignored native window state' }
-            if ($ui.Next(0)) { throw 'F11 must never send a job command' }
-            Write-Output 'PASS native maximize, F11 restore, title bar state and keyboard hints'
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::D -bor [Windows.Forms.Keys]::Control)))
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::R)))
-            $editor=$type.GetField('editor','Instance,NonPublic').GetValue($form)
-            $editor.Text='实验'+[char]10+'室'
-            if ($editor.Text -match '[\r\n]') { throw 'Control character allowed in desktop editor' }
-            $editor.Text='甲'*25
-            if ($editor.Text.Length -gt 24) { throw 'Overlong name retained' }
-            $editor.Text='中文输入 A'
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Return)))
-            $cmd=$ui.Next(0)
-            if ($cmd.Kind -ne 'Rename' -or $cmd.Name -ne '中文输入 A' -or $cmd.DeviceId -ne 'local') { throw 'Desktop editor lost Chinese text' }
-            $ui.Notify('')
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Escape)))
-            Write-Output 'PASS native text control accepts Chinese input and rejects control characters and overlong names'
-            # Exercise the native overflow menu without displaying it or sending system input.
-            $private=[Reflection.BindingFlags]'Instance,NonPublic'
-            $build=$type.GetMethod('BuildActions',$private)
-            $menu=$type.GetField('actionMenu',$private).GetValue($form)
-            foreach($attempt in 1,2) {
-                if (!$build.Invoke($form,@())) { throw 'Command menu unavailable' }
-                $shortcuts=@($menu.Items | Where-Object Tag | ForEach-Object ShortcutKeyDisplayString)
-                foreach($expected in 'Enter','Ctrl+Enter','N','P','G','M','Ctrl+D','F11') {
-                    if (@($shortcuts -eq $expected).Count -ne 1) { throw "Missing or duplicate $expected" }
-                }
-            }
-            function Invoke-DesktopButton([string]$shortcut,[int]$clicks=1) {
-                $surface=$type.GetField('grid',$private).GetValue($form)
-                $buttons=$surface.GetType().GetField('buttons',$private).GetValue($surface)
-                foreach($button in $buttons) {
-                    $action=$button.GetType()
-                    if ($action.GetField('Shortcut',$private).GetValue($button) -ne $shortcut) { continue }
-                    $bounds=$action.GetField('Bounds',$private).GetValue($button)
-                    $x=$type.GetField('offsetX',$private).GetValue($form)+$bounds.X+2
-                    $y=$type.GetField('offsetY',$private).GetValue($form)+$bounds.Y+2
-                    $event=[Windows.Forms.MouseEventArgs]::new('Left',$clicks,$x,$y,0)
-                    $type.GetMethod('OnMouseDown',$private).Invoke($form,@($event))
-                    return
-                }
-                throw "No visible button $shortcut"
-            }
-            Invoke-DesktopButton Enter 2
-            if ($ui.Next(0)) { throw 'Double click sent an extra command' }
-            for ($step=0; $step -lt 3 -and (Read-GridField workspace).pane -ne 0; $step++) {
-                $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Tab)))
-            }
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::R)))
-            if ($build.Invoke($form,@()) -or !(Read-GridField pendingConfirmation)) { throw 'Confirmation bypass' }
-            Invoke-DesktopButton Esc
-            if ((Read-GridField pendingConfirmation) -or $ui.Next(0)) { throw 'Cancel dispatched work' }
-            Invoke-DesktopButton F2
-            if (!(Read-GridField settings)) { throw 'Settings button missed' }
-            Invoke-DesktopButton F2
-            if (Read-GridField settings) { throw 'Settings button did not return' }
-            Write-Output 'PASS command menu, clickable footer, double-click guard and confirmation cancellation'
-            $enter = [Windows.Forms.Keys]::Return
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new($enter -bor [Windows.Forms.Keys]::Control)))
-            $request = $ui.Next(0)
-            if ($request.Kind -ne 'Submit' -or -not $request.StayOnCreate) { throw 'Control key lost by the Windows form' }
-            $ui.Submitted('a',$true,1)
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new($enter)))
-            if ($ui.Next(0) -or $ui.Watching) { throw 'Duplicate Windows form submit' }
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Space)))
-            $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new($enter)))
-            $request = $ui.Next(0)
-            if ($request.Kind -ne 'Submit' -or $request.StayOnCreate) { throw 'Enter did not submit' }
-            if ($ui.CanInstall()) { throw 'Installation interrupted an outstanding submission' }
-            $ui.Submitted('b',$false,1)
-            Write-Output 'PASS Windows Ctrl+Enter, repeat protection and Enter'
-            $ui.SetLink(11,'已连接','空闲',@(),@(),-1,$true,'ready')
-            $closing=$type.GetMethod('OnFormClosing',[Reflection.BindingFlags]'Instance,NonPublic')
-            foreach ($phase in 'restore','install') {
-                if ($phase -eq 'restore') { $ui.BeginDeviceRestore() }
-                elseif (!$ui.ReserveInstall()) { throw 'Idle connected UI failed update reservation' }
-                $eventArgs=[Windows.Forms.FormClosingEventArgs]::new([Windows.Forms.CloseReason]::UserClosing,$false)
-                $closing.Invoke($form,@($eventArgs))
-                $key.Invoke($form,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::F3)))
-                Invoke-GridClick 56 1
-                if (!$eventArgs.Cancel -or $ui.Next(0)) { throw "Desktop lock failed during $phase" }
-                if ($phase -eq 'restore') { $null=$ui.RestoreDevice('local') }
-            }
-            Write-Output 'PASS desktop close and interaction guards during target restore and installation'
-        } finally { $form.Dispose() }
-    }
+            Write-Output "PASS native layout at $case"
+        }
+        Press F11
+        if ($form.WindowState -ne 'Maximized') {throw 'Native maximize'}
+        Press F11
+        Press 'Control,Oemcomma'
+        if ((Field page) -ne (Field preferences)) {throw 'Settings shortcut'}
+        Press Escape
+        Press 'Control,D'
+        Press Down
+        Press R
+        (Field rename).Text='实验室甲'
+        Press Enter
+        $event=$ui.Next(0)
+        if($event.Kind -ne 'Rename' -or $event.Name -ne '实验室甲' -or $event.DeviceId -ne 'peer'){throw 'Wrong device rename'}
+        $ui.Notify('')
+        Press Escape
+        Press P
+        if((Field page) -ne (Field jobs)){throw 'Progress'}
+        Press K
+        if(!(Field cancel).Visible){throw 'Missing confirmation'}
+        (Field cancel).PerformClick()
+        if($ui.Next(0)){throw 'Unexpected terminate'}
+        Press G
+        if($ui.Next(0).Kind -ne 'ListArchive'){throw 'Archive'}
+        $ui.SetArchive(@('模型.mph'))
+        $form.Render()
+        Press Enter
+        Press Y
+        if($ui.Next(0).Kind -ne 'Restore'){throw 'Restore'}
+        $ui.Notify('')
+        Press N
+        if($ui.Next(0).Kind -ne 'Refresh'){throw 'Refresh'}
+        $ui.Notify('')
+        $ui.SetCatalog(@('one','two'),@(),@('recipe'))
+        $form.Render()
+        (Field picks)[0].Pick.Invoke(1)
+        Press 'Control,Enter'
+        $request=$ui.Next(0)
+        if($request.Kind -ne 'Submit' -or !$request.StayOnCreate -or $request.Models.Count -ne 2){throw 'Continuous submit'}
+        $ui.Submitted('first',$true,1)
+        Press Enter
+        if($ui.Next(0)){throw 'Duplicate submission'}
+        $type.GetMethod('OpenProject',$flags).Invoke($form,@('peer','remote'))
+        $cmd=$ui.Next(0)
+        if($cmd.Kind -ne 'Switch' -or $cmd.DeviceId -ne 'peer'){throw 'Card did not switch target'}
+        $null=$ui.SwitchDevice('peer')
+        $ui.SetJobs(@([ComsolCli.UiJob]@{Dir='remote';Name='远程';Status='running';Pct=48}))
+        $form.Render()
+        $ui.SetLocalDashboard(@(),0,0)
+        if($ui.SelectedDir -ne 'remote' -or (Field page) -ne (Field jobs)){throw 'Dashboard overwrote remote selection'}
+        Write-Output 'PASS keyboard, device rename, confirmation, archive, submission and cross-device dashboard isolation'
+    } finally { $form.Dispose() }
 } finally { $ui.Dispose() }
