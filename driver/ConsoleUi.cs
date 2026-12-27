@@ -949,11 +949,13 @@ namespace ComsolCli
             workspace.job = selected >= 0 ? selected : Math.Max(0, Math.Min(workspace.job, workspace.jobs.Length - 1));
             if (monitor) dirty = true;
         }
-        public bool UpdateSources(string[] source, int[] previous) {
+        public bool UpdateSources(string[] source, int[] previous, string[] solved, int[] previousExports) {
             lock (sync) {
                 // A queued command or an unfinished number refers to the old indices.
                 if (busy || pendingConfirmation != null || workspace.models.Numbers.Length > 0 || workspace.exports.Numbers.Length > 0) return false;
-                workspace.exports = workspace.exports.Remap(source, previous, workspace.exports.Items.Length - workspace.models.Items.Length);
+                var all = new List<string>(solved);
+                all.AddRange(source);
+                workspace.exports = workspace.exports.Remap(all.ToArray(), previousExports, 0);
                 workspace.models = workspace.models.Remap(source, previous, 0);
                 dirty = true;
                 return true;

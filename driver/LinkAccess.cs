@@ -12,26 +12,88 @@ namespace ComsolCli {
         public string McpEntry {get;set;}
         string[] pickPaths=new string[0];
         string permittedOutput="", permitKey="", modelScope="", resultScope="";
+        // The original policy stored a relative folder in PairRoot/output. A colon
+        // cannot occur in an old folder name, so old grants stay unambiguous.
+        const string JobScope="jobs:", LegacyScope="legacy:";
+        string LegacyOutputRoot {get{return Path.Combine(PairRoot,"output");}}
+        public string ModelRoot {get{return folder;}}
+        public string JobOutputRoot {
+            get{
+                if(workspace.Length!=32)throw new InvalidOperationException("Missing pairing");
+                return Path.Combine(OutputRoot,"远程作业",workspace);
+            }
+        }
+        bool UsesJobRoot {get{return resultScope.StartsWith(JobScope,StringComparison.Ordinal);}}
+        string ScopeFolder {
+            get{
+                if(UsesJobRoot)return resultScope.Substring(JobScope.Length);
+                if(resultScope.StartsWith(LegacyScope,StringComparison.Ordinal))return resultScope.Substring(LegacyScope.Length);
+                return resultScope;
+            }
+        }
         public bool ModelAllowed(string id){return modelScope==""||String.Equals(modelScope,id,StringComparison.OrdinalIgnoreCase);}
         public bool VisibleJob(string model,string result){
             try{
-                if(modelScope!=""){
-                    if(String.IsNullOrEmpty(model))return false;
-                    string expected=Path.Combine(PairRoot,"models",modelScope);
-                    if(!String.Equals(Path.GetDirectoryName(Path.GetFullPath(model)),expected,StringComparison.OrdinalIgnoreCase))return false;
+                if(modelScope!=""&&String.IsNullOrEmpty(model))return false;
+                if(paired&&!String.IsNullOrEmpty(model)){
+                    string source=Path.GetFullPath(model),root=Path.Combine(PairRoot,"models");
+                    if(!Below(root,source))return false;
+                    if(modelScope!=""){
+                        string expected=Path.Combine(root,modelScope);
+                        if(!String.Equals(Path.GetDirectoryName(source),expected,StringComparison.OrdinalIgnoreCase)||
+                           !AllowedFile(expected,source))return false;
+                    }else if(File.Exists(source))Batch.Local(source);
+                    else ExistingParent(Path.GetDirectoryName(source));
                 }
-                if(resultScope!="")PermittedResult(result);
+                if(paired)ResolveResult(result,true);
                 return true;
             }catch(Exception){return false;}
         }
         public string PermittedResult(string requested){
-            string root=Path.Combine(PairRoot,"output");
-            if(!Inside(root,requested)||!Directory.Exists(requested))throw new InvalidDataException();
-            if(resultScope=="")return requested;
-            string limit=Child(root,resultScope);
-            if(!Directory.Exists(limit))throw new InvalidDataException();
-            if(String.Equals(requested,limit,StringComparison.OrdinalIgnoreCase)||Inside(limit,requested))return requested;
-            if(Inside(requested,limit))return limit;
+            return ResolveResult(requested,false);
+        }
+        static bool Below(string root,string path){
+            return path.StartsWith(root.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase);
+        }
+        public static void EnsureJobFolder(string path){
+            ExistingParent(path);
+            Directory.CreateDirectory(path);
+            Batch.Local(path);
+        }
+        static void ExistingParent(string path){
+            for(string p=path;p!=null;p=Path.GetDirectoryName(p)){
+                try{
+                    var attributes=File.GetAttributes(p);
+                    if((attributes&FileAttributes.Directory)==0||(attributes&FileAttributes.ReparsePoint)!=0)
+                        throw new InvalidDataException();
+                    Batch.Local(p);
+                    return;
+                }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+            }
+            throw new InvalidDataException();
+        }
+        string ResolveResult(string requested,bool preview){
+            if(!paired||workspace.Length!=32||String.IsNullOrEmpty(requested))throw new InvalidDataException();
+            string path=Path.GetFullPath(requested).TrimEnd('\\');
+            bool current=Below(JobOutputRoot,path);
+            string root=current?JobOutputRoot:LegacyOutputRoot;
+            if(!Below(root,path))throw new InvalidDataException();
+            string limit=root;
+            lock(gate){
+                if(resultScope!=""){
+                    if(UsesJobRoot!=current)throw new InvalidDataException();
+                    if(ScopeFolder!="")limit=Child(root,ScopeFolder);
+                    if(!Directory.Exists(limit))throw new InvalidDataException();
+                }
+            }
+            // The queue can publish a pending job before its result folder exists.
+            // A preview validates the existing parent chain. Downloads always
+            // require a real directory and recheck it immediately before reading.
+            if(Directory.Exists(path))Batch.Local(path);
+            else if(preview)ExistingParent(path);
+            else throw new InvalidDataException();
+            if(String.Equals(path,limit,StringComparison.OrdinalIgnoreCase)||Below(limit,path))return path;
+            if(Below(path,limit))return limit;
             throw new InvalidDataException();
         }
         int agentMask, peerMask=7;
@@ -146,7 +208,8 @@ namespace ComsolCli {
                 entries.Add("下载 output 中的结果    "+Flag((peerMask&Download)!=0));
                 entries.Add("手动发送范围    output"+(permittedOutput==""?"":"\\"+permittedOutput));
                 entries.Add("远程模型    "+(modelScope==""?"配对区 / models":"仅 "+(ModelLabel(Path.Combine(PairRoot,"models",modelScope))??"原模型已移除")+"  ·  禁止上传"));
-                entries.Add("远程下载    配对区 / output"+(resultScope==""?"":" / "+resultScope));
+                entries.Add("远程下载    "+(resultScope==""?"本设备全部新旧结果":
+                    (UsesJobRoot?"新作业":"旧作业")+(ScopeFolder==""?" / 全部":" / "+ScopeFolder)));
             }
             entries.Add("Agent    查看模型、配方与进度    "+Flag((agentMask&Inspect)!=0));
             entries.Add("Agent    提交计算    "+Flag((agentMask&Submit)!=0));
@@ -175,9 +238,10 @@ namespace ComsolCli {
                 note="已复制。请在 Agent 的 MCP 设置中添加本地 stdio 服务。";revision++;return;
             }
             if(offset>0&&index==3){Browse("scope",OutputRoot,OutputRoot);return;}
-            if(offset>0&&(index==4||index==5)){
-                string root=Path.Combine(PairRoot,index==4?"models":"output");
-                Browse(index==4?"modelScope":"resultScope",root,root);return;
+            if(offset>0&&index==5){ResultRoots();return;}
+            if(offset>0&&index==4){
+                string root=Path.Combine(PairRoot,"models");
+                Browse("modelScope",root,root);return;
             }
             if(index<offset)peerMask^=1<<index;
             else agentMask^=1<<(index-offset);
@@ -206,9 +270,23 @@ namespace ComsolCli {
             Display("start","本机在这次连接中做什么？",
                 "请先在提交作业的电脑上创建邀请。",options.ToArray());
         }
+        void ResultRoots(){
+            pickRoot=pickDir="";pickKind="resultRoots";
+            pickPaths=new[]{"",JobOutputRoot,LegacyOutputRoot,null};
+            Display("browse","远程下载范围","仅限本设备。进入目录可继续缩小范围。",
+                "允许本设备全部新旧结果","▸  新作业 · output / 远程作业 / 本设备","▸  旧作业 · 配对区 / output","返回");
+            focus=resultScope==""?0:UsesJobRoot?1:2;
+        }
+        void ChooseResultRoot(int index,bool select){
+            if(index==3){Permissions();focus=5;return;}
+            if(index==0){resultScope="";SavePermissions();Permissions();focus=5;return;}
+            string root=pickPaths[index];
+            Browse("resultScope",root,root);
+            if(select)StepBrowser(0,true);
+        }
         void Browse(string kind,string root,string current){
-            if(!Directory.Exists(root))Directory.CreateDirectory(root);
-            Batch.Local(root);
+            if(Directory.Exists(root))Batch.Local(root);
+            else EnsureJobFolder(root);
             if(current!=root&&!Inside(root,current))throw new InvalidDataException();
             var labels=new List<string>();
             var paths=new List<string>();
@@ -246,11 +324,13 @@ namespace ComsolCli {
             pickRoot=root;pickDir=current;pickKind=kind;pickPaths=paths.ToArray();
             string pathLabel=(files?"models":"output")+(current==root?"":current.Substring(root.Length));
             if(kind=="result"&&permittedOutput!="")pathLabel="output\\"+permittedOutput+current.Substring(root.Length);
-            if(kind=="modelScope"||kind=="resultScope")pathLabel="配对区 / "+(kind=="modelScope"?"models":"output")+current.Substring(root.Length);
+            if(kind=="modelScope")pathLabel="配对区 / models"+current.Substring(root.Length);
+            if(kind=="resultScope")pathLabel=(root==JobOutputRoot?"新作业 / 本设备":"旧作业 / 本设备")+current.Substring(root.Length);
             Display("browse",kind=="modelScope"?"选择一个模型后将禁止上传新模型":kind=="resultScope"?"远程下载范围":files?"发送模型":kind=="scope"?"限制手动发送范围":"发送结果文件夹",
                     pathLabel,labels.ToArray());
             if(scope && current==root){
-                string permitted=kind=="modelScope"?modelScope:kind=="resultScope"?resultScope:permittedOutput;
+                string permitted=kind=="modelScope"?modelScope:kind=="resultScope"?
+                    (UsesJobRoot==(root==JobOutputRoot)?ScopeFolder:""):permittedOutput;
                 if(permitted!=""){
                     int index=paths.IndexOf(Path.Combine(root,permitted.Split('\\')[0]));
                     focus=index>0?index:paths.Count-1;
@@ -258,14 +338,18 @@ namespace ComsolCli {
             }
         }
         void StepBrowser(int index,bool select){
+            if(pickKind=="resultRoots"){ChooseResultRoot(index,select);return;}
             string path=pickPaths[index];
             if(path==null){
                 if(pickDir!=pickRoot){
                     string previous=pickDir;
                     Browse(pickKind,pickRoot,Path.GetDirectoryName(previous));
                     focus=Array.IndexOf(pickPaths,previous);
-                }else if(pickKind=="scope"||pickKind=="resultScope"||pickKind=="modelScope"){
-                    Permissions();focus=pickKind=="scope"?3:pickKind=="modelScope"?4:5;
+                }else if(pickKind=="resultScope"){
+                    bool current=pickRoot==JobOutputRoot;
+                    ResultRoots();focus=current?1:2;
+                }else if(pickKind=="scope"||pickKind=="modelScope"){
+                    Permissions();focus=pickKind=="scope"?3:4;
                 }else Home();
                 return;
             }
@@ -277,10 +361,11 @@ namespace ComsolCli {
             if(pickKind=="modelScope"||pickKind=="resultScope"){
                 string selected=path==pickRoot?"":path.Substring(pickRoot.Length).TrimStart('\\');
                 if(!Directory.Exists(path))throw new InvalidDataException();
+                Batch.Local(path);
                 if(pickKind=="modelScope"){
                     if(selected!=""&&ModelLabel(path)==null)throw new InvalidDataException();
                     modelScope=selected;
-                }else resultScope=selected;
+                }else resultScope=(pickRoot==JobOutputRoot?JobScope:LegacyScope)+selected;
                 SavePermissions();Permissions();focus=pickKind=="modelScope"?4:5;return;
             }
             if(pickKind=="scope"){

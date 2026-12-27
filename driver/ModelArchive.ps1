@@ -7,6 +7,25 @@ function New-ModelEntry([IO.FileInfo]$file) {
     }
 }
 
+# Retain the private upload for re-submission and scoped access. Only the
+# newly created, unambiguously named input may be archived by the solver.
+function New-PairedInput([string]$workspace,[string]$modelsPath,[string]$path,$reserved) {
+    $store=Join-Path $workspace 'models'
+    $file=[IO.FileInfo]::new($path)
+    if ($file.Extension -ine '.mph' -or $file.Directory.Parent.FullName -ne $store -or
+        $file.Directory.Name -cnotmatch '\A模型_\d{8}_\d{6}_[a-f0-9]{8}\z' -or
+        ![ComsolCli.TerminalLink]::AllowedFile($store,$path)) { throw '配对模型不可用' }
+    do { $target=Get-UnusedJobPath $modelsPath $file.BaseName '.mph' $reserved }
+    while ([IO.File]::Exists($target+'.lock'))
+    $tmp=Join-Path $modelsPath ('TEMP_'+[guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::Copy($path,$tmp,$false)
+        [IO.File]::Move($tmp,$target)
+    } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+    $inputFile=[IO.FileInfo]::new($target)
+    [pscustomobject]@{Name=$inputFile.Name;FullName=$target;Entry=(New-ModelEntry $inputFile)}
+}
+
 # The caller holds the queue write lock, shared by all submitting and dispatching windows.
 function Move-ModelEntry([string]$folder, $entry, $queue, [string]$solvedJobDir, [switch]$Restore) {
     if (-not $entry.Path -or -not $folder) { throw '缺少源文件记录，请从工作区选择模型' }

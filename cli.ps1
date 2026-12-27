@@ -25,7 +25,8 @@ param(
     [string]$DispatchBatch = '',
     [switch]$Setup,
     [switch]$Modules,
-    [switch]$Help
+    [switch]$Help,
+    [string]$RecoverRemote
 )
 
 trap {
@@ -173,7 +174,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v3.2.0'
+$script:CliVersion = 'v3.2.1'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -818,6 +819,7 @@ function Show-Help {
     Write-Host '  模型目录默认: <根目录>\models    配方目录: script\recipes'
     Write-Host ''
     Write-Host '  参数:'
+    Write-Host '    -RecoverRemote <模型名片段>  复制旧远程作业到本机目录，可加 -DryRun 预览'
     Write-Host '    -Models <dir>    模型目录'
     Write-Host '    -Recipe "A,B"    指定一个或多个配方，多个名称用逗号分隔'
     Write-Host '    -ModelIndex <n>  直接指定第 n 个模型（从 1 开始；列表最后一项是 solved\ 目录）'
@@ -3485,8 +3487,16 @@ function Open-QueueGuard {
 
 function Publish-JobBatch($TerminalSession = $null) {
     if ($DryRun -or -not $publishReady -or -not $plans.Count) { throw '没有待提交的作业。' }
-    $outDir = Join-Path $Root 'output'
+    $pairId=$TerminalSession.PairId
+    $outDir = if ($pairId) { $TerminalSession.JobOutputRoot } else { Join-Path $Root 'output' }
     $solvedRoot = Join-Path $Models 'solved'
+    if ($pairId) {
+        if ($pairId -cnotmatch '\A[0-9a-f]{32}\z' -or
+            $outDir -ne [IO.Path]::Combine($script:JobsDir,'远程作业',$pairId)) { throw '远程作业目录无效' }
+        [ComsolCli.TerminalLink]::EnsureJobFolder($outDir)
+        [ComsolCli.TerminalLink]::EnsureJobFolder($Models)
+        if ($doSolve) { [ComsolCli.TerminalLink]::EnsureJobFolder($solvedRoot) }
+    }
     $createdDirs = [Collections.Generic.List[string]]::new()
     $transaction = Enter-StateWrite
     try {
@@ -3500,7 +3510,11 @@ function Publish-JobBatch($TerminalSession = $null) {
         $reserved = @{}
         foreach ($existing in $queue) { $reserved[[string]$existing.jobDir] = $true }
         foreach ($existing in $active) {
-            if ($seen.ContainsKey(([string]$existing.model + '|' + $existing.id))) { throw ('另一个窗口已提交同一模型和输出名：' + $existing.id) }
+            foreach ($origin in $existing.model,$existing.pairModel) {
+                if (!$origin) { continue }
+                $reserved[$origin]=$true
+                if ($seen.ContainsKey(([string]$origin + '|' + $existing.id))) { throw ('另一个窗口已提交同一模型和输出名：' + $existing.id) }
+            }
             $dest = $existing.resultDir
             if (-not $dest -and $existing.outDir -and $existing.model) {
                 $dest = [IO.Path]::Combine($existing.outDir,[IO.Path]::GetFileNameWithoutExtension($existing.model))
@@ -3525,9 +3539,14 @@ function Publish-JobBatch($TerminalSession = $null) {
             if (-not [IO.File]::Exists($m.FullName) -or -not [IO.File]::Exists($m.Entry.Path)) {
                 throw ('找不到模型，请刷新列表 ' + $m.Name)
             }
+            $pairModel=$null
+            if ($pairId) {
+                $pairModel=$m.FullName
+                $m=New-PairedInput $TerminalSession.Folder $Models $pairModel $reserved
+            }
             $sourceEntry = if ([IO.Path]::GetDirectoryName($m.Entry.Path) -eq $Models.TrimEnd('\','/')) { $m.Entry }
             $n = $plan.outName
-            $resultDir = Get-UnusedJobPath $outDir $plan.modelName '' $reserved -ReuseEmpty
+            $resultDir = Get-UnusedJobPath $outDir $plan.modelName '' $reserved -ReuseEmpty:(!$pairId)
             $jobDir = Join-Path $resultDir 'log'
             $solvedFile = if ($doSolve) { Get-UnusedJobPath $solvedRoot $n '.mph' $reserved }
             $spec = New-Object System.Collections.Generic.List[string]
@@ -3578,7 +3597,7 @@ function Publish-JobBatch($TerminalSession = $null) {
             [pscustomobject]@{
                 id = $n; model = $m.FullName; displayName = $plan.modelName; recipe = $recipeLabel; comsolBatch = $comsolBatch; driverDir = $driverDir
                 pid = 0; jobDir = $jobDir; outDir = $outDir; resultDir = $resultDir; solvedFile = $solvedFile
-                sourceEntry = $sourceEntry
+                sourceEntry = $sourceEntry; pairId=$pairId; pairModel=$pairModel
                 cores = $Cores; heapMB = $heapMB; requestedCpuGroup = $plan.cpuGroup
                 cpuMode = $cpuMode; cpuBatchId = $cpuBatchId; cpuOrder = $cpuOrder
                 tui = [bool]$TuiRequest; pinnedDriver = $(if ($TuiRequest) { $pinnedDriver })
@@ -3602,6 +3621,17 @@ function Publish-JobBatch($TerminalSession = $null) {
         throw
     } finally { $transaction.Dispose() }
     return $jobs
+}
+
+if ($PSBoundParameters.ContainsKey('RecoverRemote')) {
+    if ([string]::IsNullOrWhiteSpace($RecoverRemote)) { throw '请指定模型名片段' }
+    . (Join-Path $ScriptDir 'driver\TerminalState.ps1')
+    . (Join-Path $ScriptDir 'driver\RecoverRemote.ps1')
+    $session=New-TerminalSession
+    $script:UseTerminal=$true  # Resolve a configured path even before its first local model exists.
+    $modelsRoot=Resolve-ModelsFolder $Models
+    Restore-RemoteFiles -Folder $session.Folder -Models $modelsRoot -Output $JobsDir -Filter $RecoverRemote -Preview:$DryRun
+    exit 0
 }
 
 # A desktop handoff has no console handles. Consume its one-shot marker before

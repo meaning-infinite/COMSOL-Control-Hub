@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v3.2.0" src="https://img.shields.io/badge/version-v3.2.0-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v3.2.1" src="https://img.shields.io/badge/version-v3.2.1-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -38,6 +38,8 @@
 1. **添加设备**　在提交作业的电脑按 `F3`，选「本机作为控制端」，选择网卡，复制邀请。在运行 COMSOL 的电脑按 `F3`，选「本机作为计算端」并授权。每新增一条连接，两端重复一次。旧配对会自动加载。
 2. **选择目标**　按 `Ctrl+D` 或点击右上角设备名。选本机或在线计算端，按 `Enter` 切换。回到工作区核对右上角名称，再按 `Enter` 提交。其他连接继续同步进度并自动取回结果。
 3. **管理设备**　列表显示各端当前运行的中台版本。用方向键选中一行。按 `R` 改名，`M` 管理，`F4` 选线路，`F6` 管权限。控制端也有自己的条目，可单独授权和断开。
+
+计算端将远程作业的输入副本放入 `models/`，解文件放入 `models/solved/`，结果和日志放入 `output/远程作业/<配对 ID>/`。开启自动归档后，求解成功的输入副本移入 `models/archive/`。双方升级至 v3.2.1 后，可在进度和历史中查看归档状态及原因。[恢复旧远程作业](docs/API.md#恢复旧远程作业)
 
 本机 Agent 可通过 MCP 比较已授权计算端的 CPU 占用、空闲逻辑核和排队情况。双方升级到 v3.2.0 或更高版本后，可在两端分别按 `F6` 授予对应设备更新权限，让 Agent 按设备 ID 更新计算端中台。
 

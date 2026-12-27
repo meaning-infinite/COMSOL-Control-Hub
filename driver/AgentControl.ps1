@@ -242,7 +242,9 @@ function Invoke-AgentCommand($call,$agent,$devices,$session,$ui,$controllers) {
         if ($tool -eq 'get_jobs') {
             if (!$remote) { $agent.WatchLocal=$true }
             return @{device=$scope;jobs=@(foreach($j in $rows){
+                $summary=Get-WorkspaceDetail $j.Recipe $j.ArchiveStatus $j.ArchiveMessage $j.SolveOnly
                 $item=@{id=$j.Dir;name=$j.Name;status=$j.Status;stage=$j.Stage;percent=$j.Pct
+                        recipe=$summary.Recipe;archive_status=$summary.ArchiveStatus;archive_message=$summary.ArchiveMessage;detail=$summary.Detail
                         elapsed_seconds=$null;stage_remaining_seconds=$null;eta_rough=$false;cpu_group=$null}
                 if ($null -ne $j.Elapsed -and $j.Elapsed -ge 0) {$item.elapsed_seconds=[math]::Floor($j.Elapsed)}
                 if ($null -ne $j.Group -and $j.Group -ge 0) {$item.cpu_group=$j.Group}
@@ -301,10 +303,9 @@ function Send-LocalJobSignal($agent,$link) {
     $stamp=[IO.File]::GetLastWriteTimeUtc($QueueFile)
     if ($stamp -eq $agent.QueueStamp) {return}
     $ended=@{}
-    $prefix=$JobsDir.TrimEnd('\')+'\'
+    $prefix=[IO.Path]::GetFullPath($JobsDir).TrimEnd('\')+'\'
     foreach ($job in Get-Queue) {
-        if (!$job.jobDir -or $job.status -notin 'done','failed','killed' -or
-            ![IO.Path]::GetFullPath($job.jobDir).StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){continue}
+        if ($job.status -notin 'done','failed','killed' -or !(Test-WorkspaceLocalJob $job $prefix)){continue}
         $ended[$job.jobDir]=$true
         if (!$agent.LocalEnded -or !$agent.LocalEnded.ContainsKey($job.jobDir)){
             [ComsolCli.AgentPipe]::Notify($PSScriptRoot,(Get-WorkspaceJobId $job.jobDir))

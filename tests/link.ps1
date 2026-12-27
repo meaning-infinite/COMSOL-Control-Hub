@@ -79,6 +79,62 @@ namespace ComsolCli {
             }
             throw new Exception("snapshot timeout / "+link.stage);
         }
+        static void RejectResult(TerminalLink link,string path){
+            if(link.VisibleJob(null,path))throw new Exception("job outside its grant");
+            try{link.PermittedResult(path);throw new Exception("download outside its grant");}
+            catch(InvalidDataException){}
+        }
+        static void CheckResultScopes(TerminalLink link){
+            string old=Path.Combine(link.PairRoot,"output","allowed");
+            string current=Directory.CreateDirectory(Path.Combine(link.JobOutputRoot,"allowed")).FullName;
+            string nested=Directory.CreateDirectory(Path.Combine(current,"part")).FullName;
+            string other=Directory.CreateDirectory(Path.Combine(link.OutputRoot,"远程作业",Guid.NewGuid().ToString("N"),"allowed")).FullName;
+            if(link.ModelRoot!=link.folder||link.JobOutputRoot!=Path.Combine(link.OutputRoot,"远程作业",link.Workspace))
+                throw new Exception("wrong device paths");
+            if(link.PermittedResult(old)!=old||link.PermittedResult(current)!=current)throw new Exception("missing legacy or new root");
+            RejectResult(link,link.OutputRoot);RejectResult(link,Path.GetDirectoryName(link.JobOutputRoot));
+            RejectResult(link,link.JobOutputRoot);RejectResult(link,other);
+            RejectResult(link,Path.Combine(current,"..","..",".."));
+            string output=link.OutputRoot;
+            link.ConfigurePaths(Path.Combine(output,"TEMP_junction"));
+            string viaJunction=Path.Combine(link.JobOutputRoot,"allowed");
+            if(!Directory.Exists(viaJunction))throw new Exception("missing NTFS junction fixture");
+            RejectResult(link,viaJunction);
+            string pending=Path.Combine(viaJunction,"pending");
+            if(link.VisibleJob(null,pending))throw new Exception("junction in pending job");
+            try{EnsureJobFolder(pending);throw new Exception("created through junction");}catch(InvalidDataException){}
+            if(Directory.Exists(pending))throw new Exception("side effect through junction");
+            link.Permissions();link.Navigate(link.revision,5,0);link.Navigate(link.revision,1,0);
+            if(link.pickKind!="resultRoots")throw new Exception("browsed through NTFS junction");
+            link.ConfigurePaths(output);
+            // Persist a pre-migration policy, then make sure its relative path
+            // cannot authorize a same-named folder under the new root.
+            link.resultScope="allowed";link.SavePermissions();
+            using(var restored=new TerminalLink(link.folder,link.profile,false)){
+                restored.ConfigurePaths(link.OutputRoot);
+                if(restored.PermittedResult(old)!=old)throw new Exception("lost pre-migration grant");
+                RejectResult(restored,current);
+            }
+            link.Permissions();
+            link.Navigate(link.revision,5,0);
+            if(link.focus!=2)throw new Exception("wrong scope root focus");
+            link.Navigate(link.revision,1,0);
+            link.Navigate(link.revision,1,0);
+            link.Navigate(link.revision,1,2);
+            if(link.stage!="policy"||link.ShareWindow||link.PermittedResult(current)!=nested)throw new Exception("nested job grant");
+            using(var restored=new TerminalLink(link.folder,link.profile,false)){
+                restored.ConfigurePaths(link.OutputRoot);
+                if(restored.PermittedResult(current)!=nested)throw new Exception("lost new grant");
+                RejectResult(restored,old);RejectResult(restored,other);
+            }
+            link.Navigate(link.revision,5,0);
+            link.Navigate(link.revision,1,2);
+            if(link.PermittedResult(current)!=current||link.ShareWindow)throw new Exception("whole new root grant");
+            RejectResult(link,old);
+            link.Navigate(link.revision,5,0);link.Navigate(link.revision,0,0);
+            if(!link.ShareWindow||link.PermittedResult(old)!=old)throw new Exception("clear both grants");
+            Console.WriteLine("PASS current and legacy result roots, nested scopes, same-name isolation, persistence, parent and NTFS junction rejection");
+        }
         static void RestartOne(ref TerminalLink link,TerminalLink other){
             int before=other.reconnects;
             string id=link.Workspace;
@@ -198,7 +254,8 @@ namespace ComsolCli {
                 for(int i=0;i<3;i++){
                     requests[i]=Incoming(w[i]);
                     if(requests[i].Job!="same")throw new Exception("job id");
-                    string output=Directory.CreateDirectory(Path.Combine(w[i].PairRoot,"output","same")).FullName;
+                    w[i].ConfigurePaths(Path.Combine(w[i].folder,"output"));
+                    string output=Directory.CreateDirectory(Path.Combine(w[i].JobOutputRoot,"same")).FullName;
                     File.WriteAllText(Path.Combine(output,"same.csv"),"worker-"+i);
                     requests[i].LocalFolder=output;
                 }
@@ -349,6 +406,7 @@ namespace ComsolCli {
                     throw new Exception("lost source address");
                 a.SaveRoute(ep,"");b.SaveRoute(ep,"");
                 b.ConfigurePaths(root);
+                CheckResultScopes(b);
                 b.Permissions();
                 if(b.Allows(2,true)||b.HasAgent)throw new Exception("Agent default");
                 b.Navigate(b.revision,7,0);
@@ -358,6 +416,7 @@ namespace ComsolCli {
                 b.Navigate(b.revision,0,1);
                 if(b.stage!="policy")throw new Exception("go back");
                 b.Navigate(b.revision,5,0);
+                b.Navigate(b.revision,2,0);
                 b.Navigate(b.revision,1,2);
                 string blocked=Directory.CreateDirectory(Path.Combine(b.PairRoot,"output","other")).FullName;
                 try{b.PermittedResult(blocked);throw new Exception("unsafe sibling");}catch(InvalidDataException){}
@@ -367,13 +426,20 @@ namespace ComsolCli {
                 b.Navigate(b.revision,1,0);
                 if(b.stage!="policy"||b.Read(-1).Focus!=4)throw new Exception("one click model scope");
                 if(b.Allows(2,false)||b.ModelAllowed("nonexistent"))throw new Exception("model scope");
+                string original=Path.Combine(b.PairRoot,"models",b.modelScope,"测试.mph");
+                string granted=Path.Combine(b.PairRoot,"output","allowed");
+                if(!b.VisibleJob(original,granted)||b.VisibleJob(model,granted)||
+                   b.VisibleJob(original,Path.Combine(b.JobOutputRoot,"allowed")))throw new Exception("combined model and result scope");
                 b.Navigate(b.revision,4,0);
                 if(b.Read(-1).Focus!=1||!b.choices[1].Contains("当前"))throw new Exception("scope focus");
                 b.Navigate(b.revision,0,0);
                 b.Navigate(b.revision,5,0);
+                b.Navigate(b.revision,2,0);
                 b.Navigate(b.revision,1,0);
                 b.Navigate(b.revision,0,1);
                 if(b.Read(-1).Focus!=1||b.stage!="browse")throw new Exception("folder focus");
+                b.Navigate(b.revision,0,1);
+                if(b.Read(-1).Focus!=2||b.stage!="browse")throw new Exception("legacy root focus");
                 b.Navigate(b.revision,0,1);
                 a.ConfigurePaths(root);
                 a.Permissions();a.Navigate(a.revision,1,0);
@@ -449,7 +515,11 @@ $source=$source.Replace('if(!ValidAddress(next))','if(!IPAddress.IsLoopback(next
 Add-Type -TypeDefinition ($source+[Environment]::NewLine+$fixture) -ReferencedAssemblies System.dll,System.Core.dll,System.Security.dll,System.Windows.Forms.dll,System.Web.Extensions.dll
 $root=Join-Path ([IO.Path]::GetTempPath()) ('TEMP_link_'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
+$junction=Join-Path $root 'TEMP_junction\远程作业'
 try {
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $junction))
+    $target=[IO.Directory]::CreateDirectory((Join-Path $root '远程作业'))
+    $null=New-Item -ItemType Junction -Path $junction -Target $target.FullName
     $env:HTTP_PROXY='http://127.0.0.1:1'
     $env:HTTPS_PROXY=$env:ALL_PROXY=$env:HTTP_PROXY
     $log=Join-Path $root 'software'
@@ -471,6 +541,7 @@ try {
     'PASS route reuse, manual reconnect, proxy environment, browser focus, Agent permissions, restart without invitation, scoped upload, download, forget, TLS loopback, model, authenticated reconnect, results, decline, path restrictions, disconnect'
 } finally {
     if([IO.Path]::GetFileName($root) -match '^TEMP_link_[0-9a-f]{32}$' -and (Split-Path -Parent $root) -eq [IO.Path]::GetTempPath().TrimEnd('\')){
+        if ([IO.Directory]::Exists($junction)) { [IO.Directory]::Delete($junction) }
         Remove-Item -LiteralPath $root -Recurse -Force
     }
 }

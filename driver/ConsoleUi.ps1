@@ -18,7 +18,8 @@ function Get-TerminalCatalog([string]$folder) {
     $issue = if (-not $raw.Count -and -not $solved.Count) { '放入模型后按 F5  ' + $folder } else { '' }
     try { $recipes = @(Get-Recipes -NamesOnly) }
     catch { $recipes = @(); $issue = $_.Exception.Message }
-    [pscustomobject]@{ Source=$raw; Solved=$solved; Recipes=$recipes; Issue=$issue; Archive=$archive; ArchiveTime=$stamp; Archived=@() }
+    [pscustomobject]@{ Source=$raw; Solved=$solved; Recipes=$recipes; Issue=$issue; Archive=$archive; ArchiveTime=$stamp; Archived=@()
+        SourceTime=[IO.Directory]::GetLastWriteTimeUtc($folder); SolvedTime=[IO.Directory]::GetLastWriteTimeUtc($path) }
 }
 
 function Get-PreviousModelIndices($before, $after) {
@@ -59,20 +60,35 @@ function Get-TerminalSourceNames($source) {
 # restore changes the sorted list. Several shortcuts can share one target.
 function Sync-TerminalArchive($ui, $catalog, [switch]$Force) {
     $stamp = [IO.Directory]::GetLastWriteTimeUtc($catalog.Archive)
-    if (-not $Force -and $stamp -eq $catalog.ArchiveTime) { return }
-    if (-not $Force -and $ui.ViewingArchive -and -not (Show-TerminalArchive $ui $catalog -Background)) { return }
-    $source = @(Get-ModelFiles ([IO.Path]::GetDirectoryName($catalog.Archive)))
-    $indices = @(Get-PreviousModelIndices $catalog.Source $source)
-    if (-not $ui.UpdateSources([string[]]@(Get-TerminalSourceNames $source),[int[]]$indices)) { return }
-    $catalog.Source = $source
-    $catalog.ArchiveTime = $stamp
+    $folder=[IO.Path]::GetDirectoryName($catalog.Archive)
+    $solvedDir=Join-Path $folder 'solved'
+    $sourceTime=[IO.Directory]::GetLastWriteTimeUtc($folder)
+    $solvedTime=[IO.Directory]::GetLastWriteTimeUtc($solvedDir)
+    if (!$Force -and $stamp -eq $catalog.ArchiveTime -and $sourceTime -eq $catalog.SourceTime -and
+        $solvedTime -eq $catalog.SolvedTime) { return }
+    if (!$Force -and $ui.ViewingArchive -and !(Show-TerminalArchive $ui $catalog -Background)) { return }
+    $source=@(if ([IO.Directory]::Exists($folder)) { Get-ModelFiles $folder })
+    $solved=@(if ([IO.Directory]::Exists($solvedDir)) { Get-ModelFiles $solvedDir })
+    $indices=[int[]]@(Get-PreviousModelIndices $catalog.Source $source)
+    $exports=[int[]]@(Get-PreviousModelIndices ($catalog.Solved + $catalog.Source) ($solved + $source))
+    if (!$ui.UpdateSources([string[]]@(Get-TerminalSourceNames $source),$indices,
+        [string[]]@(Get-TerminalSolvedNames $solved),$exports)) { return }
+    $catalog.Source=$source
+    $catalog.Solved=$solved
+    $catalog.SourceTime=$sourceTime
+    $catalog.SolvedTime=$solvedTime
+    $catalog.ArchiveTime=$stamp
+}
+
+function Get-TerminalSolvedNames($items) {
+    foreach ($m in $items) {
+        if ($m.Missing) { '[失效] solved/' + $m.Name } else { 'solved/' + [IO.Path]::GetFileName($m.FullName) }
+    }
 }
 
 function Set-TerminalCatalog($ui, $catalog, $previous = $null) {
     $raw = @(Get-TerminalSourceNames $catalog.Source)
-    $solved = @(foreach ($m in $catalog.Solved) {
-        if ($m.Missing) { '[失效] solved/' + $m.Name } else { 'solved/' + [IO.Path]::GetFileName($m.FullName) }
-    })
+    $solved = @(Get-TerminalSolvedNames $catalog.Solved)
     $choices = [string[]]@($catalog.Recipes | ForEach-Object { $_.Name })
     if ($previous) {
         $sources = [int[]]@(Get-PreviousModelIndices $previous.Source $catalog.Source)
@@ -124,20 +140,19 @@ function ConvertTo-TerminalRow($job) {
         }
         'failed' {
             $row.Stage = '失败'
-            $row.Detail = (@($job.solveError,$job.cpuPlacementError,$job.exitcode) | Where-Object { $_ }) -join '  '
+            $row.Detail = (@($job.solveError,$job.cpuPlacementError,$job.exitcode,$job.recipe) | Where-Object { $_ }) -join '  '
         }
         default { $row.Stage = '已终止' }
     }
-    if ($job.status -in @('done','killed','failed') -and $job.sourceEntry) {
-        $row.SourceName = [IO.Path]::GetFileName($job.sourceEntry.Path)
+    if ($job.status -in @('done','killed','failed')) {
+        if ($job.sourceEntry.Path) { $row.SourceName = [IO.Path]::GetFileName($job.sourceEntry.Path) }
         $note = ''
         if ($job.archivedSource) {
             $row.SourceName = ''
             $note = '已归档 archive/' + [IO.Path]::GetFileName($job.archivedSource)
         } elseif ($job.archiveError) { $note = '未归档 ' + $job.archiveError }
         if ($note) {
-            if ($job.status -eq 'failed') { $row.Detail = ($row.Detail + '  ' + $note).Trim() }
-            else { $row.Detail = ($note + '  ' + $row.Detail).Trim() }
+            $row.Detail = ($note + '  ' + $row.Detail).Trim()
         }
     }
     $row
@@ -388,7 +403,10 @@ function Start-Terminal {
                         'ListArchive' { Show-TerminalArchive $ui $catalog }
                         { $_ -in @('Archive','Restore') } {
                             $guard = Open-QueueGuard
-                            try { $message = Invoke-TerminalArchive $request $catalog $session $Models 3>$null }
+                            try {
+                                $scope=if ($request.JobDir -and $hub) { Get-HubTrackedJobs $hub $session } else { $session }
+                                $message = Invoke-TerminalArchive $request $catalog $scope $Models 3>$null
+                            }
                             finally { $guard.Dispose() }
                             if ($request.Kind -eq 'Restore') { Show-TerminalArchive $ui $catalog }
                             $ui.Notify($message)
@@ -400,7 +418,7 @@ function Start-Terminal {
                             finally { $guard.Dispose() }
                             if ($controller) { [void]$controllers.Add($controller) }
                         }
-                        'History' { $ui.SetHistory([ComsolCli.UiJob[]]@(Get-TerminalHistory 3>$null)) }
+                        'History' { $ui.SetHistory([ComsolCli.UiJob[]]@(Get-TerminalHistory $session 3>$null)) }
                         'Toggle' {
                             Update-TerminalPreference $updates $ui $request.Mode
                             $ui.Notify('')

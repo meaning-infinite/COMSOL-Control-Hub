@@ -12,7 +12,7 @@
         'driver/TerminalLink.cs','driver/PairedWorkspace.cs','driver/Workspace.ps1','driver/DeviceHub.ps1','driver/SoftwareLog.cs',
         'driver/LinkAccess.cs','driver/LinkRoutes.cs','driver/AgentControl.ps1','driver/AgentMcp.ps1','driver/AgentPipe.cs',
         'driver/PerformanceLog.cs','driver/ExportDriver$Job.class','driver/ExportDriver$SolUse.class','driver/ExportDriver$CsvStream.class',
-        'driver/ExportDriver$SliceSink.class','driver/ExportDriver$JobFailure.class','driver/ModelArchive.ps1',
+        'driver/ExportDriver$SliceSink.class','driver/ExportDriver$JobFailure.class','driver/ModelArchive.ps1','driver/RecoverRemote.ps1',
         'modules/table.psd1','modules/spectrum.psd1','modules/bigtable.psd1','modules/image.psd1',
         'modules/integral.psd1','modules/slice2d.psd1','modules/modes.psd1','modules/solverlog.psd1','docs/API.md',
         'docs/COMSOL-API.md','recipes/README.md','recipes/99_求解器历史记录导出.psd1','recipes/01_波长域通用大表.psd1',

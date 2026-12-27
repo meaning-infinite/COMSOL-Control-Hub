@@ -45,23 +45,82 @@ function Get-WorkspaceJobId([string]$path) {
     try { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($path))).Replace('-','') }
     finally { $sha.Dispose() }
 }
+# UiJob.Detail may contain arbitrary solver logs or exception text. Build the
+# public detail from bounded fields, on both sides of the connection.
+function Get-WorkspaceDetail($recipe,$archive,$reason,$solveOnly) {
+    if ($recipe -isnot [string] -or $recipe.Length -gt 240 -or
+        $recipe -match '[\\/:*?"<>|\p{Cc}\p{Cf}\p{Zl}\p{Zp}]') { $recipe='' }
+    $only=$solveOnly -is [bool] -and $solveOnly
+    if ($only) {$recipe=''}
+    $note=$message=$status=''
+    if ($archive -is [string] -and $archive -ceq 'archived') {
+        $status='archived'
+        $note='已归档'
+    } elseif ($archive -is [string] -and $archive -ceq 'failed') {
+        $status='failed'
+        # Only fixed, path-free messages from Move-ModelEntry are public.
+        $message='请在计算端查看原因'
+        if ($reason -is [string] -and $reason.Length -le 80) {
+            foreach ($known in @('缺少源文件记录，请从工作区选择模型','只能在工作区与归档目录之间移动模型',
+                '源文件已移走或不存在，请按 F5 刷新','跳过文件系统链接','其他作业正在使用此文件或已排队',
+                '归档目录不能是文件系统链接','目标文件有锁，已保留源文件','源文件已更改，请按 F5 刷新后重新选择',
+                '源文件有锁，已保留')) {
+                if ($reason.Equals($known,[StringComparison]::Ordinal)) { $message=$known; break }
+            }
+        }
+        $note='未归档 '+$message
+    }
+    $label=if ($only) {'仅求解'} else {$recipe}
+    @{Recipe=$recipe; SolveOnly=$only; ArchiveStatus=$status; ArchiveMessage=$message; Detail=($note+'  '+$label).Trim()}
+}
+
+function Test-WorkspaceLocalJob($job,$prefix) {
+    if (!$job.jobDir -or $job.pairId) {return $false}
+    $reserved=$prefix+'远程作业\'
+    foreach ($dir in $job.jobDir,$job.resultDir) {
+        if (!$dir) {continue}
+        $full=[IO.Path]::GetFullPath($dir).TrimEnd('\')+'\'
+        if (!$full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or
+            $full.StartsWith($reserved,[StringComparison]::OrdinalIgnoreCase)) {return $false}
+    }
+    $true
+}
+
 function Get-WorkspaceRows($state,$limits=$null,$ui=$null) {
-    $prefix=if($state.LocalOutput){$state.LocalOutput}else{Join-Path $state.Root 'output\'}
-    $prefix=$prefix.TrimEnd('\')+'\'
+    $local=[bool]$state.LocalOutput
+    $comparison=[StringComparison]::OrdinalIgnoreCase
+    $prefix=if ($local) {$state.LocalOutput} else {Join-Path $state.Root 'output'}
+    $prefix=[IO.Path]::GetFullPath($prefix).TrimEnd('\')+'\'
+    $newRoot=if (!$local -and $state.Key -and $state.JobOutputRoot) {
+        [IO.Path]::GetFullPath($state.JobOutputRoot).TrimEnd('\')+'\'
+    }
     $watch=$state.Monitor
-    $mirror=$limits -and $limits.ShareWindow -and $watch -and $watch.Dirs
-    if ($mirror) { $localPrefix=[IO.Path]::GetFullPath($JobsDir).TrimEnd('\')+'\' }
+    $mirror=!$local -and $limits -and $limits.ShareWindow -and $watch -and $watch.Dirs
+    if ($local) { $localPrefix=$prefix }
+    elseif ($mirror) { $localPrefix=[IO.Path]::GetFullPath($JobsDir).TrimEnd('\')+'\' }
     $paired=@{}
     $jobs=@(foreach ($candidate in Get-Queue) {
         if (!$candidate.jobDir) {continue}
         $path=[IO.Path]::GetFullPath($candidate.jobDir)
-        if ($path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
-            $result=if ($candidate.resultDir) {$candidate.resultDir}else{$path}
-            if ($limits -and !$limits.VisibleJob($candidate.model,$result)) {continue}
-            $paired[$path]=$true
-        } elseif (!$mirror -or !$watch.Dirs.Contains($path) -or
-                  !$path.StartsWith($localPrefix,[StringComparison]::OrdinalIgnoreCase)) {continue}
+        $result=if ($candidate.resultDir) {[IO.Path]::GetFullPath($candidate.resultDir)} else {$path}
+        if (!$local -and $newRoot -and $path.StartsWith($newRoot,$comparison)) {
+            if ($candidate.pairId -isnot [string] -or $candidate.pairId -cne $state.Key -or
+                !$result.StartsWith($newRoot,$comparison)) {continue}
+        } elseif (!$local -and $path.StartsWith($prefix,$comparison)) {
+            # Legacy jobs live under the pairing's original private output directory.
+            if (($candidate.pairId -and $candidate.pairId -cne $state.Key) -or !$result.StartsWith($prefix,$comparison)) {continue}
+        } else {
+            if (!$local -and (!$mirror -or !$watch.Dirs.Contains($path))) {continue}
+            if (!(Test-WorkspaceLocalJob $candidate $localPrefix)) {continue}
+            if (!$local) {
+                if (!$ui -or !$ui.IsDismissed($path)) { $candidate }
+                continue
+            }
+        }
+        $model=if ($candidate.pairModel) {$candidate.pairModel} else {$candidate.model}
+        if ($limits -and !$limits.VisibleJob($model,$result)) {continue}
         if ($ui -and $ui.IsDismissed($path)) {continue}
+        $paired[$path]=$true
         $candidate
     })
     $map=@{}
@@ -72,9 +131,14 @@ function Get-WorkspaceRows($state,$limits=$null,$ui=$null) {
         if (!$readOnly) {$map[$id]=$job}
         # Mirror progress only. Never publish log text, full paths or download handles for window jobs.
         $safeStage=if ($row.Status -eq 'pending') {'排队'}else{$row.Stage}
-        [ordered]@{Dir=$id; Name=[IO.Path]::GetFileName($row.Name); Status=$row.Status; Stage=$safeStage;
+        $entry=[ordered]@{Dir=$id; Name=[IO.Path]::GetFileName($row.Name); Status=$row.Status; Stage=$safeStage;
             When=$row.When; Group=$row.Group; Pct=$row.Pct; Elapsed=$row.Elapsed; Eta=$row.Eta;
             RoughEta=$row.RoughEta; Export=$row.Export; MonitorOnly=$readOnly}
+        if (!$readOnly) {
+            $archive=if ($job.archivedSource) {'archived'} elseif ($job.archiveError) {'failed'}
+            $entry+=Get-WorkspaceDetail $job.recipe $archive $job.archiveError ($job.mode -eq 'solve-only')
+        }
+        $entry
     })
     $state.Map=$map
     $rows
@@ -125,8 +189,10 @@ function Invoke-WorkspaceRequest($q,$state,$ui,$controllers,$localModel=$null) {
     # These local variables are dynamically scoped to the existing submission pipeline.
     if (!$localModel) {
         $Root=$state.Root
-        $Models=Join-Path $Root 'models'
-        $JobsDir=Join-Path $Root 'output'
+        $pairModels=Join-Path $Root 'models'
+        $legacyOutput=Join-Path $Root 'output'
+        $Models=if ($state.ModelRoot) { $state.ModelRoot } else { $pairModels }
+        $JobsDir=if ($state.JobOutputRoot) { $state.JobOutputRoot } else { $legacyOutput }
     }
     if ($q.Action -eq 4) {
         $inbox=Join-Path $state.Root 'inbox'
@@ -153,7 +219,8 @@ function Invoke-WorkspaceRequest($q,$state,$ui,$controllers,$localModel=$null) {
         if ($job.status -ne 'done') { throw 'not complete' }
         $path=if ($job.resultDir) { $job.resultDir } else { $job.jobDir }
         $full=[IO.Path]::GetFullPath($path)
-        if (![ComsolCli.TerminalLink]::Inside($JobsDir,$full) -or ![IO.Directory]::Exists($full)) { throw 'result outside workspace' }
+        if ((![ComsolCli.TerminalLink]::Inside($JobsDir,$full) -and
+             ![ComsolCli.TerminalLink]::Inside($legacyOutput,$full)) -or ![IO.Directory]::Exists($full)) { throw 'result outside workspace' }
         $q.LocalFolder=$full
         return
     }
@@ -162,7 +229,7 @@ function Invoke-WorkspaceRequest($q,$state,$ui,$controllers,$localModel=$null) {
         if (!$q.Agent -or ![ComsolCli.TerminalLink]::AllowedFile($Models,$localModel.FullName)) {throw 'model'}
         $source=@($localModel)
     } else {
-    $entry=@(Get-WorkspaceFolders $Models | Where-Object { $_.Id -ceq $q.Model })
+    $entry=@(Get-WorkspaceFolders $pairModels | Where-Object { $_.Id -ceq $q.Model })
     if ($entry.Count -ne 1) {throw 'model'}
     $source=@(Get-ModelFiles $entry[0].Dir | Where-Object { $_.FullName -eq [IO.Path]::Combine($entry[0].Dir,$entry[0].Name) })
     if ($source.Count -ne 1) {throw 'model changed'}
@@ -207,7 +274,9 @@ function Step-WorkspaceServer($link,$state,$session,$ui,$controllers,$name='',$u
         $state.Root=Join-Path $session.Folder ('workspaces\'+$state.Key)
         foreach ($name in 'models','output') { [void][IO.Directory]::CreateDirectory((Join-Path $state.Root $name)) }
         foreach ($name in 'models','output') {if (![ComsolCli.TerminalLink]::Inside($state.Root,(Join-Path $state.Root $name))) {throw 'directory'}}
-        $state.Session=[pscustomobject]@{Folder=$state.Root;Dirs=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);Leases=@{};Focus=''}
+        $state.ModelRoot=$link.ModelRoot
+        $state.JobOutputRoot=$link.JobOutputRoot
+        $state.Session=[pscustomobject]@{Folder=$state.Root;PairId=$state.Key;JobOutputRoot=$state.JobOutputRoot;Dirs=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);Leases=@{};Focus=''}
         $state.Map=@{}
         $state.Next=[datetime]::MinValue
     }
@@ -219,7 +288,8 @@ function Step-WorkspaceServer($link,$state,$session,$ui,$controllers,$name='',$u
             if ($q.Action -eq 3) {
                 $job=$state.Map[$q.Job]
                 $path=if ($job.resultDir) {$job.resultDir}else{$job.jobDir}
-                if (!$job -or !$link.VisibleJob($job.model,$path)) {throw 'scope'}
+                $pairModel=if ($job.pairModel) { $job.pairModel } else { $job.model }
+                if (!$job -or !$link.VisibleJob($pairModel,$path)) {throw 'scope'}
             }
             if ($q.Action -eq 6) {
                 if (!$q.Agent) { throw 'denied' }
@@ -315,6 +385,7 @@ function Show-Workspace($state,$catalog,$ui) {
         foreach($k in 'Group','Pct','Elapsed','Eta','RoughEta','Export'){$row.$k=$item.$k}
         $row.MonitorOnly=[bool]$item.MonitorOnly
         if($row.MonitorOnly){$row.Detail='计算端本窗口 · 仅同步进度'}
+        else { $row.Detail=(Get-WorkspaceDetail $item.Recipe $item.ArchiveStatus $item.ArchiveMessage $item.SolveOnly).Detail }
         $row.At=[datetime]::UtcNow
         $row
     })

@@ -5,7 +5,7 @@ $repo=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'driver/CpuPlacement.ps1')
 . (Join-Path $repo 'driver/ConsoleUi.ps1')
 Import-CliRuntime
-$script:CliVersion='v3.2.0'
+$script:CliVersion='v3.2.1'
 $base=Join-Path ([IO.Path]::GetTempPath()) ('TEMP_devices_'+[guid]::NewGuid().ToString('N'))
 $modelsHome=Join-Path $base 'models'
 $JobsDir=Join-Path $base 'output'
@@ -46,7 +46,7 @@ function Submit-Terminal($request,$catalog,$terminalSession,$view) {
     if($expectedRoot){
         $testJob=[IO.Directory]::CreateDirectory((Join-Path $JobsDir 'mock')).FullName
         [IO.File]::WriteAllText((Join-Path $testJob 'remote.csv'),'OK,28')
-        $script:items=@([pscustomobject]@{jobDir=$testJob;name='remote';status='running'})
+        $script:items=@([pscustomobject]@{jobDir=$testJob;pairId=$terminalSession.PairId;pairModel=$catalog.Source[0].FullName;name='remote';status='running'})
         $view.Submitted($testJob,$false,1)
     }
 }
@@ -251,7 +251,7 @@ try {
         if (!$proc.HasExited) {throw 'MCP timeout'}
         if ($proc.ExitCode) {throw $stderr.Result}
         $parts=@($stdout.Result.Trim() -split '\r?\n' | ForEach-Object {ConvertFrom-Json -InputObject $_})
-        Verify-Device ($parts.Count -eq 4 -and $parts[0].result.serverInfo.version -eq '3.2.0' -and $parts[1].result.tools.Count -eq 8 -and $parts[3].error.code -eq -32602) 'MCP handshake'
+        Verify-Device ($parts.Count -eq 4 -and $parts[0].result.serverInfo.version -eq '3.2.1' -and $parts[1].result.tools.Count -eq 8 -and $parts[3].error.code -eq -32602) 'MCP handshake'
         $schema=($parts[1].result.tools | Where-Object name -eq 'update_hub').inputSchema
         Verify-Device (!$schema.additionalProperties -and $schema.properties.target.enum.Count -eq 1 -and
             $schema.properties.target.enum[0] -eq 'remote' -and ($schema.required -join ',') -eq 'target,device' -and
@@ -378,7 +378,7 @@ try {
         $body
     }
     $remoteList=Invoke-FixtureRemote get_workspace @{}
-    Verify-Device ($remoteList.models.Count -eq 1 -and $remoteList.version -eq 'v3.2.0') 'remote agent catalog and current version'
+    Verify-Device ($remoteList.models.Count -eq 1 -and $remoteList.version -eq 'v3.2.1') 'remote agent catalog and current version'
     $a=$client.Workspace
     $before=(Invoke-FixtureRemote list_devices @{}).devices[0]
     Verify-Device ($before.update_supported -and !$before.can_update -and !$before.update_status -and
@@ -421,7 +421,7 @@ try {
     Verify-Device ($fixtureUpdates.Count -eq 1 -and $fixtureUpdates.Workspace -eq $worker.Workspace -and
         $ack.accepted -and $ack.device -eq $a -and !$ack.submitted -and !$ack.upgraded -and
         $ack.update_status -eq '模拟检查中' -and $checking.update_status -eq $ack.update_status -and
-        $checking.version -eq $ack.version -and $ack.version -eq 'v3.2.0') 'restricted update acknowledgement never claims installation'
+        $checking.version -eq $ack.version -and $ack.version -eq 'v3.2.1') 'restricted update acknowledgement never claims installation'
     Switch-FixtureGrants $client @(0,1,2,3,4)
     Invoke-FixtureRemote update_hub @{device=$a} -ExpectDenied
     Switch-FixtureGrants $worker @(0,1,2,6,7,8,10)
@@ -489,6 +489,7 @@ try {
     $null=[IO.Directory]::CreateDirectory((Join-Path $serverState.Root 'output\restricted'))
     $worker.Navigate($worker.Read(-1).Revision,1,0)
     $worker.Navigate($worker.Read(-1).Revision,5,0)
+    $worker.Navigate($worker.Read(-1).Revision,2,0)
     $screen=$worker.Read(-1)
     $idx=[array]::IndexOf($screen.Choices,'▸  restricted')
     Verify-Device ($screen.Stage -eq 'browse' -and $idx -gt 0) 'open result scope within paired output'
