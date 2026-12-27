@@ -27,7 +27,7 @@ try {
     $batch=Join-Path $root 'fake comsolbatch.exe'
     [IO.File]::WriteAllBytes($batch,[byte[]]@())
     $cs=Join-Path $app 'driver\TerminalWindow.cs'
-    $source=[IO.File]::ReadAllText($cs).Replace('Text = Product;', 'Opacity=0; ShowInTaskbar=false; Text = Product;').Replace('Activate();','')
+    $source=[IO.File]::ReadAllText($cs).Replace('Text = Product;', 'Opacity=0; ShowInTaskbar=false; Text = Product;').Replace('timer.Start(); Activate();','timer.Start();')
     $source=$source.Replace('protected override void OnShown(', 'protected override bool ShowWithoutActivation {get{return true;}} protected override void OnShown(')
     [IO.File]::WriteAllText($cs,$source)
     # Exercise one update restart after the launcher exits. Record the actual

@@ -133,22 +133,21 @@ namespace ComsolCli
             readonly ProjectStrip strip=new ProjectStrip();
             readonly PickList[] picks={new PickList(),new PickList()};
             readonly Label[] totals={Caption("",Ocean),Caption("",Ocean)};
-            readonly Label[] missing={Caption("没有模型，请检查设置中的模型目录",Slate),Caption("暂无配方",Slate)};
+            readonly Label[] missing={Caption("拖入 .mph 添加模型",Slate),Caption("拖入 .psd1 添加配方",Slate)};
             readonly Button[] modes=new Button[3], all=new Button[2];
             readonly Label projects=Caption("计算概览",Navy), cpuTitle=Caption("CPU 分配",Navy);
             readonly Label summary=Caption("",Slate);
             readonly ComboBox cpu=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat};
-            Button previous,next,submit,again,reload,archive;
+            Button previous,next,submit,again,archive;
             bool binding;
             void BuildHome() {
                 home.BackColor=Paper;
                 previous=Tool("‹",delegate {strip.ScrollBy(-1);});
                 next=Tool("›",delegate {strip.ScrollBy(1);});
-                reload=Tool("刷新",delegate {Run(ConsoleKey.N);});
                 archive=Tool("归档模型",delegate {Modify(delegate { ui.workspace.pane=0; ui.Key(ConsoleKey.R,'\0',false,false); });});
                 submit=Tool("提交作业",delegate {Run(ConsoleKey.Enter);},true);
                 again=Tool("连续提交",delegate {Run(ConsoleKey.Enter,true);});
-                home.Controls.AddRange(new Control[]{projects,previous,next,strip,cpu,cpuTitle,summary,submit,again,reload,archive});
+                home.Controls.AddRange(new Control[]{projects,previous,next,strip,cpu,cpuTitle,summary,submit,again,archive});
                 strip.Open=OpenProject;
                 cpu.SelectedIndexChanged+=delegate {
                     if(binding || cpu.SelectedIndex<0) return;
@@ -165,23 +164,103 @@ namespace ComsolCli
                 for(int i=0;i<2;i++) {
                     int pane=i;
                     all[i]=Tool("全选",delegate {Modify(delegate {
-                        ui.workspace.pane=pane;
+                        ui.Current.CommitNumbers(); ui.workspace.pane=pane;
                         if(ui.Current.Count==ui.Current.Items.Length) ui.Current.ClearSelection();
                         else ui.Current.All();
                     });});
-                    picks[i].Pick=delegate(int index) {
+                    var pick=picks[i];
+                    pick.Route=ProcessCmdKey;
+                    pick.Choose=delegate(int index,bool ctrl,bool shift) {
                         Modify(delegate {
-                            var list=picks[pane].Data;
-                            if(list!=(pane==0?ui.Models:ui.workspace.recipes) || index>=list.Items.Length) return;
+                            var list=pick.Data;
+                            if(list!=(pane==0?ui.Models:ui.workspace.recipes) || index<0 || index>=list.Items.Length) return;
                             ui.Current.CommitNumbers();
-
-                            if(!list.HasMarks && list.Count>0) list.Toggle(); // Pin the initial implicit selection.
-                            ui.workspace.pane=pane; list.Index=index;
-                            list.Toggle();
+                            ui.workspace.invalidNumber=false; ui.workspace.pane=pane;
+                            list.Select(pick.Order,index,pick.AnchorIndex,ctrl,shift);
+                            if(!shift) pick.AnchorIndex=index;
                         });
                     };
-                    home.Controls.AddRange(new Control[]{totals[i],all[i],picks[i],missing[i]});
+                    pick.Pick=delegate(int index) { pick.Choose(index,true,false); };
+                    home.Controls.AddRange(new Control[]{totals[i],all[i],pick,missing[i]});
+                    foreach(Control zone in new Control[]{pick,missing[i]}) {
+                        zone.AllowDrop=true;
+                        zone.DragEnter+=delegate(object sender,DragEventArgs e) {
+                            if(DropFiles(e,pane)!=null) e.Effect=DragDropEffects.Link;
+                        };
+                        zone.DragDrop+=delegate(object sender,DragEventArgs e) {
+                            var paths=DropFiles(e,pane);
+                            if(paths==null) return;
+                            int count=0;
+                            try {
+                                foreach(var file in paths) {
+                                    AddShortcut(pane==0?ui.ModelsPath:ui.RecipesPath,file);
+                                    count++;
+                                }
+                                Modify(delegate { ui.notice="已添加 "+count+" 个快捷方式"; });
+                            } catch(Exception ex) { Modify(delegate { ui.notice="已添加 "+count+" 个，添加失败  "+ex.GetBaseException().Message; }); }
+                        };
+                    }
                 }
+            }
+            string[] DropFiles(DragEventArgs e,int pane) {
+                if(ui.remote || ui.busy || (e.AllowedEffect&DragDropEffects.Link)==0) return null;
+                var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+                if(paths==null || paths.Length==0) return null;
+                foreach(string path in paths)
+                    if(!String.Equals(System.IO.Path.GetExtension(path),pane==0?".mph":".psd1",StringComparison.OrdinalIgnoreCase)) return null;
+                return paths;
+            }
+            static void AddShortcut(string dir,string file) {
+                if(!System.IO.File.Exists(file)) throw new System.IO.FileNotFoundException(file);
+                System.IO.Directory.CreateDirectory(dir);
+                if(String.Equals(System.IO.Path.GetDirectoryName(file),dir.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("文件已在当前目录");
+                string stem=System.IO.Path.Combine(dir,System.IO.Path.GetFileNameWithoutExtension(file));
+                string dest=stem+".lnk";
+                for(int i=2;System.IO.File.Exists(dest) || System.IO.File.Exists(System.IO.Path.ChangeExtension(dest,System.IO.Path.GetExtension(file)));i++)
+                    dest=stem+" ("+i+").lnk";
+                var type=Type.GetTypeFromProgID("WScript.Shell",true);
+                object shell=Activator.CreateInstance(type),link=null;
+                string temp=System.IO.Path.Combine(dir,"TEMP_"+Guid.NewGuid().ToString("N")+".lnk");
+                try {
+                    link=type.InvokeMember("CreateShortcut",System.Reflection.BindingFlags.InvokeMethod,null,shell,new object[]{temp});
+                    link.GetType().InvokeMember("TargetPath",System.Reflection.BindingFlags.SetProperty,null,link,new object[]{file});
+                    link.GetType().InvokeMember("Save",System.Reflection.BindingFlags.InvokeMethod,null,link,null);
+                    System.IO.File.Move(temp,dest);
+                } finally {
+                    if(link!=null) System.Runtime.InteropServices.Marshal.ReleaseComObject(link);
+                    System.Runtime.InteropServices.Marshal.ReleaseComObject(shell);
+                    if(System.IO.File.Exists(temp)) System.IO.File.Delete(temp);
+                }
+            }
+            bool HomeKey(Keys data) {
+                if(page==home && data==Keys.F5) { Run(ConsoleKey.N); return true; }
+                if(page!=home || ui.workspace.pane>1) return false;
+                Keys key=data&Keys.KeyCode;
+                var pick=picks[ui.workspace.pane];
+                if(pick.Data==null || pick.Order.Length==0) return false;
+                bool ctrl=(data&Keys.Control)!=0,shift=(data&Keys.Shift)!=0;
+                if(ctrl && key==Keys.A) {
+                    Modify(delegate {
+                        if(pick.Data!=ui.Current) return;
+                        ui.Current.Numbers="";
+                        if(ui.Current.Count!=pick.Order.Length) ui.Current.All();
+                    });
+                    return true;
+                }
+                int row=Array.IndexOf(pick.Order,pick.Data.Index);
+                int step=Math.Max(1,pick.DisplayedRowCount(false));
+                switch(key) {
+                    case Keys.Up: case Keys.W: row--; break;
+                    case Keys.Down: case Keys.S: row++; break;
+                    case Keys.PageUp: row-=step; break;
+                    case Keys.PageDown: row+=step; break;
+                    case Keys.Home: row=0; break;
+                    case Keys.End: row=pick.Order.Length-1; break;
+                    default: return false;
+                }
+                pick.Choose(pick.Order[Math.Max(0,Math.Min(pick.Order.Length-1,row))],ctrl,shift);
+                return true;
             }
             void LayoutHome() {
                 int w=home.ClientSize.Width,h=home.ClientSize.Height;
@@ -189,51 +268,56 @@ namespace ComsolCli
                 int line=U(32),gap=U(12),y=0;
                 projects.SetBounds(0,y,w-2*line,line);
                 previous.SetBounds(w-2*line-4,y,line,line); next.SetBounds(w-line,y,line,line);
-                y+=line+U(7);
-                strip.SetBounds(0,y,w,h<U(580)?U(78):U(99));
+                y+=line+U(5);
+                strip.SetBounds(0,y,w,h<U(420)?U(60):h<U(580)?U(78):U(99));
                 previous.Visible=next.Visible=strip.Count>strip.Capacity;
-                y+=strip.Height+U(17);
-                int mw=U(109);
-                for(int i=0;i<3;i++) modes[i].SetBounds(i*mw,y,mw,line);
-                reload.SetBounds(w-U(75),y,U(75),line);
-                archive.SetBounds(w-U(177),y,U(94),line);
-                y+=line+gap;
-                int half=ui.workspace.mode==1?w:(w-gap)*54/100;
-                int bottom=h-U(56);
+                y+=strip.Height+gap;
+                int half=(w-gap)/2,bottom=h-U(54);
+                int right=half+gap,mw=Math.Min(U(110),(w-right)/3);
+                for(int i=0;i<3;i++) modes[i].SetBounds(right+mw*i,y+line+4,mw,line);
+                archive.SetBounds(0,y+line+4,U(98),line);
                 for(int i=0;i<2;i++) {
-                    int x=i==0?0:half+gap, width=i==0?half:w-x;
-                    bool show=i==0 || ui.workspace.mode!=1;
-                    totals[i].Visible=all[i].Visible=picks[i].Visible=show;
-                    missing[i].Visible=show && picks[i].Items.Count==0;
-                    if(!show) continue;
-                    totals[i].SetBounds(x,y,width-U(78),line);
-                    all[i].SetBounds(x+width-U(76),y,U(76),line);
-                    picks[i].ItemHeight=U(36);
-                    picks[i].SetBounds(x,y+line+6,width,Math.Max(20,bottom-y-line-6));
-                    missing[i].SetBounds(x+gap,y+line+10,width-gap*2,line);
+                    int x=i==0?0:right, width=i==0?half:w-x;
+                    totals[i].SetBounds(x,y,width-U(62),line);
+                    all[i].SetBounds(x+width-U(60),y,U(60),line);
+                    int top=y+line*2+U(10);
+                    picks[i].SetBounds(x,top,width,Math.Max(20,bottom-top));
+                    picks[i].Fit(U(100),bodyFont,metaFont);
+                    missing[i].SetBounds(x+gap,top+U(34),width-gap*2,line);
+                    missing[i].BackColor=Snow;
+                    missing[i].Visible=picks[i].RowCount==0;
                     if(missing[i].Visible) missing[i].BringToFront();
                 }
-                int cy=bottom+U(17),btn=U(108);
-                cpuTitle.SetBounds(0,cy,U(83),line);
-                int cw=Math.Min(U(285),w/3);
-                cpu.SetBounds(U(84),cy+2,cw,line);
-                summary.SetBounds(U(96)+cw,cy,w-U(112)-cw-btn*2,line);
+                int cy=bottom+U(15),btn=U(105);
+                cpuTitle.SetBounds(0,cy,U(99),line);
+                int cw=Math.Min(U(285),w/3-U(14));
+                cpu.SetBounds(U(100),cy+2,cw,line);
+                summary.SetBounds(U(112)+cw,cy,Math.Max(0,w-U(128)-cw-btn*2),line);
                 again.SetBounds(w-btn*2-gap,cy,btn,line+3);
                 submit.SetBounds(w-btn,cy,btn,line+3);
             }
             void BindHome() {
                 strip.Bind(ui);
-                projects.Text="计算概览";
-
+                projects.Font=cpuTitle.Font=totals[0].Font=totals[1].Font=sectionFont;
                 for(int i=0;i<3;i++) {
-                    modes[i].BackColor=ui.workspace.mode==i?Ocean:Snow;
-                    modes[i].ForeColor=ui.workspace.mode==i?Snow:Navy;
+                    bool current=ui.workspace.mode==i;
+                    bool compact=home.Width<U(660);
+                    modes[i].Font=compact?metaFont:bodyFont;
+                    if(modes[i].Tag is bool && (bool)modes[i].Tag==current) continue;
+                    modes[i].Tag=current;
+                    modes[i].BackColor=current?Ocean:Snow;
+                    modes[i].ForeColor=current?Snow:Navy;
+                    modes[i].FlatAppearance.MouseOverBackColor=current?Ocean:Ice;
+                    modes[i].FlatAppearance.MouseDownBackColor=current?Ocean:Ice;
+                    modes[i].FlatAppearance.BorderColor=current?Ocean:Stroke;
                 }
                 for(int i=0;i<2;i++) {
                     var list=i==0?ui.Models:ui.workspace.recipes;
-                    picks[i].Bind(list,ui.workspace.pane==i);
-                    totals[i].Text=(i==0?"模型":"导出配方")+"    "+list.Count+" / "+list.Items.Length+
-                        (list.Numbers.Length==0?"":"    编号 "+list.Numbers);
+                    bool enabled=i==0 || ui.workspace.mode!=1;
+                    picks[i].Enabled=all[i].Enabled=enabled;
+                    picks[i].Bind(list);
+                    totals[i].Text=enabled?(i==0?"模型":"导出配方")+"    "+list.Count+" / "+list.Items.Length+
+                        (list.Numbers.Length==0?"":"    编号 "+list.Numbers):"导出配方   未启用";
                     totals[i].ForeColor=ui.workspace.pane==i?Ocean:Slate;
                     all[i].Text=list.Count>0 && list.Count==list.Items.Length?"清空":"全选";
                 }
@@ -246,9 +330,10 @@ namespace ComsolCli
                     if(!cpu.DroppedDown) {
                         if(cpu.Items.Count!=opts.Count) { cpu.Items.Clear(); cpu.Items.AddRange(opts.ToArray()); }
                         else for(int i=0;i<opts.Count;i++) if(!opts[i].Equals(cpu.Items[i])) cpu.Items[i]=opts[i];
-                        cpu.SelectedIndex=ui.workspace.cpu;
+                        if(cpu.SelectedIndex!=ui.workspace.cpu) cpu.SelectedIndex=ui.workspace.cpu;
                     }
                 } finally { binding=false; }
+                summary.Visible=home.Width>=U(740);
                 summary.Text=ui.Models.Count+" 个模型"+(ui.workspace.mode==1?"":"   /   "+ui.workspace.recipes.Count+" 份配方");
                 submit.Enabled=again.Enabled=ui.workspace.ready && ui.Active.Selectable && ui.Models.Count>0 &&
                     (ui.workspace.mode==1 || ui.workspace.recipes.Count>0);

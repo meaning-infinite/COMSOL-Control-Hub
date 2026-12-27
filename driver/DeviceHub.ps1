@@ -180,6 +180,14 @@ function Sync-HubDisplay($hub,$ui) {
                 }
             })
             $ui.SetDashboard($entry.Id,$projects)
+            $sample=$null
+            if ($online -and $frame -and !$frame.Restricted) {
+                $sample=Get-AgentCpuSummary $frame.Groups $frame.CpuAgeMs (Get-AgentFrameAge $entry.State)
+            }
+            if ($sample.status -in 'ok','legacy') {
+                $ui.SetHostSample($entry.Id,[int[]]@($sample.groups | ForEach-Object { $_.id }),
+                    [int[]]@($sample.groups | ForEach-Object { $_.usage_percent }),[int]$sample.age_ms)
+            } else { $ui.SetHostSample($entry.Id,$null,$null,-1) }
             $entry.DashboardFrame=$frame
             $entry.DashboardOnline=$online
         }

@@ -80,9 +80,12 @@ try {
         Press F11
         if ($form.WindowState -ne 'Maximized') {throw 'Native maximize'}
         Press F11
+        if ((Field nav)[3].Top -le (Field nav)[4].Top -or (Field targets).Capacity -ne 2) {throw 'Navigation order or host capacity'}
+        (Field popup).Opacity=0
         Press 'Control,Oemcomma'
-        if ((Field page) -ne (Field preferences)) {throw 'Settings shortcut'}
-        Press Escape
+        if (!(Field popup).Visible -or (Field page) -ne (Field home)) {throw 'Settings shortcut'}
+        (Field popup).Close()
+        if ((Field popup).Visible) {throw 'Settings close'}
         Press 'Control,D'
         Press Down
         Press R
@@ -126,6 +129,30 @@ try {
         $form.Render()
         $ui.SetLocalDashboard(@(),0,0)
         if($ui.SelectedDir -ne 'remote' -or (Field page) -ne (Field jobs)){throw 'Dashboard overwrote remote selection'}
+        $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='本机';Online=$true},
+            [ComsolCli.DeviceInfo]@{Id='peer';Name='计算端 01';Online=$true;Paired=$true;Controller=$true},
+            [ComsolCli.DeviceInfo]@{Id='other';Name='计算端 02';Online=$true;Paired=$true;Controller=$true},
+            [ComsolCli.DeviceInfo]@{Id='fourth';Name='计算端 03';Online=$true;Paired=$true;Controller=$true}))
+        $ui.SetHostSample('peer',@(0,2),@(5,77),0)
+        $form.Render()
+        if ((Field targets).Capacity -ne 3) {throw 'Three visible hosts'}
+        (Field targets).Choose.Invoke('local')
+        $cmd=$ui.Next(0)
+        if ($cmd.Kind -ne 'Switch' -or $cmd.DeviceId -ne 'local') {throw 'Sidebar target'}
+        $null=$ui.SwitchDevice('local')
+        $form.Render()
+        if ((Field page) -ne (Field jobs)) {throw 'Progress lost on switch'}
+        (Field nav)[2].PerformClick()
+        Press 'Control,T'
+        Press 'Alt,Up'
+        Press 'Control,W'
+        (Field targets).Choose.Invoke('other')
+        $cmd=$ui.Next(0)
+        if ($cmd.Kind -ne 'Switch' -or $cmd.DeviceId -ne 'other') {throw 'Transfer target'}
+        $null=$ui.SwitchDevice('other')
+        $form.Render()
+        if ((Field page) -ne (Field transfers)) {throw 'Transfer lost on switch'}
+        Write-Output 'PASS sidebar navigation preserves progress and transfer'
         Write-Output 'PASS keyboard, device rename, confirmation, archive, submission and cross-device dashboard isolation'
     } finally { $form.Dispose() }
 } finally { $ui.Dispose() }

@@ -22,12 +22,14 @@ namespace ComsolCli
                 Ink=Color.FromArgb(32,52,76), Grey=Color.FromArgb(83,105,130);
             readonly Terminal ui;
             readonly Action refresh;
-            readonly Button[] tabs=new Button[3], toggles=new Button[5];
-            readonly TextBox[] fields=new TextBox[3];
-            readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[3];
-            readonly Label directoryHelp, updateInfo, target;
-            const string DirectoryHelp="下次启动时生效。保存会创建模型和输出目录，不移动文件。";
-            readonly Button check, install, save, send, receive;
+            readonly Button[] tabs=new Button[2], toggles=new Button[5];
+            readonly TextBox[] fields=new TextBox[4];
+            readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[2];
+            readonly Label directoryHelp, updateInfo;
+            const string DirectoryHelp="下次启动时生效。保存会创建缺失目录，不移动已有文件。";
+            readonly Button check, install, save;
+            bool saving;
+            static readonly string[] names={"models","output","recipes"};
 
             public SettingsPage(Terminal ui, Action refresh) {
                 this.ui=ui;
@@ -36,78 +38,110 @@ namespace ComsolCli
                 Font=new Font("Microsoft YaHei UI",14,FontStyle.Regular,GraphicsUnit.Pixel);
                 BackColor=Color.White;
                 ForeColor=Ink;
-                Size=new Size(760,440);
-                var menu=new System.Windows.Forms.Panel {Dock=DockStyle.Left,Width=140,BackColor=Color.FromArgb(247,250,254)};
-                var content=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,Padding=new Padding(22,10,22,6)};
+                Size=new Size(860,600);
+                var menu=new System.Windows.Forms.Panel {Dock=DockStyle.Top,Height=64,BackColor=Color.White};
+                var content=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,BackColor=Color.FromArgb(244,248,254),Padding=new Padding(22,16,22,16)};
                 Controls.Add(content);
                 Controls.Add(menu);
-                string[] names={"工作目录","作业与更新","设备与连接"};
-                for(int i=0;i<names.Length;i++) {
+                string[] sections={"工作目录","作业与更新"};
+                for(int i=0;i<sections.Length;i++) {
                     int index=i;
-                    tabs[i]=MakeButton(menu,names[i],10,20+48*i,120,delegate { SelectSection(index); });
-                    tabs[i].TextAlign=ContentAlignment.MiddleLeft;
-                    tabs[i].Padding=new Padding(10,0,0,0);
-                    pages[i]=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Visible=false};
+                    tabs[i]=MakeButton(menu,sections[i],22+134*i,14,126,delegate { SelectSection(index); });
+                    tabs[i].Font=new Font(Font,FontStyle.Bold);
+                    pages[i]=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Visible=false,Size=new Size(816,504)};
                     content.Controls.Add(pages[i]);
-                    pages[i].BringToFront();
-                    Caption(pages[i],names[i],0,true);
                 }
 
-                var folders=pages[0];
-                directoryHelp=Caption(folders,DirectoryHelp,36,false);
-                string[] titles={"模型","输出","配方"};
-                string[] paths={ui.ModelsPath,ui.OutputPath,ui.RecipesPath};
-                for(int i=0;i<3;i++) {
-                    int index=i, y=77+i*42;
-                    folders.Controls.Add(new Label {Text=titles[i],Bounds=new Rectangle(0,y,55,32),TextAlign=ContentAlignment.MiddleLeft});
-                    fields[i]=new TextBox {BorderStyle=BorderStyle.FixedSingle,Text=paths[i],Bounds=new Rectangle(56,y+3,folders.ClientSize.Width-156,28),
+                var folders=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Size=new Size(816,452)};
+                var footer=new System.Windows.Forms.Panel {Dock=DockStyle.Bottom,Size=new Size(816,50)};
+                pages[0].AutoScroll=false;
+                pages[0].Controls.Add(folders);
+                pages[0].Controls.Add(footer);
+                var paths=Card(folders,0,262);
+                Caption(paths,"本机工作目录",8,true).Width-=150;
+                RightButton(paths,"使用默认结构",8,138,ResetFields);
+                string[] titles={"根目录","模型","输出","配方"};
+                string[] values={ui.directoryRoot,ui.ModelsPath,ui.OutputPath,ui.RecipesPath};
+                for(int i=0;i<4;i++) {
+                    int index=i, y=52+i*44;
+                    var label=Caption(paths,titles[i],y,false);
+                    label.Anchor=AnchorStyles.Top|AnchorStyles.Left;
+                    label.Width=60;
+                    fields[i]=new TextBox {BorderStyle=BorderStyle.FixedSingle,Text=values[i],Bounds=new Rectangle(88,y+6,paths.ClientSize.Width-204,28),
                         Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top};
-                    folders.Controls.Add(fields[i]);
-                    RightButton(folders,"浏览",y,72,delegate { Browse(index); });
+                    paths.Controls.Add(fields[i]);
+                    RightButton(paths,"浏览…",y,84,delegate { Browse(index); });
                 }
-                save=RightButton(folders,"保存目录",208,106,SavePaths);
-                save.ForeColor=Color.White; save.BackColor=Blue;
-                MakeButton(folders,"填入推荐目录",0,208,134,ResetFields);
-                Caption(folders,"推荐结构    "+ui.directoryRoot,252,true);
-                var tree=new TreeView {Bounds=new Rectangle(0,292,folders.ClientSize.Width-18,164),
+                fields[0].TextChanged+=delegate { ResetFields(); };
+                Caption(paths,"更改根目录会重填下方路径。各目录可单独修改，内置配方始终可用。",220,false);
+
+                var structure=Card(folders,276,170);
+                Caption(structure,"默认结构",4,true);
+                var tree=new TreeView {Bounds=new Rectangle(20,40,structure.ClientSize.Width-40,126),
                     Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right,BorderStyle=BorderStyle.None,
-                    ForeColor=Grey,ItemHeight=25,ShowRootLines=true,ShowPlusMinus=false,TabStop=false};
-                var models=tree.Nodes.Add("models    源模型  ·  .mph");
+                    ForeColor=Grey,ItemHeight=20,ShowRootLines=false,ShowPlusMinus=false,TabStop=false};
+                var root=tree.Nodes.Add("根目录");
+                var models=root.Nodes.Add("models    源模型  ·  .mph");
                 models.Nodes.Add("solved    已求解模型");
                 models.Nodes.Add("archive    已归档源模型");
-                tree.Nodes.Add("output    作业结果、日志与远程收件");
-                tree.Nodes.Add("script    程序").Nodes.Add("recipes    配方  ·  .psd1");
+                root.Nodes.Add("output    作业结果、日志与远程收件");
+                root.Nodes.Add("recipes    自定义配方  ·  .psd1");
                 tree.ExpandAll();
-                folders.Controls.Add(tree);
+                tree.VisibleChanged+=delegate { if(tree.Visible) tree.ExpandAll(); };
+                structure.Controls.Add(tree);
+                directoryHelp=Caption(footer,DirectoryHelp,12,false);
+                directoryHelp.Width-=140;
+                save=RightButton(footer,"保存目录",12,116,SavePaths);
+                save.ForeColor=Color.White;
 
-                var updates=pages[1];
-                int[] ids={AutoArchive,0,1,2,Route};
-                for(int i=0;i<ids.Length;i++) {
-                    int id=ids[i], y=48+i*44;
-                    Caption(updates,options[id],y,false);
-                    toggles[id]=RightButton(updates,"",y,124,delegate { SetOption(id); });
-                }
-                updateInfo=Caption(updates,"",278,false);
+                var jobs=Card(pages[1],0,98);
+                Caption(jobs,"作业",6,true);
+                Option(jobs,AutoArchive,48);
+                var updates=Card(pages[1],112,386);
+                Caption(updates,"软件更新",8,true);
+                for(int id=0;id<=Route;id++) Option(updates,id,52+id*48);
+                updateInfo=Caption(updates,"",246,false);
                 updateInfo.Height=64;
-                check=MakeButton(updates,"检查更新",0,350,120,delegate { SetOption(Check); });
-                install=MakeButton(updates,"安装并重启",130,350,180,delegate { SetOption(Install); });
-
-                var links=pages[2];
-                target=Caption(links,"",40,false);
-                MakeButton(links,"管理设备",0,90,130,delegate { Run(delegate { ui.OpenDevices(ui.activeId); }); });
-                MakeButton(links,"添加设备",142,90,130,delegate { Run(delegate { ui.Manage(null,3); }); });
-                Caption(links,"管理当前设备的权限。查看线路前，请选择已配对的设备。",152,false);
-                MakeButton(links,"访问权限",0,198,130,delegate { Run(delegate { ui.Manage(ui.Active,5); }); });
-                MakeButton(links,"连接线路",142,198,130,delegate { Run(delegate {
-                    if(ui.Active.Local) ui.OpenDevices(ui.activeId);
-                    else ui.Manage(ui.Active,4);
-                }); });
-                send=MakeButton(links,"发送文件",0,258,130,delegate { SetOption(SendFileSetting); });
-                receive=MakeButton(links,"接收文件",142,258,130,delegate { SetOption(ReceiveFileSetting); });
+                check=MakeButton(updates,"检查更新",18,326,120,delegate { SetOption(Check); });
+                install=MakeButton(updates,"安装并重启",150,326,208,delegate { SetOption(Install); });
+                install.BackColor=Blue;
+                install.ForeColor=Color.White;
                 SelectSection(0);
                 Sync();
             }
 
+            float zoom=1;
+            public void SetZoom(float value) {
+                if(zoom==value) return;
+                float ratio=value/zoom;
+                zoom=value;
+                SuspendLayout();
+                try {
+                    Scale(new SizeF(ratio,ratio));
+                    Font=new Font("Microsoft YaHei UI",Math.Max(12,(int)Math.Round(14*value)),GraphicsUnit.Pixel);
+                    foreach(var tab in tabs) tab.Font=new Font(Font,FontStyle.Bold);
+                    ScaleHeadings(this,value);
+                } finally { ResumeLayout(true); }
+            }
+            static void ScaleHeadings(Control root,float value) {
+                foreach(Control child in root.Controls) {
+                    if(child is Label && child.Font.Bold)
+                        child.Font=new Font("Microsoft YaHei UI",(int)Math.Round(17*value),FontStyle.Bold,GraphicsUnit.Pixel);
+                    var tree=child as TreeView;
+                    if(tree!=null) { tree.ItemHeight=(int)Math.Round(20*value); tree.ExpandAll(); }
+                    if(child.HasChildren) ScaleHeadings(child,value);
+                }
+            }
+            static Control Card(Control page,int y,int height) {
+                var card=new System.Windows.Forms.Panel {BackColor=Color.White,Bounds=new Rectangle(0,y,page.ClientSize.Width,height),
+                    Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};
+                page.Controls.Add(card);
+                return card;
+            }
+            void Option(Control card,int id,int y) {
+                Caption(card,options[id],y,false).Width-=150;
+                toggles[id]=RightButton(card,"",y,124,delegate { SetOption(id); });
+            }
             void SelectSection(int index) {
                 for(int i=0;i<pages.Length;i++) {
                     pages[i].Visible=i==index;
@@ -117,7 +151,7 @@ namespace ComsolCli
             }
             static Label Caption(Control parent,string text,int y,bool title) {
                 var label=new Label {Text=text,UseMnemonic=false,AutoEllipsis=true,ForeColor=title?Ink:Grey,
-                    Bounds=new Rectangle(0,y,parent.ClientSize.Width-18,36),TextAlign=ContentAlignment.MiddleLeft,
+                    Bounds=new Rectangle(18,y,parent.ClientSize.Width-36,36),TextAlign=ContentAlignment.MiddleLeft,
                     Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};
                 if(title) label.Font=new Font("Microsoft YaHei UI",17,FontStyle.Bold,GraphicsUnit.Pixel);
                 parent.Controls.Add(label);
@@ -150,22 +184,26 @@ namespace ComsolCli
                 }
             }
             void ResetFields() {
-                string root=ui.directoryRoot??"";
-                fields[0].Text=Path.Combine(root,"models");
-                fields[1].Text=Path.Combine(root,"output");
-                fields[2].Text=Path.Combine(root,"script","recipes");
+                string root=fields[0].Text.Trim().TrimEnd('\\','/');
+                for(int i=0;i<names.Length;i++) fields[i+1].Text=root+"\\"+names[i];
             }
             void SavePaths() {
                 Run(delegate {
-                    if(!ui.remote) ui.Send(new UiCommand {Kind="SavePaths",Name=fields[0].Text,JobDir=fields[1].Text,Policy=fields[2].Text});
+                    if(ui.remote) return;
+                    saving=true;
+                    ui.Send(new UiCommand {Kind="SavePaths",WorkRoot=fields[0].Text,Name=fields[1].Text,JobDir=fields[2].Text,Policy=fields[3].Text});
                 });
             }
             public void Sync() {
                 lock(ui.sync) {
                     bool ready=!ui.busy&&!ui.installing;
-                    save.Enabled=ready&&!ui.remote;
+                    save.Enabled=ready&&!ui.remote&&!String.IsNullOrWhiteSpace(fields[0].Text);
+                    save.BackColor=save.Enabled?Blue:Pale;
                     directoryHelp.Text=ui.remote?"请切换回本机后保存目录。":DirectoryHelp;
-                    target.Text="当前设备    "+ui.Active.Name;
+                    if(saving) {
+                        if(ui.notice.Length>0) directoryHelp.Text=ui.notice;
+                        if(ready && ui.notice.Length==0) saving=false;
+                    }
                     for(int i=0;i<toggles.Length;i++) {
                         toggles[i].Text=ui.SettingValue(i);
                         toggles[i].Enabled=ready;
@@ -178,7 +216,6 @@ namespace ComsolCli
                     install.Enabled=ready&&!ui.checking;
                     install.Text=ui.installing?"正在安装…":"安装 v"+ui.updateVersion+" 并重启";
                     updateInfo.Text="当前版本    "+ui.version+"     "+ui.repository+Environment.NewLine+ui.updateMessage;
-                    send.Visible=receive.Visible=ui.fileTransfer;
                 }
             }
         }

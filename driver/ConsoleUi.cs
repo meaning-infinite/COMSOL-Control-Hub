@@ -8,6 +8,7 @@ namespace ComsolCli
     public sealed class UiCommand
     {
         public string Kind, Policy, JobDir, DeviceId, Name;
+        public string WorkRoot;
         public int Mode;
         public bool StayOnCreate, PreserveSelection, Remote;
         public int[] Models, Recipes, Groups;
@@ -168,10 +169,41 @@ namespace ComsolCli
     }
 
     // Identical movement, number input, scrolling and selection for any catalogue.
+    public sealed class CatalogFile {
+        public long Bytes=-1, Modified;
+        public string Path;
+        public static CatalogFile Read(string path) {
+            var result=new CatalogFile {Path=path};
+            if(!String.IsNullOrEmpty(path)) try {
+                var file=new System.IO.FileInfo(path);
+                if(file.Exists) { result.Bytes=file.Length; result.Modified=file.LastWriteTimeUtc.Ticks; }
+            } catch(System.IO.IOException) {} catch(UnauthorizedAccessException) {}
+            return result;
+        }
+        public static bool Changed(CatalogFile[] files) {
+            foreach(var old in files) {
+                var file=Read(old.Path);
+                if(old.Bytes!=file.Bytes || old.Modified!=file.Modified) return true;
+            }
+            return false;
+        }
+    }
+
     public sealed class ChoiceList
     {
         public readonly string[] Items;
         public readonly int Widest;
+        public CatalogFile[] Files;
+        public void Select(int[] order,int index,int anchor,bool ctrl,bool shift) {
+            CommitNumbers();
+            if(!ctrl) ClearSelection();
+            else if(!HasMarks && Count>0) Toggle();
+            Index=index;
+            if(!shift) { Toggle(); return; }
+            int a=Array.IndexOf(order,anchor), b=Array.IndexOf(order,index);
+            if(a<0) a=b;
+            for(int i=Math.Min(a,b);i<=Math.Max(a,b);i++) marks.Add(order[i]);
+        }
         public int Index, Top;
         public string Numbers = "";
         bool currentSelected = true;
@@ -250,13 +282,15 @@ namespace ComsolCli
             // Do not implicitly select that neighbour.
             list.Index = Items.Length == 0 ? 0 : Math.Max(0, names.Length - 1);
             list.currentSelected = false;
+            int exact=-1;
             for (int i = 0; i < names.Length; ++i) {
                 if (i >= prefix && previous[i-prefix] < 0) continue;
                 int old = i < prefix ? i : prefix + previous[i-prefix];
                 if (old >= Index) list.Index = Math.Min(list.Index, i);
-                if (old == Index) list.currentSelected = currentSelected;
+                if (old == Index) { list.currentSelected = currentSelected; exact=i; }
                 if (marks.Contains(old)) list.marks.Add(i);
             }
+            if(exact>=0) list.Index=exact;
             return list;
         }
     }
@@ -933,6 +967,9 @@ namespace ComsolCli
             }
         }
         public void RefreshCatalog(string[] source, string[] solved, string[] choices, int[] oldSources, int[] oldExports) {
+            RemapCatalog(source,solved,choices,oldSources,oldExports,null);
+        }
+        void RemapCatalog(string[] source,string[] solved,string[] choices,int[] oldSources,int[] oldExports,CatalogFile[] files) {
             lock (sync) {
                 // Resolve typed numbers against the list the user actually saw.
                 if (workspace.invalidNumber) Current.ClearSelection();
@@ -942,10 +979,15 @@ namespace ComsolCli
                 all.AddRange(source);
                 var positions = new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < workspace.recipes.Items.Length; i++) positions[workspace.recipes.Items[i]] = i;
-                int[] oldRecipes = Array.ConvertAll(choices, name => {
+                int[] oldRecipes = new int[choices.Length];
+                for (int i=0; i<choices.Length; i++) {
                     int index;
-                    return positions.TryGetValue(name, out index) ? index : -1;
-                });
+                    bool same=positions.TryGetValue(choices[i],out index);
+                    // A user file can shadow a packaged recipe without changing its display name.
+                    if(same && files!=null && workspace.recipes.Files!=null)
+                        same=String.Equals(files[i].Path,workspace.recipes.Files[index].Path,StringComparison.OrdinalIgnoreCase);
+                    oldRecipes[i]=same?index:-1;
+                }
                 workspace.models = workspace.models.Items.Length == 0 && !workspace.submitted ? new ChoiceList(source) : workspace.models.Remap(source, oldSources, 0);
                 workspace.exports = workspace.exports.Items.Length == 0 && !workspace.submitted ? new ChoiceList(all.ToArray()) : workspace.exports.Remap(all.ToArray(), oldExports, 0);
                 workspace.recipes = workspace.recipes.Items.Length == 0 ? new ChoiceList(choices) : workspace.recipes.Remap(choices, oldRecipes, 0);
@@ -957,6 +999,25 @@ namespace ComsolCli
             int selected = Array.FindIndex(workspace.jobs, j => j.Dir == dir);
             workspace.job = selected >= 0 ? selected : Math.Max(0, Math.Min(workspace.job, workspace.jobs.Length - 1));
             if (monitor) dirty = true;
+        }
+        // Never change the indices of an in-flight request or an unfinished number.
+        public bool ApplyCatalog(string[] source,string[] solved,string[] recipes,int[] oldSources,int[] oldExports,
+                                 CatalogFile[] models,CatalogFile[] exports,CatalogFile[] choices,bool background) {
+            lock(sync) {
+                if(background && (busy || pendingConfirmation!=null || workspace.invalidNumber ||
+                    workspace.models.Numbers.Length>0 || workspace.exports.Numbers.Length>0 || workspace.recipes.Numbers.Length>0)) return false;
+                if(oldSources==null) SetCatalog(source,solved,recipes);
+                else RemapCatalog(source,solved,recipes,oldSources,oldExports,choices);
+                workspace.models.Files=models;
+                workspace.exports.Files=exports;
+                workspace.recipes.Files=choices;
+                return true;
+            }
+        }
+        public void UpdateCatalogNotice(string previous,string current) {
+            lock(sync) {
+                if(!busy && notice==previous && notice!=current) { notice=current; dirty=true; }
+            }
         }
         public bool UpdateSources(string[] source, int[] previous, string[] solved, int[] previousExports) {
             lock (sync) {
@@ -1337,7 +1398,7 @@ namespace ComsolCli
             return s;
         }
         int Load(int idx) {
-            if (workspace.sample == null || workspace.sample.Length == 0 || idx >= workspace.sample.Length) return -1;
+            if (workspace.sample == null || workspace.sample.Length == 0) return -1;
             double count = 0, idle = 0;
             foreach (var g in workspace.sample) if (idx == -1 || g.Id == idx) { count += g.Count; idle += g.Idle; }
             return count == 0 ? -1 : (int)Math.Round(100 * (1 - idle / count), MidpointRounding.AwayFromZero);

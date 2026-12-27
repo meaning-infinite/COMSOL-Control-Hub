@@ -174,7 +174,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v4.0.0'
+$script:CliVersion = 'v4.1.0'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -807,7 +807,7 @@ $Root      = Split-Path -Parent $ScriptDir
 $StoreDir  = Join-Path $env:LOCALAPPDATA 'comsol-export'
 $StateDir  = Join-Path $StoreDir 'state'
 $JobsDir = Join-Path $Root 'output'
-$RecipeDir = Join-Path $ScriptDir 'recipes'
+$BuiltinRecipeDir = Join-Path $ScriptDir 'recipes'
 $QueueFile = Join-Path $StateDir 'queue.json'
 $ConfigFile = Join-Path $StateDir 'config.psd1'
 $Stamp     = Get-Date -Format 'yyyyMMddHHmm'
@@ -816,7 +816,7 @@ function Show-Help {
     Write-Host ''
     Write-Host ('  COMSOL 求解与导出 ' + $script:CliVersion) -ForegroundColor Cyan
     Write-Host '  ------------------------------------------------------'
-    Write-Host '  模型目录默认: <根目录>\models    配方目录: script\recipes'
+    Write-Host '  模型目录默认: <根目录>\models    配方目录: <根目录>\recipes（另含内置配方）'
     Write-Host ''
     Write-Host '  参数:'
     Write-Host '    -RecoverRemote <模型名片段>  复制旧远程作业到本机目录，可加 -DryRun 预览'
@@ -1004,11 +1004,25 @@ function Read-RecipeData([string]$path) {
 }
 
 function Get-Recipes([switch]$NamesOnly) {
-    if (-not (Test-Path -LiteralPath $RecipeDir)) { throw "配方目录不存在: $RecipeDir" }
     $out = @()
     $layout = Join-Path $ScriptDir 'release.psd1'
     $retired = if ([IO.File]::Exists($layout)) { (Import-PowerShellDataFile -LiteralPath $layout).RetiredRecipes }
-    foreach ($f in (Get-ChildItem -LiteralPath $RecipeDir -Filter *.psd1 | Where-Object { -not $_.PSIsContainer } | Sort-Object Name)) {
+    # User files override packaged defaults. Direct files win over links in the same folder.
+    $seen=@{}
+    $files=foreach ($folder in (@($RecipeDir,$BuiltinRecipeDir) | Select-Object -Unique)) {
+        if (![IO.Directory]::Exists($folder)) { continue }
+        Get-ChildItem -LiteralPath $folder -File | Where-Object Extension -in '.psd1','.lnk' |
+            Sort-Object @{Expression={$_.Extension -eq '.lnk'}},Name
+    }
+    foreach ($f in $files) {
+        $path=$f.FullName
+        $name=$f.BaseName
+        if ($f.Extension -eq '.lnk') {
+            $path=Get-ShortcutTarget $f.FullName
+            if (!$path -or [IO.Path]::GetExtension($path) -ne '.psd1' -or ![IO.File]::Exists($path)) { continue }
+            $name=$name -replace '\s*-\s*快捷方式$', '' -replace '\.psd1$', ''
+        }
+        if (!$name -or $seen[$name]) { continue }
         if ($retired -and $retired[$f.Name]) {
             # 旧安装程序只覆盖，不删除文件。忽略内容未改过的旧版配方，保留用户自定义版本。
             $text = [IO.File]::ReadAllText($f.FullName).Replace("`r`n","`n")
@@ -1017,15 +1031,16 @@ function Get-Recipes([switch]$NamesOnly) {
             finally { $sha.Dispose() }
             if ($digest -eq $retired[$f.Name]) { continue }
         }
-        $data = if (-not $NamesOnly) { Read-RecipeData $f.FullName }
+        $data = if (-not $NamesOnly) { Read-RecipeData $path }
+        $seen[$name]=$true
         $out += [pscustomobject]@{
-            Name = $f.BaseName
-            Path = $f.FullName
+            Name = $name
+            Path = $path
             Data = $data
         }
     }
     if ($out.Count -eq 0) { throw "配方目录里没有 .psd1: $RecipeDir" }
-    return $out
+    $out | Sort-Object Name
 }
 
 function Expand-Sweep {
@@ -1187,11 +1202,11 @@ function Enter-StateWrite([string]$fileName = 'queue.write.lock') {
 }
 
 function Read-Config {
-    $cfg = @{ ComsolBatch = ''; Models = ''; Output = ''; Recipes = ''; ProgressStyle = '' }
+    $cfg = @{ ComsolBatch = ''; WorkRoot = ''; Models = ''; Output = ''; Recipes = ''; ProgressStyle = '' }
     if (Test-Path -LiteralPath $ConfigFile) {
         try {
             $c = Import-PowerShellDataFile -LiteralPath $ConfigFile
-            foreach ($k in @('ComsolBatch', 'Models', 'Output', 'Recipes', 'ProgressStyle')) {
+            foreach ($k in @('ComsolBatch', 'WorkRoot', 'Models', 'Output', 'Recipes', 'ProgressStyle')) {
                 if ($null -ne $c[$k]) { $cfg[$k] = [string]$c[$k] }
             }
         } catch { }
@@ -1206,11 +1221,11 @@ function Save-Config([ValidateSet('ComsolBatch','Models','Directories')][string]
     try {
         $cfg = Read-Config
         if ($field -eq 'Directories') {
-            foreach ($key in 'Models','Output','Recipes') { $cfg[$key] = [string]$folders[$key] }
+            foreach ($key in 'WorkRoot','Models','Output','Recipes') { $cfg[$key] = [string]$folders[$key] }
         } else { $cfg[$field] = $value }
         $lines = @('@{', ("    ComsolBatch = '" + $cfg.ComsolBatch.Replace("'","''") + "'"),
                          ("    Models = '" + $cfg.Models.Replace("'","''") + "'"))
-        foreach ($key in 'Output','Recipes') {
+        foreach ($key in 'WorkRoot','Output','Recipes') {
             if ($cfg[$key]) { $lines += "    $key = '" + $cfg[$key].Replace("'","''") + "'" }
         }
         if ($cfg.ProgressStyle) { $lines += "    ProgressStyle = '" + $cfg.ProgressStyle.Replace("'","''") + "'" }
@@ -3624,8 +3639,9 @@ function Publish-JobBatch($TerminalSession = $null) {
 }
 
 $directoryConfig = Read-Config
-if ($directoryConfig.Output) { $JobsDir = $directoryConfig.Output }
-if ($directoryConfig.Recipes) { $RecipeDir = $directoryConfig.Recipes }
+if ($directoryConfig.WorkRoot) { $Root = $directoryConfig.WorkRoot }
+$JobsDir = if ($directoryConfig.Output) { $directoryConfig.Output } else { Join-Path $Root 'output' }
+$RecipeDir = if ($directoryConfig.Recipes) { $directoryConfig.Recipes } else { Join-Path $Root 'recipes' }
 
 if ($PSBoundParameters.ContainsKey('RecoverRemote')) {
     if ([string]::IsNullOrWhiteSpace($RecoverRemote)) { throw '请指定模型名片段' }

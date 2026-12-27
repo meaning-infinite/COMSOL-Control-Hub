@@ -1,0 +1,191 @@
+namespace ComsolCli
+{
+    using System.Collections.Generic;
+    using System.Drawing;
+    using System.Drawing.Drawing2D;
+    using System.Windows.Forms;
+
+    public sealed partial class Terminal
+    {
+        // A snapshot belongs to one pairing. A missing or expired sample is never zero load.
+        sealed class MeterSample {
+            public int[] Groups,Percent;
+            public long Expires;
+        }
+        readonly Dictionary<string,MeterSample> meterSamples=new Dictionary<string,MeterSample>();
+        public void SetHostSample(string id,int[] groups,int[] percent,int ageMs) {
+            lock(sync) {
+                if(groups==null || percent==null || groups.Length!=percent.Length || groups.Length>64 || ageMs<0 || ageMs>=4000)
+                    meterSamples.Remove(id);
+                else meterSamples[id]=new MeterSample {Groups=groups,Percent=percent,
+                    Expires=Stopwatch.GetTimestamp()+(4000-ageMs)*Stopwatch.Frequency/1000};
+                dirty=true;
+            }
+        }
+        MeterSample MeterFor(DeviceInfo d) {
+            if(!d.Online) return null;
+            if(d.Local) {
+                int age; var local=ReadLocalSample(out age);
+                if(local==null) return null;
+                return new MeterSample {Groups=Array.ConvertAll(local,g=>(int)g.Id),
+                    Percent=Array.ConvertAll(local,g=>g.Count==0?-1:(int)Math.Round(100*(1-g.Idle/g.Count),MidpointRounding.AwayFromZero))};
+            }
+            MeterSample sample;
+            return meterSamples.TryGetValue(d.Id,out sample) && Stopwatch.GetTimestamp()<sample.Expires?sample:null;
+        }
+
+        // The two selectors share device identity and scrolling, but have different selection semantics.
+        sealed class HostPicker : System.Windows.Forms.Panel {
+            sealed class Row {
+                public DeviceInfo Device;
+                public MeterSample Cpu;
+            }
+            readonly List<Row> rows=new List<Row>();
+            readonly VScrollBar bar=new VScrollBar {Dock=DockStyle.Right,SmallChange=1};
+            readonly ToolTip tip=new ToolTip();
+            readonly bool compact;
+            int hot=-1;
+            string active="",focused="",signature="";
+            public Action<string> Choose;
+            public Font Heading,Meta;
+            public int RowHeight=78;
+            public int Slots {get{return Math.Min(3,Math.Max(2,Count));}}
+            public int Capacity {get{return Math.Max(1,Math.Min(compact?3:100,Height/RowHeight));}}
+            int Count {get{return compact && rows.Count==1?2:rows.Count;}}
+            public HostPicker(bool compact) {
+                this.compact=compact;
+                BackColor=compact?Navy:Snow;
+                DoubleBuffered=ResizeRedraw=true;
+                Cursor=Cursors.Hand;
+                Controls.Add(bar);
+                bar.ValueChanged+=delegate { hot=-1; Invalidate(); };
+            }
+            protected override void Dispose(bool disposing) { if(disposing) tip.Dispose(); base.Dispose(disposing); }
+            void ScrollTo(int value) { bar.Value=Math.Max(0,Math.Min(value,Count-Capacity)); }
+            public void Arrange() {
+                bar.Visible=!compact && Count>Capacity;
+                bar.Maximum=Math.Max(0,Count-1); bar.LargeChange=Capacity;
+                ScrollTo(bar.Value);
+            }
+            public void Bind(Terminal ui) {
+                var key=new StringBuilder();
+                rows.Clear();
+                foreach(var d in ui.devices) {
+                    if(compact && !d.Local && !(d.Controller && d.Paired)) continue;
+                    var data=ui.MeterFor(d);
+                    rows.Add(new Row { Device=d,Cpu=data });
+                    key.Append(d.Id).Append('|').Append(d.Name).Append('|').Append(d.Status).Append('|').Append(d.Latency);
+                    if(!compact) key.Append(d.Detail).Append(d.Version).Append(d.Role);
+                    if(data!=null) key.Append(String.Join(",",data.Groups)).Append(':').Append(String.Join(",",data.Percent));
+                }
+                string next=compact?ui.activeId:ui.Focused.Id;
+                string code=key.ToString();
+                if(signature==code && active==ui.activeId && focused==next) return;
+                signature=code; active=ui.activeId;
+                Arrange();
+                if(focused!=next) {
+                    int index=rows.FindIndex(r=>r.Device.Id==next);
+                    if(index<bar.Value || index>=bar.Value+Capacity) ScrollTo(index-Capacity+1);
+                }
+                focused=next;
+                Invalidate();
+            }
+            int Hit(int y) {return y<0 || y>=Capacity*RowHeight?-1:bar.Value+y/RowHeight;}
+            bool dragging;
+            int Track {get{return compact && Count>Capacity?Math.Max(9,Meta.Height*2/3):0;}}
+            void Scrub(int y) { ScrollTo((int)Math.Round((double)y*Count/Height-Capacity/2.0)); }
+            protected override void OnMouseDown(MouseEventArgs e) {
+                if(Track>0 && e.X>=Width-Track && e.Button==MouseButtons.Left) {
+                    Capture=dragging=true; Scrub(e.Y);
+                }
+            }
+            protected override void OnMouseCaptureChanged(EventArgs e) { dragging=false; base.OnMouseCaptureChanged(e); }
+            protected override void OnMouseClick(MouseEventArgs e) {
+                int i=Hit(e.Y);
+                if(dragging || e.X>=Width-Track || e.Button!=MouseButtons.Left || i<0 || i>=Count) return;
+                Choose(i<rows.Count?rows[i].Device.Id:null);
+            }
+            protected override void OnMouseWheel(MouseEventArgs e) { ScrollTo(bar.Value+(e.Delta<0?1:-1)); }
+            protected override void OnMouseMove(MouseEventArgs e) {
+                if(dragging) { Scrub(e.Y); return; }
+                int i=e.X>=Width-Track?-1:Hit(e.Y);
+                if(hot==i) return;
+                hot=i; Invalidate();
+                string text="";
+                if(i>=0 && i<rows.Count) {
+                    var row=rows[i]; text=row.Device.Name+"  ·  "+row.Device.Status;
+                    if(row.Cpu!=null) for(int k=0;k<row.Cpu.Percent.Length;k++)
+                        text+="    G"+row.Cpu.Groups[k]+"  "+row.Cpu.Percent[k]+"%";
+                    if(row.Cpu==null && row.Device.Online && compact) text+="    暂无 CPU 采样";
+                } else if(i==rows.Count && compact) text="添加计算端";
+                tip.SetToolTip(this,text);
+            }
+            protected override void OnMouseLeave(EventArgs e) { hot=-1; Invalidate(); }
+            protected override void OnPaint(PaintEventArgs e) {
+                var g=e.Graphics;
+                int width=Width-(bar.Visible?bar.Width:Track);
+                if(width<40 || Heading==null) return;
+                if(Track>0) {
+                    int pos=bar.Value*Height/Count;
+                    using(var thumb=new SolidBrush(Color.FromArgb(117,151,182)))
+                        g.FillRectangle(thumb,Width-Track/2-2,pos,4,Height*Capacity/Count);
+                }
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                for(int i=bar.Value;i<Math.Min(Count,bar.Value+Capacity);i++) {
+                    int y=(i-bar.Value)*RowHeight,x=compact?2:6,w=width-2*x,h=RowHeight-5;
+                    if(i==rows.Count) {
+                        using(var p=new Pen(hot==i?Snow:Color.FromArgb(120,157,191),1.5f)) {
+                            p.DashStyle=DashStyle.Dash; g.DrawRectangle(p,x+2,y+2,w-5,h-5);
+                            p.DashStyle=DashStyle.Solid;p.Width=4;
+                            g.DrawLine(p,width/2-10,y+h/2,width/2+10,y+h/2);
+                            g.DrawLine(p,width/2,y+h/2-10,width/2,y+h/2+10);
+                        }
+                        continue;
+                    }
+                    var d=rows[i].Device; bool selected=d.Id==focused;
+                    Color background=compact?(selected?Color.FromArgb(37,78,119):Color.FromArgb(27,56,87)):(selected?Ice:Snow);
+                    if(i==hot && !selected) background=compact?Color.FromArgb(41,72,103):Paper;
+                    using(var b=new SolidBrush(background)) g.FillRectangle(b,x,y,w,h);
+                    if(selected) using(var b=new SolidBrush(compact?Color.FromArgb(98,209,224):Ocean)) g.FillRectangle(b,x,y,3,h);
+                    int pad=Math.Max(10,Heading.Height/2),first=compact?h*2/3:h/2;
+                    using(var b=new SolidBrush(d.Pending?Color.Orange:!d.Online?Color.FromArgb(175,183,196):compact?Color.FromArgb(76,222,177):Jade))
+                        g.FillEllipse(b,x+pad,y+first/2-4,8,8);
+                    string ping=d.Local?"":!d.Online?"离线":String.IsNullOrEmpty(d.Latency)?d.Status:d.Latency;
+                    int end=TextRenderer.MeasureText(ping,Meta,Size.Empty,TextFormatFlags.NoPadding).Width+pad;
+                    int room=w-end-pad-18;
+                    string label=d.Name??"";
+                    if(compact && label.Length>5 && TextRenderer.MeasureText(label,Heading,Size.Empty,TextFormatFlags.NoPadding).Width>room) {
+                        // Keep workstation numbers visible when adjacent names have the same prefix.
+                        var elements=System.Globalization.StringInfo.ParseCombiningCharacters(label);
+                        for(int keep=elements.Length-1;keep>=2;keep--) {
+                            int tail=Math.Min(3,keep/2);
+                            label=d.Name.Substring(0,elements[keep-tail])+"…"+d.Name.Substring(elements[elements.Length-tail]);
+                            if(TextRenderer.MeasureText(label,Heading,Size.Empty,TextFormatFlags.NoPadding).Width<=room) break;
+                        }
+                    }
+                    WriteLine(g,label,Heading,compact?Snow:Navy,new Rectangle(x+pad+15,y,room,first));
+                    WriteLine(g,ping,Meta,compact?Stroke:Slate,new Rectangle(x+w-end,y,end-pad,first),true);
+                    var meter=rows[i].Cpu;
+                    if(!compact) {
+                        string sub=d.Role+"    "+d.Status+(d.Id==active?"    当前目标":"");
+                        WriteLine(g,sub,Meta,Slate,new Rectangle(x+pad,y+first,w-2*pad,h-first-3));
+                        continue;
+                    }
+                    bool sampled=meter!=null && meter.Groups.Length!=0;
+                    int n=sampled?meter.Groups.Length:1;
+                    int gap=Math.Min(Math.Max(4,pad/2),(w-2*pad)/(n*2));
+                    int span=w-2*pad+gap,thick=Math.Max(4,h/11);
+                    int bottom=y+first+(h-first-thick)/3;
+                    for(int k=0;k<n;k++) {
+                        int left=x+pad+k*span/n,length=(k+1)*span/n-k*span/n-gap;
+                        using(var b=new SolidBrush(Color.FromArgb(76,103,135))) g.FillRectangle(b,left,bottom,length,thick);
+                        if(!sampled) continue;
+                        int pct=Math.Max(0,Math.Min(100,meter.Percent[k]));
+                        using(var b=new SolidBrush(pct>89?Color.Orange:Color.FromArgb(80,211,200)))
+                            g.FillRectangle(b,left,bottom,length*pct/100,thick);
+                    }
+                }
+            }
+        }
+    }
+}

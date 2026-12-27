@@ -2,13 +2,14 @@
 # Per-user preferences and per-installation view state, independent of the scheduler.
 function Save-TerminalDirectories($request) {
     $folders = @{Models=$request.Name; Output=$request.JobDir; Recipes=$request.Policy}
-    $defaults = @{Models=(Join-Path $Root 'models'); Output=(Join-Path $Root 'output'); Recipes=(Join-Path $ScriptDir 'recipes')}
+    $folders.WorkRoot = if ($request.WorkRoot) { $request.WorkRoot } else { $Root }
     foreach ($key in @($folders.Keys)) {
         $raw = ([string]$folders[$key]).Trim()
         if ($raw -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)' -or $raw -match '[\x00-\x1f*?"<>|]') {
             throw "请为 $key 选择有效的绝对路径。"
         }
         $path = [IO.Path]::GetFullPath($raw).TrimEnd('\','/')
+        if ($key -eq 'WorkRoot' -and $path.Length -eq 2) { $path += '\' }
         if ($path.Length -le 2 -or [IO.File]::Exists($path)) { throw "请为 $key 选择文件夹。" }
         $folders[$key] = $path
     }
@@ -19,11 +20,14 @@ function Save-TerminalDirectories($request) {
             }
         }
     }
-    if (![IO.Directory]::Exists($folders.Recipes)) { throw '请选择已有配方目录。' }
+    $defaults = @{WorkRoot=(Split-Path -Parent $ScriptDir); Models=(Join-Path $folders.WorkRoot 'models')
+                  Output=(Join-Path $folders.WorkRoot 'output'); Recipes=(Join-Path $folders.WorkRoot 'recipes')}
+    [void][IO.Directory]::CreateDirectory($folders.WorkRoot)
     foreach ($key in 'Models','Output','Recipes') {
-        if ($key -ne 'Recipes') { [void][IO.Directory]::CreateDirectory($folders[$key]) }
+        [void][IO.Directory]::CreateDirectory($folders[$key])
         if ($folders[$key] -eq $defaults[$key]) { $folders[$key] = '' }
     }
+    if ($folders.WorkRoot -eq $defaults.WorkRoot) { $folders.WorkRoot = '' }
     Save-Config -field Directories -folders $folders
 }
 

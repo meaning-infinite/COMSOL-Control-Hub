@@ -5,6 +5,61 @@ namespace ComsolCli {
     using System.Windows.Forms.VisualStyles;
 
     public sealed partial class Terminal {
+        // Win32 owner-drawn ListBox erases its client area before WM_DRAWITEM. Use one
+        // buffered surface for the viewport and a native scrollbar for long queues.
+        sealed class JobViewport : System.Windows.Forms.Panel {
+            readonly VScrollBar scroll=new VScrollBar { Dock=DockStyle.Right };
+            public DrawItemEventHandler DrawRow;
+            public Action<int> SelectRow;
+            string[] stamps=new string[0];
+            int cursor=-1;
+            int itemHeight=50;
+            public int ItemHeight { get {return itemHeight;} set {itemHeight=value; SetRange(); Invalidate();} }
+            int Rows { get { return Math.Max(1,Height/ItemHeight); } }
+            public JobViewport() {
+                BackColor=Color.White;
+                DoubleBuffered=ResizeRedraw=true;
+                scroll.ValueChanged+=delegate { Invalidate(); };
+                Controls.Add(scroll);
+                Cursor=Cursors.Hand;
+                Resize+=delegate { SetRange(); };
+            }
+            void SetRange() {
+                scroll.Maximum=Math.Max(0,stamps.Length-1);
+                scroll.LargeChange=Rows;
+                scroll.Visible=stamps.Length>Rows;
+                scroll.Value=Math.Min(scroll.Value,Math.Max(0,stamps.Length-Rows));
+            }
+            public void Bind(string[] next,int selected) {
+                bool reset=next.Length!=stamps.Length;
+                var before=stamps; stamps=next;
+                if(reset) SetRange();
+                if(cursor!=selected && selected>=0) {
+                    if(selected<scroll.Value) scroll.Value=selected;
+                    else if(selected>=scroll.Value+Rows) scroll.Value=selected-Rows+1;
+                }
+                cursor=selected;
+                if(reset) { Invalidate(); return; }
+                for(int i=scroll.Value;i<Math.Min(stamps.Length,scroll.Value+Rows+1);i++)
+                    if(stamps[i]!=before[i]) Invalidate(new Rectangle(0,(i-scroll.Value)*ItemHeight,Width,ItemHeight));
+            }
+            protected override void OnMouseWheel(MouseEventArgs e) {
+                scroll.Value=Math.Max(0,Math.Min(stamps.Length-Rows,scroll.Value+(e.Delta>0?-2:2)));
+            }
+            protected override void OnMouseDown(MouseEventArgs e) {
+                int index=scroll.Value+e.Y/ItemHeight;
+                if(e.Button==MouseButtons.Left && index<stamps.Length && e.Clicks==1) SelectRow(index);
+            }
+            protected override void OnPaint(PaintEventArgs e) {
+                int right=Width-(scroll.Visible?scroll.Width:0);
+                for(int i=scroll.Value;i<Math.Min(stamps.Length,scroll.Value+Rows+1);i++) {
+                    var r=new Rectangle(0,(i-scroll.Value)*ItemHeight,right,ItemHeight);
+                    if(r.IntersectsWith(e.ClipRectangle))
+                        DrawRow(this,new DrawItemEventArgs(e.Graphics,Font,r,i,DrawItemState.Default));
+                }
+            }
+        }
+
         internal sealed class JobsPage : UserControl {
             readonly Terminal ui;
             readonly Action refresh;
@@ -12,10 +67,15 @@ namespace ComsolCli {
                 green = Color.FromArgb(12,127,98), red = Color.FromArgb(177,48,48);
             readonly Label summary = new Label(), empty = new Label();
             readonly TextBox detail = new TextBox();
-            readonly ListBox list = new ListBox();
+            readonly JobViewport list = new JobViewport();
+            readonly StudioPanel metrics=new StudioPanel {BackColor=Paper};
+            readonly string[] captions={"运行中","排队","已完成","失败","已终止","累计提交"};
+            readonly Color[] accents={Ocean,Color.FromArgb(147,90,0),Jade,Color.Firebrick,Slate,Navy};
+            int[] values=new int[6];
+            Font number,emphasis;
             readonly Button history, all, reload, restore, archive, kill, undo, dismiss, download, open;
             readonly ToolTip tip = new ToolTip();
-            readonly Font face = new Font("Microsoft YaHei UI",10);
+
             DeviceView device;
             ChoiceList files;
             UiJob[] jobs;
@@ -26,7 +86,8 @@ namespace ComsolCli {
             internal JobsPage(Terminal ui, Action refresh) {
                 this.ui = ui;
                 this.refresh = refresh;
-                Font = face;
+                DoubleBuffered=true;
+                metrics.Paint+=PaintMetrics;
                 BackColor = Color.White;
                 ForeColor = Color.FromArgb(30,51,76);
                 summary.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
@@ -36,20 +97,9 @@ namespace ComsolCli {
                 detail.ReadOnly = detail.Multiline = true;
                 detail.ScrollBars = ScrollBars.Vertical;
                 detail.BackColor = BackColor;
-                detail.BorderStyle = list.BorderStyle = BorderStyle.None;
-                list.DrawMode = DrawMode.OwnerDrawFixed;
-                list.IntegralHeight = false;
-                list.DrawItem += PaintRow;
-                list.SelectedIndexChanged += delegate { Choose(list.SelectedIndex,false); };
-                list.MouseClick += delegate(object sender, MouseEventArgs e) {
-                    if (files != null && e.Button == MouseButtons.Left) Choose(list.IndexFromPoint(e.Location),true);
-                };
-                list.KeyDown += delegate(object sender, KeyEventArgs e) {
-                    if (files != null && e.KeyCode == Keys.Space) {
-                        e.SuppressKeyPress = true;
-                        Choose(list.SelectedIndex,true);
-                    }
-                };
+                detail.BorderStyle=BorderStyle.None;
+                list.DrawRow=PaintRow;
+                list.SelectRow=delegate(int index){ Choose(index,files!=null); };
                 history = Command("历史记录",ConsoleKey.H,false);
                 all = Command("全选",ConsoleKey.A,false);
                 reload = Command("刷新",ConsoleKey.F5,false);
@@ -61,14 +111,31 @@ namespace ComsolCli {
                 dismiss = Command("移除",ConsoleKey.Delete,false);
                 download = Command("下载结果",ConsoleKey.D,true);
                 open = Command("打开目录",ConsoleKey.O,false);
-                Controls.AddRange(new Control[]{summary,empty,list,detail});
+                Controls.AddRange(new Control[]{metrics,summary,empty,list,detail});
                 Resize += delegate { Arrange(); };
                 VisibleChanged += delegate { if (Visible) Arrange(); };
             }
 
             protected override void Dispose(bool disposing) {
-                if (disposing) { face.Dispose(); tip.Dispose(); }
+                if (disposing) { tip.Dispose(); }
                 base.Dispose(disposing);
+            }
+
+            public void Typography(Font title,Font body) {
+                number=title; emphasis=body;
+                metrics.Invalidate();
+            }
+            void PaintMetrics(object sender,PaintEventArgs e) {
+                if(number==null) return;
+                int cell=metrics.Width/6;
+                for(int i=0;i<6;i++) {
+                    int x=i*cell,w=cell-6,h=metrics.Height;
+                    e.Graphics.FillRectangle(Brushes.White,x,0,w,h);
+                    using(var brush=new SolidBrush(accents[i])) e.Graphics.FillRectangle(brush,x,0,w,3);
+                    WriteLine(e.Graphics,captions[i],Font,Slate,new Rectangle(x+10,4,w-14,h*4/10));
+                    WriteLine(e.Graphics,values[i]<0?"—":values[i].ToString(),number,accents[i],
+                        new Rectangle(x+10,h*4/10,w-14,h*6/10));
+                }
             }
 
             Button Command(string caption, ConsoleKey key, bool primary) {
@@ -112,9 +179,10 @@ namespace ComsolCli {
 
             public void Sync() {
                 lock (ui.sync) {
+                    SuspendLayout();
                     updating = true;
                     try { UpdatePage(); }
-                    finally { updating = false; }
+                    finally { updating = false; ResumeLayout(false); }
                 }
             }
 
@@ -127,6 +195,7 @@ namespace ComsolCli {
                 selected = count == 0 ? -1 : files != null ? files.Index : past ? device.record : device.job;
                 UiJob row = selected < 0 || files != null ? null : jobs[selected];
                 bool live = files == null && !past, local = live && !ui.remote && row != null;
+                metrics.Visible=live;
                 history.Visible = files == null;
                 history.Text = past ? "返回进度" : "历史记录" + (device.totalEnded >= 0 ? "  " + device.totalEnded : "");
                 all.Visible = reload.Visible = restore.Visible = files != null;
@@ -163,41 +232,46 @@ namespace ComsolCli {
                     string loads = "";
                     foreach (CpuGroup g in device.layout)
                         loads += "G" + g.Id + "  " + g.Count + " 核  " + ui.Usage(g.Id) + "      ";
-                    summary.Text = "运行 " + running + "     排队 " + pending + "     完成 " + done +
-                        (failed > 0 ? "     失败 " + failed : "") + (stopped > 0 ? "     终止 " + stopped : "") +
-                        (device.totalSubmitted >= 0 ? "     累计提交 " + device.totalSubmitted : "") +
-                        (loads.Length == 0 ? "" : Environment.NewLine + loads + "采样  " + device.sampledAt);
+                    int[] updated={running,pending,done,failed,stopped,device.totalSubmitted};
+                    for(int i=0;i<values.Length;i++) if(values[i]!=updated[i]) {
+                        values=updated; metrics.Invalidate(); break;
+                    }
+                    summary.Text=loads+"采样  "+device.sampledAt;
                     empty.Text = device.submittedDir != null ? "读取进度…" :
                         ui.remote ? "暂无远程作业，请检查计算端是否共享进度" : "当前没有作业";
                 }
                 if (detail.Text != info) detail.Text = info;
                 if (ui.busy) empty.Text = "读取中…";
-                tip.SetToolTip(summary,summary.Text);
+                if(tip.GetToolTip(summary)!=summary.Text) tip.SetToolTip(summary,summary.Text);
                 list.Visible = count > 0;
                 empty.Visible = count == 0;
                 list.Enabled = !ui.busy;
                 Arrange();
-                if (list.Items.Count != count) {
-                    list.BeginUpdate();
-                    try {
-                        while (list.Items.Count > count) list.Items.RemoveAt(list.Items.Count - 1);
-                        while (list.Items.Count < count) list.Items.Add(list.Items.Count);
-                    } finally { list.EndUpdate(); }
+                var stamps=new string[count];
+                for(int i=0;i<count;i++) {
+                    string tag=(i==selected?"selected":"")+i;
+                    if(files!=null) stamps[i]=tag+files.Marked(i)+files.Items[i];
+                    else {
+                        UiJob j=jobs[i];
+                        stamps[i]=String.Join("|",tag,j.Dir,j.Status,j.Stage,j.Name,j.When,j.Detail,j.Pct,
+                            j.Elapsed,j.Eta,j.RoughEta,j.Export,past?"history":cpu[i],Due(j.At,j.Eta));
+                    }
                 }
-                list.SelectedIndex = selected;
-                list.Invalidate();
+                list.Bind(stamps,selected);
             }
 
             void Arrange() {
                 int h = Font.Height + 15, right = ClientSize.Width - 6;
+                int bar=files==null && !past?Font.Height*4:0;
+                metrics.SetBounds(0,0,ClientSize.Width,bar);
                 foreach (Button b in new[]{history,reload,all}) {
                     if (!b.Visible) continue;
                     int w = TextRenderer.MeasureText(b.Text,Font).Width + 24;
-                    b.SetBounds(right - w,6,w,h);
+                    b.SetBounds(right - w,bar+6,w,h);
                     right -= w + 8;
                 }
-                int top = files != null || past ? h + 18 : 2 * Font.Height + 18;
-                summary.SetBounds(8,0,Math.Max(1,right - 8),top);
+                int top=bar+h+18;
+                summary.SetBounds(10,bar,Math.Max(1,right-10),top-bar);
                 int bottom = ClientSize.Height - 6;
                 right = ClientSize.Width - 6;
                 bool actions = false;
@@ -219,7 +293,7 @@ namespace ComsolCli {
             }
 
             void PaintRow(object sender, DrawItemEventArgs e) {
-                if (e.Index < 0 || device == null || updating) return;
+                if (e.Index < 0 || device == null) return;
                 Rectangle r = e.Bounds;
                 bool focus = e.Index == selected;
                 using (var fill = new SolidBrush(focus ? Color.FromArgb(235,244,255) : Color.White))
@@ -237,11 +311,11 @@ namespace ComsolCli {
                 var j = jobs[e.Index];
                 Color accent = j.Status == "failed" ? red : j.Status == "done" ? green : j.Status == "running" ? blue : muted;
                 int header = past ? r.Height : Font.Height + 12;
-                int tag = Font.Height * 4;
+                int tag = Font.Height * 5;
                 string tail = past ? j.When + "   " + Duration(j.Elapsed) : cpu[e.Index];
                 int width = Math.Min(r.Width / 3,TextRenderer.MeasureText(tail,Font).Width + 12);
                 Write(e,j.Stage,14,0,tag,header,accent);
-                Write(e,j.Name,16 + tag,0,r.Width - width - tag - 24,header,ForeColor);
+                WriteLine(e.Graphics,j.Name,emphasis??Font,Navy,new Rectangle(16+tag,r.Y,r.Width-width-tag-24,header));
                 Write(e,tail,r.Width - width,0,width - 6,header,muted);
                 if (past) return;
                 if (j.Status != "running") {
@@ -255,10 +329,11 @@ namespace ComsolCli {
                     e.Graphics.FillRectangle(track,16,y,bar,6);
                 using (var paint = new SolidBrush(j.Export ? green : blue))
                     e.Graphics.FillRectangle(paint,16,y,bar * Math.Min(100,Math.Max(0,j.Pct)) / 100,6);
-                Write(e,j.Pct < 0 ? "—" : j.Pct + "%",bar + 24,header,60,Font.Height + 6,blue);
+                int valueWidth=Math.Max(60,Font.Height*3);
+                Write(e,j.Pct < 0 ? "—" : j.Pct + "%",bar + 24,header,valueWidth,Font.Height + 6,blue);
                 string clocks = "已用 " + Duration(j.Elapsed) + (j.RoughEta ? "    粗估剩余 " : "    剩余 ") +
                     Duration(j.Eta) + "    " + Due(j.At,j.Eta);
-                Write(e,clocks,bar + 84,header,r.Width - bar - 92,Font.Height + 6,muted);
+                Write(e,clocks,bar + 24+valueWidth,header,r.Width - bar - 32-valueWidth,Font.Height + 6,muted);
             }
 
             void Write(DrawItemEventArgs e,string value,int x,int y,int width,int height,Color color) {

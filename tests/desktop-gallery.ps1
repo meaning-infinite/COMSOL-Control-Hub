@@ -19,9 +19,10 @@ function Save-DesktopFrame([string]$Page) {
     [Windows.Forms.Application]::DoEvents()
     for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
     $path = Join-Path $destination "studio-$Page.png"
-    $image = [Drawing.Bitmap]::new($form.ClientSize.Width,$form.ClientSize.Height)
+    $surface = if($Page -eq 'settings'){$popup}else{$form}
+    $image = [Drawing.Bitmap]::new($surface.ClientSize.Width,$surface.ClientSize.Height)
     $origin=[Drawing.Point]::Empty
-    $form.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$form.Size))
+    $surface.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$surface.Size))
     try {
         $stream = [IO.File]::Open($path,'CreateNew','Write','None')
         try { $image.Save($stream,[Drawing.Imaging.ImageFormat]::Png) }
@@ -53,10 +54,22 @@ try {
         [ComsolCli.DeviceInfo]@{Id='lab3';Name='材料工作站';Paired=$true;Controller=$true;Version='v3.2.1'}
         [ComsolCli.DeviceInfo]@{Id='desk';Name='实验室笔记本';Paired=$true;Online=$true;Latency='8 ms';Version=$version;Detail='校园直连'}
     ))
-    $ui.SetCatalog(@('光子晶体_正入射.mph','光子晶体_斜入射.mph','波导_模式分析.mph',
-        '薄膜_透射光谱.mph','微环_谐振频率.mph','超表面_偏振扫描.mph','介质光栅_衍射效率.mph'),
-        @('solved/参考结构.mph'),@('01_波长域通用大表','02_特征频率通用大表','80_共振场图导出','99_求解器历史记录导出'))
+    $models=@('光子晶体_正入射.mph','光子晶体_斜入射.mph','波导_模式分析.mph',
+        '薄膜_透射光谱.mph','微环_谐振频率.mph','超表面_偏振扫描.mph','介质光栅_衍射效率.mph')
+    $recipes=@('01_波长域通用大表','02_特征频率通用大表','80_共振场图导出','99_求解器历史记录导出')
+    function New-GalleryFiles($sizes){
+        $day=[datetime]'2026-12-21 10:12'
+        foreach($n in $sizes){
+            [ComsolCli.CatalogFile]@{Bytes=$n;Modified=$day.ToUniversalTime().Ticks}
+            $day=$day.AddMinutes(-157)
+        }
+    }
+    $sources=New-GalleryFiles @(23461323,18237111,14253883,54123340,8932340,21736891,30876432)
+    $choices=New-GalleryFiles @(2160,1443,5830,814)
+    $null=$ui.ApplyCatalog($models,@(),$recipes,$null,$null,$sources,$sources,$choices,$false)
     $ui.SetSample($groups)
+    $ui.SetHostSample('lab1',@(0,1,2),@(73,42,15),0)
+    $ui.SetHostSample('lab2',@(0,1),@(6,87),0)
     # Keep the sample clock consistent with the two job estimates in the screenshots.
     $ui.GetType().GetField('workspace',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($ui).sampledAt = '10:35:00'
     Send-DesktopKey Spacebar
@@ -73,7 +86,7 @@ try {
         [ComsolCli.UiJob]@{Dir='b';Name='光子晶体_斜入射';Status='running';Group=2;Stage='求解';Pct=32;When='10:17';Elapsed=1080;Eta=2295;At=[datetime]'2026-12-01 10:35';Detail='波长扫描 · 16 / 50'}
         [ComsolCli.UiJob]@{Dir='c';Name='波导_模式分析';Status='pending';Stage='排队';When='10:05';Detail='等待 CPU 组'}
     ) + $finished)
-    $ui.SetDirectories('D:\COMSOL','D:\COMSOL\models','D:\COMSOL\output','D:\COMSOL\script\recipes')
+    $ui.SetDirectories('D:\COMSOL','D:\COMSOL\models','D:\COMSOL\output','D:\COMSOL\recipes')
     $ui.SetDashboard('lab1',@([ComsolCli.UiJob]@{Dir='remote1';Name='超表面_偏振扫描';Stage='求解';Status='running';Pct=43}))
     $ui.SetDashboard('lab2',@([ComsolCli.UiJob]@{Dir='remote2';Name='微环_谐振频率';Stage='导出';Status='running';Pct=89}))
     $type=$ui.GetType().GetNestedType('Window','NonPublic')
@@ -99,9 +112,12 @@ try {
     $ui.SetArchive(@('光子晶体_参考结构.mph','薄膜_透射光谱.mph','微环_谐振频率.mph','介质光栅_周期扫描.mph'))
     Save-DesktopFrame archive
     $ui.SetUpdates($true,$true,$true,'meaning-infinite/COMSOL-Control-Hub','','已是最新版本',$false,$false)
-    Send-DesktopKey F2
+    $popup=$type.GetField('popup','Instance,NonPublic').GetValue($form)
+    $popup.Opacity=0
+    $popup.FormBorderStyle='None'
+    $type.GetMethod('ShowSettings',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@())
     Save-DesktopFrame settings
-    Send-DesktopKey Escape
+    $popup.Close()
 
     if (!$ui.SwitchDevice('lab1')) { throw 'Missing sample device' }
     $ui.SetFileTransfer($true)
@@ -109,9 +125,13 @@ try {
     $ui.SetTransferState('lab1',7,'ready','',-1,0,$false,'')
     $type.GetMethod('Navigate',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@(2))
     $page=$type.GetField('transfers',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
+    $flags=[Reflection.BindingFlags]'Instance,NonPublic'
+    $left=$page.GetType().GetField('left',$flags).GetValue($page)
+    $left.Edit()
+    $null=$page.GetType().GetMethod('HandleShortcut',$flags).Invoke($page,@([Windows.Forms.Keys]'Control,T'))
     $page.GetType().GetField('path',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($page).Text=(Join-Path $repo 'recipes')
     $page.GetType().GetField('reload',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($page).PerformClick()
-    Start-Sleep -Milliseconds 200
+    1..10 | ForEach-Object { Start-Sleep -Milliseconds 30; [Windows.Forms.Application]::DoEvents() }
     Save-DesktopFrame files
     Send-DesktopKey D -Ctrl
     Send-DesktopKey DownArrow

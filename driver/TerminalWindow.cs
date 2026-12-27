@@ -44,10 +44,16 @@ namespace ComsolCli
             }
             readonly StudioPanel rail=new StudioPanel {BackColor=Navy};
             readonly RailButton[] nav=new RailButton[7];
-            readonly Label title=Caption("",Navy), brand=Caption("COMSOL",Snow), version=Caption("",Stroke);
+            readonly Label brand=Caption("COMSOL",Snow), version=Caption("",Stroke);
+            readonly HostPicker targets=new HostPicker(true);
+            readonly Form popup=new Form {Text="设置",ShowInTaskbar=false,MinimizeBox=false,MaximizeBox=false,
+                StartPosition=FormStartPosition.CenterParent,KeyPreview=true,BackColor=Snow};
+            readonly Label popupStatus=Caption("",Slate);
+            int returnPage=-1, lastIndex=-1;
+            long lastMeterCheck;
             readonly PictureBox logo=new PictureBox {SizeMode=PictureBoxSizeMode.Zoom};
             readonly Label status=Caption("",Slate);
-            readonly Button target,accept,cancel;
+            readonly Button accept,cancel;
             readonly SettingsPage preferences;
             readonly TransferPage transfers;
             readonly JobsPage jobs;
@@ -58,19 +64,43 @@ namespace ComsolCli
             string openingId,openingJob;
             float scale=1;
             int U(int n) { return (int)Math.Round(n*scale); }
-            Font bodyFont,headingFont;
+            Font bodyFont,headingFont,sectionFont,metaFont,hostFont;
             void ScaleFor(int dpi) {
-                float nextScale=Math.Max(1,Math.Min(2.5f,dpi/96f));
+                var work=Screen.FromHandle(Handle).WorkingArea;
+                float nextScale=Math.Max(.85f,Math.Min(Math.Min(work.Width/1000f,(work.Height-48)/596f),dpi/96f));
                 if(bodyFont!=null && nextScale==scale) return;
                 scale=nextScale;
-                var prior=bodyFont; var head=headingFont;
-                bodyFont=new Font("Microsoft YaHei UI",U(14),FontStyle.Regular,GraphicsUnit.Pixel);
+                var host=hostFont; var prior=bodyFont; var head=headingFont; var section=sectionFont; var meta=metaFont;
+                bodyFont=new Font("Microsoft YaHei UI",U(15),FontStyle.Regular,GraphicsUnit.Pixel);
                 headingFont=new Font("Microsoft YaHei UI",U(21),FontStyle.Bold,GraphicsUnit.Pixel);
-                Font=bodyFont; title.Font=headingFont;
+                sectionFont=new Font("Microsoft YaHei UI",U(17),FontStyle.Bold,GraphicsUnit.Pixel);
+                metaFont=new Font("Microsoft YaHei UI",U(13),FontStyle.Regular,GraphicsUnit.Pixel);
+                Font=bodyFont; brand.Font=headingFont;
+                foreach(var button in nav) if(button!=null) button.Font=sectionFont;
+                version.Font=status.Font=metaFont;
+                if(jobs!=null) { jobs.Typography(headingFont,sectionFont); ScalePanels(); }
+                if(ready) { lock(ui.sync) ui.dirty=true; }
+                hostFont=new Font("Microsoft YaHei UI",U(15),FontStyle.Bold,GraphicsUnit.Pixel);
+                targets.Heading=hostFont;
+                if(host!=null) host.Dispose();
+                directory.Heading=sectionFont; directory.Meta=metaFont;
+                targets.Meta=metaFont;
+                if(section!=null && !Object.ReferenceEquals(section,nav[0].Font)) section.Dispose();
+                if(meta!=null && !Object.ReferenceEquals(meta,status.Font)) meta.Dispose();
                 if(prior!=null && !Object.ReferenceEquals(prior,Font)) prior.Dispose();
-                if(head!=null && !Object.ReferenceEquals(head,title.Font)) head.Dispose();
-                MinimumSize=SizeFromClientSize(new Size(Math.Min(U(985),Screen.FromHandle(Handle).WorkingArea.Width-30),
+                if(head!=null && !Object.ReferenceEquals(head,brand.Font)) head.Dispose();
+                MinimumSize=SizeFromClientSize(new Size(Math.Min(U(1000),Screen.FromHandle(Handle).WorkingArea.Width-30),
                     Math.Min(U(605),Screen.FromHandle(Handle).WorkingArea.Height-60)));
+            }
+            void ScalePanels() {
+                transfers.SetZoom(scale,bodyFont,sectionFont);
+                var area=Screen.FromHandle(Handle).WorkingArea;
+                preferences.SetZoom(Math.Min(scale,(area.Height-76)/640f));
+                popupStatus.Font=metaFont;
+                popupStatus.Height=U(33);
+                popup.MinimumSize=Size.Empty;
+                popup.ClientSize=new Size(Math.Min(area.Width-36,U(860)),Math.Min(area.Height-76,U(640)));
+                popup.MinimumSize=new Size(Math.Min(popup.Width,U(760)),Math.Min(popup.Height,U(510)));
             }
             public Window(Terminal owner,Screen screen) {
                 ui=owner;
@@ -89,24 +119,36 @@ namespace ComsolCli
                 int dpi=96;
                 try { dpi=(int)GetDpiForWindow(Handle); } catch(EntryPointNotFoundException) { }
                 ScaleFor(dpi);
-                target=Tool("",delegate {Run(ConsoleKey.D,true);});
+                targets.Choose=SwitchTarget;
                 accept=Tool("确认",delegate {Run(ConsoleKey.Y);},true);
                 cancel=Tool("取消",delegate {Run(ConsoleKey.Escape);});
-                rail.Controls.AddRange(new Control[]{brand,version,logo,indicator});
+                rail.Controls.AddRange(new Control[]{brand,version,logo,indicator,targets});
                 for(int i=0;i<nav.Length;i++) {
                     int n=i;
                     nav[i]=new RailButton(n,names[i],delegate {Navigate(n);});
-                    rail.Controls.Add(nav[i]);
+                    nav[i].Font=sectionFont; rail.Controls.Add(nav[i]);
                 }
                 indicator.BringToFront();
                 version.Text="控制中台   "+ui.version;
                 preferences=new SettingsPage(ui,RefreshPage);
+                preferences.Dock=DockStyle.Fill; popupStatus.Dock=DockStyle.Bottom; popupStatus.Height=U(33);
+                popupStatus.Padding=new Padding(14,0,0,0);
+                popup.Controls.Add(preferences); popup.Controls.Add(popupStatus);
+                popup.FormClosing+=delegate(object sender,FormClosingEventArgs e) {
+                    if(e.CloseReason==CloseReason.UserClosing) { e.Cancel=true; popup.Hide(); }
+                };
+                popup.KeyDown+=delegate(object sender,KeyEventArgs e) {
+                    if(e.KeyCode==Keys.Escape || e.KeyCode==Keys.F2 || (e.Control && e.KeyCode==Keys.Oemcomma)) {
+                        e.Handled=e.SuppressKeyPress=true; popup.Hide();
+                    }
+                };
                 transfers=new TransferPage(ui,RefreshPage);
-                jobs=new JobsPage(ui,RefreshPage);
+                ScalePanels();
+                jobs=new JobsPage(ui,RefreshPage); jobs.Typography(headingFont,sectionFont);
                 BuildHome();
                 BuildDevices();
-                Controls.AddRange(new Control[]{rail,title,target,status,cancel,accept});
-                foreach(var c in new Control[]{home,devicesPage,preferences,transfers,jobs}) {
+                Controls.AddRange(new Control[]{rail,status,cancel,accept});
+                foreach(var c in new Control[]{home,devicesPage,transfers,jobs}) {
                     c.Visible=false; Controls.Add(c);
                 }
                 ready=true;
@@ -144,24 +186,28 @@ namespace ComsolCli
             }
             void LayoutStudio() {
                 int w=ClientSize.Width,h=ClientSize.Height;
-                int side=U(w<U(1150)?148:175),pad=U(w<U(1100)?14:25),x=side+pad,body=w-x-pad;
-                int line=U(46);
+                int side=U(w<U(1150)?218:244),pad=U(w<U(1100)?12:22),x=side+pad,body=w-x-pad;
+                int line=Math.Min(U(49),Math.Max(U(34),(h-U(280))/7));
                 rail.SetBounds(0,0,side,h);
-                logo.SetBounds(U(14),U(23),U(34),U(34));
-                brand.SetBounds(U(55),U(17),side-U(57),line);
-                version.SetBounds(U(15),h-line,side-U(17),line);
-                for(int i=0;i<nav.Length;i++)
-                    nav[i].SetBounds(0,i<5?U(85)+i*line:h-(8-i)*line,side,line);
+                logo.SetBounds(U(15),U(11),U(44),U(44));
+                brand.SetBounds(U(70),U(7),side-U(72),U(30));
+                version.SetBounds(U(71),U(34),side-U(73),U(22));
+                int[] order={0,1,2,4,3};
+                for(int i=0;i<order.Length;i++) nav[order[i]].SetBounds(0,U(68)+i*line,side,line);
+                nav[5].SetBounds(0,h-line,side/2,line);
+                nav[6].SetBounds(side/2,h-line,side-side/2,line);
                 indicator.Height=line;
                 foreach(var item in nav) if(item.Selected) destination=item.Top;
-                int tw=Math.Min(body/2,U(300));
-                title.SetBounds(x,U(13),body-tw,U(43));
-                target.SetBounds(w-pad-tw,U(16),tw,U(38));
-                int by=h-U(44);
+                int top=U(74)+5*line,available=h-line-top-U(14);
+                targets.RowHeight=Math.Max(36,Math.Min(U(62),available/3));
+                int zone=targets.RowHeight*targets.Slots;
+                targets.SetBounds(U(9),h-line-zone-U(5),side-U(18),zone);
+                targets.Arrange();
+                int by=h-U(42);
                 status.SetBounds(x,by,body-(accept.Visible?U(182):0),U(38));
                 cancel.SetBounds(w-pad-U(172),by,U(81),U(34));
                 accept.SetBounds(w-pad-U(82),by,U(81),U(34));
-                if(page!=null) page.SetBounds(x,U(70),body,Math.Max(1,by-U(78)));
+                if(page!=null) page.SetBounds(x,U(16),body,Math.Max(1,by-U(22)));
                 if(page==home) LayoutHome();
                 if(page==devicesPage) LayoutDevices();
             }
@@ -185,13 +231,31 @@ namespace ComsolCli
                     if(id!=ui.activeId) ui.EnterDevice(device);
                 });
             }
+            void SwitchTarget(string id) {
+                if(id==null) { Run(ConsoleKey.F3); return; }
+                Modify(delegate {
+                    var d=ui.FindDevice(id);
+                    if(d==null) return;
+                    if(!d.Selectable || d.Pending) { ui.Manage(d,3); return; }
+                    if(id==ui.activeId) { if(ui.deviceMenu) ui.FocusDevice(id); return; }
+                    returnPage=lastIndex;
+                    openingId=id;
+                    ui.Send(new UiCommand {Kind="Switch",DeviceId=id,Mode=d.Local?0:1});
+                });
+            }
+            void ShowSettings() {
+                if(ui.renaming || ui.pendingConfirmation!=null || ui.installing) return;
+                preferences.Sync();
+                popupStatus.Text="";
+                if(!popup.Visible) popup.Show(this); else popup.Activate();
+            }
             void Navigate(int index) {
+                if(index==5) { ShowSettings(); return; }
                 if(index==6) { ShowKeys(); return; }
                 Modify(delegate {
                     ui.CloseLink(); ui.deviceMenu=ui.settings=false;
                     transfer=index==2;
                     if(index==3) ui.OpenDevices(ui.activeId);
-                    else if(index==5) ui.ToggleSettings();
                     else if(!transfer) ui.ActivateTab(index==0?View.Workspace:index==1?View.Progress:View.Archive);
                 });
             }
@@ -201,48 +265,65 @@ namespace ComsolCli
                 try {
                     lock(ui.sync) {
                         ui.ExpireSample();
+                        // The local CPU sampler also runs while a peer is the active target.
+                        long now=Stopwatch.GetTimestamp();
+                        if(ui.dirty || now-lastMeterCheck>=Stopwatch.Frequency) {
+                            int slots=targets.Slots;
+                            targets.Bind(ui);
+                            if(slots!=targets.Slots) LayoutStudio();
+                            lastMeterCheck=now;
+                        }
                         if(!ui.dirty && page!=null) return;
                         ui.dirty=false;
                         if(openingId!=null && !ui.busy) {
                             if(openingId==ui.activeId) {
-                                ui.Page(View.Progress);
-                                if(openingJob!=null) ui.SelectJob(openingJob);
+                                if(returnPage==3) ui.OpenDevices(ui.activeId);
+                                else if(returnPage!=2) {
+                                    ui.Page(returnPage==0?View.Workspace:returnPage==4?View.Archive:View.Progress);
+                                    if(openingJob!=null) ui.SelectJob(openingJob);
+                                }
                             }
-                            openingId=openingJob=null;
+                            returnPage=-1; openingId=openingJob=null;
                         }
-                        int index=ui.deviceMenu||ui.linkPage?3:ui.settings?5:transfer?2:ui.inArchive?4:ui.monitor?1:0;
-                        Control nextPage=index==3?(Control)devicesPage:index==5?(Control)preferences:
+                        if(ui.settings) { ui.settings=false; BeginInvoke(new Action(ShowSettings)); }
+                        int index=ui.deviceMenu||ui.linkPage?3:transfer?2:ui.inArchive?4:ui.monitor?1:0;
+                        Control nextPage=index==3?(Control)devicesPage:
                             index==2?(Control)transfers:index==0?(Control)home:jobs;
                         destination=nav[index].Top;
                         bool confirm=ui.pendingConfirmation!=null;
                         bool layout=page!=nextPage || accept.Visible!=confirm;
                         if(page!=nextPage) {
+                            SuspendLayout();
                             if(page!=null) page.Visible=false;
                             page=nextPage;
+                            LayoutStudio();
                             page.Visible=true;
-                            for(int i=0;i<nav.Length;i++) { nav[i].Selected=i==index; nav[i].Invalidate(); }
-                        } else if(index==4 || index==1) {
-                            nav[1].Selected=index==1; nav[4].Selected=index==4;
-                            nav[1].Invalidate(); nav[4].Invalidate();
+                            ResumeLayout(false);
                         }
-                        title.Text=index==1 && ui.workspace.history?"作业历史":ui.linkPage?ui.ManagedTitle:names[index];
-                        target.Text="计算目标    "+ui.Active.Name+"     "+(ui.Active.Selectable?"●":"离线")+"  ▾";
-                        target.ForeColor=ui.Active.Selectable?Ocean:Color.Firebrick;
+                        if(lastIndex!=index) {
+                            for(int i=0;i<nav.Length;i++) if(nav[i].Selected!=(i==index)) {
+                                nav[i].Selected=i==index; nav[i].Invalidate();
+                            }
+                            lastIndex=index;
+                        }
                         nav[5].Text=ui.updateVersion.Length>0?"设置   •":names[5];
                         nav[3].Text=names[3]+(ui.pendingCount==0?"":"  "+ui.pendingCount);
                         accept.Visible=cancel.Visible=confirm;
                         page.Enabled=!confirm && !ui.installing && !ui.restoringDevice;
-                        rail.Enabled=target.Enabled=!confirm && !ui.renaming && !ui.installing && !ui.restoringDevice;
+                        rail.Enabled=!confirm && !ui.renaming && !ui.installing && !ui.restoringDevice;
                         status.ForeColor=confirm?Color.Firebrick:Slate;
                         status.Text=confirm?ui.prompt.Replace(" Y ","").Replace(" / 其他键取消",""):
-                            ui.notice.Length>0?ui.notice.Replace("   U 撤销","").Replace("后按 F5","后刷新").Replace("按 F3","选择添加设备").Replace("再按 F4","再选择线路").Replace("按 D 下载","下载").Replace("空格选中当前行","勾选模型"):ui.confirmation.Length>0?ui.confirmation.Replace("    P 查看进度","") :
+                            ui.notice.Length>0?ui.notice.Replace("   U 撤销","").Replace("后按 F5","后刷新").Replace("按 F3","选择添加设备").Replace("再按 F4","再选择线路").Replace("按 D 下载","下载").Replace("空格选中当前行","选择模型"):ui.confirmation.Length>0?ui.confirmation.Replace("    P 查看进度","") :
                             ui.linkPct>=0?ui.linkNote+"   "+ui.linkPct+"%":ui.restoringDevice?"正在恢复计算目标…":
                             index==0?(ui.remote?"远程工作区    "+ui.Active.Name:"模型目录    "+ui.ModelsPath):"";
                         if(layout) LayoutStudio();
                         if(page==home) BindHome();
                         else if(page==jobs) jobs.Sync();
                         else if(page==devicesPage) BindDevices();
-                        else if(page==preferences) preferences.Sync();
+                        if(popup.Visible) {
+                            preferences.Sync();
+                            if(popupStatus.Text!=ui.notice) popupStatus.Text=ui.notice;
+                        }
                     }
                     if(page==transfers) transfers.Sync();
                 } finally { rendering=false; }
@@ -255,7 +336,10 @@ namespace ComsolCli
             protected override void Dispose(bool disposing) {
                 if(disposing) {
                     ready=false;
-                    timer.Dispose();
+                    timer.Dispose(); popup.Dispose();
+                    if(hostFont!=null) hostFont.Dispose();
+                    if(sectionFont!=null) sectionFont.Dispose();
+                    if(metaFont!=null) metaFont.Dispose();
                     if(appIcon!=null) appIcon.Dispose();
                     if(logo.Image!=null) logo.Image.Dispose();
                     if(bodyFont!=null) bodyFont.Dispose();

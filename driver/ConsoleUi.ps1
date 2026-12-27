@@ -5,6 +5,12 @@
 . (Join-Path $PSScriptRoot 'AgentControl.ps1')
 . (Join-Path $PSScriptRoot 'DeviceHub.ps1')
 # Console input and rendering run independently. Only this thread touches the queue.
+function Get-RecipeDirectoryStamp {
+    foreach ($dir in $RecipeDir,$BuiltinRecipeDir) {
+        if ($dir) { [IO.Directory]::GetLastWriteTimeUtc($dir).Ticks }
+    }
+}
+
 function Get-TerminalCatalog([string]$folder) {
     $archive = Join-Path $folder 'archive'
     if ([IO.Directory]::Exists($folder)) {
@@ -12,14 +18,22 @@ function Get-TerminalCatalog([string]$folder) {
         catch { Write-Verbose $_.Exception.Message }
     }
     $stamp = [IO.Directory]::GetLastWriteTimeUtc($archive)
-    $raw = @(if ([IO.Directory]::Exists($folder)) { Get-ModelFiles $folder })
     $path = Join-Path $folder 'solved'
+    # If a file appears during enumeration, the next poll must still detect it.
+    $sourceTime=[IO.Directory]::GetLastWriteTimeUtc($folder)
+    $solvedTime=[IO.Directory]::GetLastWriteTimeUtc($path)
+    $raw = @(if ([IO.Directory]::Exists($folder)) { Get-ModelFiles $folder })
     $solved = @(if ([IO.Directory]::Exists($path)) { Get-ModelFiles $path })
-    $issue = if (-not $raw.Count -and -not $solved.Count) { '放入模型后按 F5  ' + $folder } else { '' }
+    $issue = if (-not $raw.Count -and -not $solved.Count) { '请放入模型  ' + $folder } else { '' }
+    $recipeStamp=(Get-RecipeDirectoryStamp) -join '|'
     try { $recipes = @(Get-Recipes -NamesOnly) }
     catch { $recipes = @(); $issue = $_.Exception.Message }
     [pscustomobject]@{ Source=$raw; Solved=$solved; Recipes=$recipes; Issue=$issue; Archive=$archive; ArchiveTime=$stamp; Archived=@()
-        SourceTime=[IO.Directory]::GetLastWriteTimeUtc($folder); SolvedTime=[IO.Directory]::GetLastWriteTimeUtc($path) }
+        RecipeStamp=$recipeStamp
+        ModelFiles=[ComsolCli.CatalogFile[]]@(foreach ($m in $raw) { [ComsolCli.CatalogFile]::Read($m.FullName) })
+        SolvedFiles=[ComsolCli.CatalogFile[]]@(foreach ($m in $solved) { [ComsolCli.CatalogFile]::Read($m.FullName) })
+        RecipeFiles=[ComsolCli.CatalogFile[]]@(foreach ($r in $recipes) { [ComsolCli.CatalogFile]::Read($r.Path) })
+        SourceTime=$sourceTime; SolvedTime=$solvedTime }
 }
 
 function Get-PreviousModelIndices($before, $after) {
@@ -65,19 +79,16 @@ function Sync-TerminalArchive($ui, $catalog, [switch]$Force) {
     $sourceTime=[IO.Directory]::GetLastWriteTimeUtc($folder)
     $solvedTime=[IO.Directory]::GetLastWriteTimeUtc($solvedDir)
     if (!$Force -and $stamp -eq $catalog.ArchiveTime -and $sourceTime -eq $catalog.SourceTime -and
-        $solvedTime -eq $catalog.SolvedTime) { return }
+        $solvedTime -eq $catalog.SolvedTime -and $catalog.RecipeStamp -eq ((Get-RecipeDirectoryStamp) -join '|') -and
+        ![ComsolCli.CatalogFile]::Changed($catalog.ModelFiles) -and ![ComsolCli.CatalogFile]::Changed($catalog.SolvedFiles) -and
+        ![ComsolCli.CatalogFile]::Changed($catalog.RecipeFiles)) { return }
     if (!$Force -and $ui.ViewingArchive -and !(Show-TerminalArchive $ui $catalog -Background)) { return }
-    $source=@(if ([IO.Directory]::Exists($folder)) { Get-ModelFiles $folder })
-    $solved=@(if ([IO.Directory]::Exists($solvedDir)) { Get-ModelFiles $solvedDir })
-    $indices=[int[]]@(Get-PreviousModelIndices $catalog.Source $source)
-    $exports=[int[]]@(Get-PreviousModelIndices ($catalog.Solved + $catalog.Source) ($solved + $source))
-    if (!$ui.UpdateSources([string[]]@(Get-TerminalSourceNames $source),$indices,
-        [string[]]@(Get-TerminalSolvedNames $solved),$exports)) { return }
-    $catalog.Source=$source
-    $catalog.Solved=$solved
-    $catalog.SourceTime=$sourceTime
-    $catalog.SolvedTime=$solvedTime
-    $catalog.ArchiveTime=$stamp
+    $next=Get-TerminalCatalog $folder
+    if (!(Set-TerminalCatalog $ui $next $catalog -Background)) { return }
+    $ui.UpdateCatalogNotice($catalog.Issue,$next.Issue)
+    foreach ($field in $next.PSObject.Properties) {
+        if ($field.Name -ne 'Archived') { $catalog.($field.Name)=$field.Value }
+    }
 }
 
 function Get-TerminalSolvedNames($items) {
@@ -86,15 +97,18 @@ function Get-TerminalSolvedNames($items) {
     }
 }
 
-function Set-TerminalCatalog($ui, $catalog, $previous = $null) {
+function Set-TerminalCatalog($ui, $catalog, $previous = $null, [switch]$Background) {
     $raw = @(Get-TerminalSourceNames $catalog.Source)
     $solved = @(Get-TerminalSolvedNames $catalog.Solved)
     $choices = [string[]]@($catalog.Recipes | ForEach-Object { $_.Name })
+    $sources=$exports=$null
     if ($previous) {
         $sources = [int[]]@(Get-PreviousModelIndices $previous.Source $catalog.Source)
         $exports = [int[]]@(Get-PreviousModelIndices ($previous.Solved + $previous.Source) ($catalog.Solved + $catalog.Source))
-        $ui.RefreshCatalog([string[]]$raw, [string[]]$solved, $choices, $sources, $exports)
-    } else { $ui.SetCatalog([string[]]$raw, [string[]]$solved, $choices) }
+    }
+    $applied=$ui.ApplyCatalog([string[]]$raw,[string[]]$solved,$choices,$sources,$exports,
+        $catalog.ModelFiles,($catalog.SolvedFiles+$catalog.ModelFiles),$catalog.RecipeFiles,$Background.IsPresent)
+    if ($Background) { return $applied }
     $ui.Notify($catalog.Issue)
 }
 
@@ -460,9 +474,16 @@ function Start-Terminal {
             try { Step-TerminalUpdate $updates $ui }
             catch { $ui.Notify($_.Exception.Message) }
             if ($updates.Restart) { break }
-            if (!$ui.Remote -and [datetime]::UtcNow -ge $archivePoll) {
+            if ([datetime]::UtcNow -ge $archivePoll) {
                 $archivePoll = [datetime]::UtcNow.AddSeconds(1)
-                try { Sync-TerminalArchive $ui $catalog } catch { Write-Verbose $_.Exception.Message }
+                try {
+                    if (!$ui.Remote) { Sync-TerminalArchive $ui $catalog }
+                    elseif ($catalog.SourceTime -ne [IO.Directory]::GetLastWriteTimeUtc($Models) -or
+                        [ComsolCli.CatalogFile]::Changed($catalog.ModelFiles)) {
+                        # Keep the saved local selection map intact until switching back.
+                        $catalog=Get-TerminalCatalog $Models
+                    }
+                } catch { Write-Verbose $_.Exception.Message }
             }
             if ($controllers.Count -and [datetime]::UtcNow -ge $controllerPoll) {
                 $controllerPoll=[datetime]::UtcNow.AddSeconds(1)

@@ -144,9 +144,23 @@ function Get-WorkspaceRows($state,$limits=$null,$ui=$null) {
     $rows
 }
 
+function Get-WorkspaceFileInfo([string]$path) {
+    $file=[ComsolCli.CatalogFile]::Read($path)
+    "$($file.Bytes):$($file.Modified)"
+}
+function ConvertFrom-WorkspaceFileInfo([string]$text) {
+    $file=[ComsolCli.CatalogFile]::new()
+    if ($text -match '^([0-9]{1,18}):([0-9]{1,19})$' -and [decimal]$Matches[2] -le [datetime]::MaxValue.Ticks) {
+        $file.Bytes=[long]$Matches[1]
+        $file.Modified=[long]$Matches[2]
+    }
+    $file
+}
 function Publish-Workspace($link,$state,$ui) {
-    $models=@(Get-WorkspaceFolders (Join-Path $state.Root 'models') | Where-Object { $link.ModelAllowed($_.Id) } | Sort-Object Id -Descending | Select-Object -First 512 -Property Id,Name)
-    $recipes=@(Get-Recipes -NamesOnly | ForEach-Object { [string]$_.Name })
+    $models=@(Get-WorkspaceFolders (Join-Path $state.Root 'models') | Where-Object { $link.ModelAllowed($_.Id) } |
+        Sort-Object Id -Descending | Select-Object -First 512 -Property Id,Name,@{Name='Info';Expression={Get-WorkspaceFileInfo ([IO.Path]::Combine($_.Dir,$_.Name))}})
+    $entries=@(Get-Recipes -NamesOnly)
+    $recipes=@($entries | ForEach-Object { [string]$_.Name })
     $rows=@(Get-WorkspaceRows $state $link $ui)
     # Topology-only groups have Idle=0 too. Distinguish missing samples from a fully busy host.
     $ageMs=-1
@@ -154,6 +168,8 @@ function Publish-Workspace($link,$state,$ui) {
     if (!$cpu) { $cpu=[ComsolCli.CpuGroups]::Topology() }
     $groups=@(foreach ($g in $cpu) { @{Id=[int]$g.Id; Count=$g.Count; Idle=$g.Idle} })
     $view=@{Protocol=28; FileTransfer=2; CpuAgeMs=$ageMs; AllowUpload=$link.Allows(2,$false); AgentMask=$link.AgentMask; RemoteMask=$link.RemoteMask; Groups=$groups; Models=$models; Recipes=$recipes; Jobs=$rows; Tick=[datetime]::UtcNow.Ticks}
+    # Only size and UTC ticks leave the device. Keep the names array for older clients.
+    $view.RecipeInfo=@(foreach ($entry in $entries) { Get-WorkspaceFileInfo $entry.Path })
     $view.HubVersion=$link.LocalVersion
     $view.HubUpdate=1
     $view.HubInstalling=[bool]$state.HubInstalling
@@ -358,22 +374,39 @@ function Show-Workspace($state,$catalog,$ui) {
     $ui.SetRemoteCpu($groups)
     $choices=[string[]]@(foreach($name in $view.Recipes) {ConvertTo-WorkspaceText $name})
     $items=@(
-        foreach($m in $catalog.Source){
-            if (!$m.Missing -and ($view.Protocol -lt 28 -or $view.AllowUpload)) { [pscustomobject]@{Label=('本机  '+$m.Name);Key=$m.FullName;Local=$true;Entry=$m.Entry} }
+        for($i=0;$i -lt $catalog.Source.Count;$i++){
+            $m=$catalog.Source[$i]
+            if (!$m.Missing -and ($view.Protocol -lt 28 -or $view.AllowUpload)) {
+                $file=if($catalog.ModelFiles){$catalog.ModelFiles[$i]}else{[ComsolCli.CatalogFile]::Read($m.FullName)}
+                [pscustomobject]@{Label=('本机  '+$m.Name);Key=$m.FullName;Local=$true;Entry=$m.Entry;Info="$($file.Bytes):$($file.Modified)"}
+            }
         }
         foreach($m in $view.Models){
             if($m.Id -notmatch '^模型_\d{8}_\d{6}_[0-9a-f]{8}$'){throw 'model id'}
-            [pscustomobject]@{Label=('远程  '+(ConvertTo-WorkspaceText $m.Name)+'  '+$m.Id.Substring(12,6));Key=$m.Id;Local=$false}
+            [pscustomobject]@{Label=('远程  '+(ConvertTo-WorkspaceText $m.Name)+'  '+$m.Id.Substring(12,6));Key=$m.Id;Local=$false;Info=$m.Info}
         }
     )
-    $rev=(@($items | ForEach-Object {$_.Key}) -join '|')+"||"+($choices -join '|')
+    $rev=(@($items | ForEach-Object {$_.Key,$_.Info,$_.Entry.Path,$_.Entry.Stamp}) -join '|')+"||"+($choices -join '|')+"||"+($view.RecipeInfo -join '|')
     if ($state.Revision -cne $rev -and $ui.CanRefreshRemote) {
         $names=[string[]]@($items|ForEach-Object {$_.Label})
         $before=@{}
-        for($i=0;$i -lt $state.Models.Count;$i++){$before[$state.Models[$i].Key]=$i}
-        $map=[int[]]@(foreach($item in $items){if($before.ContainsKey($item.Key)){$before[$item.Key]}else{-1}})
-        if(!$state.Revision){$ui.SetCatalog($names,@(),$choices)}
-        else{$ui.RefreshCatalog($names,@(),$choices,$map,$map)}
+        for($i=0;$i -lt $state.Models.Count;$i++){
+            $item=$state.Models[$i]
+            $before[($item.Key,$item.Entry.Path,$item.Entry.Stamp -join '|')]=$i
+        }
+        $map=$null
+        if ($state.Revision) {
+            $map=[int[]]@(foreach($item in $items){
+                $id=$item.Key,$item.Entry.Path,$item.Entry.Stamp -join '|'
+                if($before.ContainsKey($id)){$before[$id]}else{-1}
+            })
+        }
+        $files=[ComsolCli.CatalogFile[]]@(foreach($item in $items) { ConvertFrom-WorkspaceFileInfo $item.Info })
+        $recipeFiles=[ComsolCli.CatalogFile[]]@(for($i=0;$i -lt $choices.Length;$i++){
+            if($view.RecipeInfo) { ConvertFrom-WorkspaceFileInfo $view.RecipeInfo[$i] }
+            else { [ComsolCli.CatalogFile]::new() }
+        })
+        if(!$ui.ApplyCatalog($names,@(),$choices,$map,$map,$files,$files,$recipeFiles,$true)){return}
         $state.Models=$items
         $state.Recipes=$choices
         $state.Revision=$rev

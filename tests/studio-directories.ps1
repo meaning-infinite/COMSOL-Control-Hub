@@ -30,9 +30,50 @@ try {
     $request.JobDir=$request.Name
     try { Save-TerminalDirectories $request; throw 'overlap accepted' } catch { if ($_.Exception.Message -notlike '*重叠*') { throw } }
     if ((Read-Config).Output -ne $config.Output) { throw 'invalid save changed configuration' }
-    Save-TerminalDirectories @{Name=(Join-Path $Root 'models'); JobDir=(Join-Path $Root 'output'); Policy=(Join-Path $ScriptDir 'recipes')}
+    $BuiltinRecipeDir=Join-Path $ScriptDir 'recipes'
+    $ScriptDir=Join-Path $Root 'script'
+    $workspace=Join-Path $Root "O'Brien 项目"
+    $request=@{WorkRoot=$workspace; Name=(Join-Path $workspace 'models'); JobDir=(Join-Path $workspace 'output'); Policy=(Join-Path $workspace 'recipes')}
+    Save-TerminalDirectories $request
     $config=Read-Config
-    if ($config.Output -or $config.Models -or $config.Recipes -or !$config.ComsolBatch) { throw 'reset' }
+    if ($config.WorkRoot -ne $workspace -or $config.Models -or $config.Output -or $config.Recipes) { throw 'work root' }
+    foreach ($dir in $request.Values) { if (![IO.Directory]::Exists($dir)) { throw $dir } }
+    [IO.File]::WriteAllText((Join-Path $request.Name 'TEMP_moved.mph'),'')
+    $result=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $cli -DryRun -Mode solve-only -ModelIndex 1 -Cores 1 -ComsolPath $cli
+    if ($LASTEXITCODE -or ($result -join '') -notlike "*$($request.Name)*") { throw ($result -join ' ') }
+    $RecipeDir=$request.Policy
+    $builtins=@(Get-Recipes -NamesOnly)
+    if (!$builtins.Count) { throw 'missing builtins' }
+    $override=Join-Path $RecipeDir ($builtins[0].Name+'.psd1')
+    [IO.File]::WriteAllText($override,'@{}')
+    [IO.File]::WriteAllText((Join-Path $RecipeDir 'TEMP_custom.psd1'),'@{}')
+    $all=@(Get-Recipes -NamesOnly)
+    if ($all.Count -ne ($builtins.Count+1) -or $all.Path -notcontains $override) { throw 'custom recipes' }
+    Save-TerminalDirectories @{WorkRoot=$Root; Name=(Join-Path $Root 'models'); JobDir=(Join-Path $Root 'output'); Policy=(Join-Path $Root 'recipes')}
+    $config=Read-Config
+    if ($config.WorkRoot -or $config.Output -or $config.Models -or $config.Recipes -or !$config.ComsolBatch) { throw 'reset' }
+    $source=(@('CpuGroups','ConsoleUi','PerformanceLog','StudioSettings') | ForEach-Object {
+        [IO.File]::ReadAllText((Join-Path $PSScriptRoot "../driver/$_.cs"))
+    }) -join [Environment]::NewLine
+    Add-Type -TypeDefinition $source -ReferencedAssemblies System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll
+    $ui=[ComsolCli.Terminal]::new('v1',[ComsolCli.CpuGroup[]]@([ComsolCli.CpuGroup]@{Count=1}))
+    $ui.SetDirectories($Root,'m','o','r')
+    $page=[Activator]::CreateInstance([ComsolCli.Terminal].GetNestedType('SettingsPage','NonPublic'),[object[]]@($ui,[Action]{}))
+    try {
+        $page.CreateControl()
+        $flags=[Reflection.BindingFlags]'Instance,NonPublic'
+        $fields=$page.GetType().GetField('fields',$flags).GetValue($page)
+        $fields[0].Text=$workspace
+        foreach ($width in 740,960) {
+            $page.Width=$width
+            if ($fields[1].Right -gt ($fields[1].Parent.Width-100) -or $fields[1].Width -lt 300) { throw 'field layout' }
+        }
+        $fields[1].Text='custom'
+        $page.GetType().GetField('save',$flags).GetValue($page).PerformClick()
+        $command=$ui.Next(10)
+        if ($command.Kind -ne 'SavePaths' -or $command.WorkRoot -ne $workspace -or $command.Name -ne 'custom' -or
+            $command.Policy -ne $request.Policy -or $command.JobDir -ne $request.JobDir) { throw 'save command' }
+    } finally { $page.Dispose() }
     'PASS settings directories and dry run'
 } finally {
     $env:LOCALAPPDATA=$oldLocal

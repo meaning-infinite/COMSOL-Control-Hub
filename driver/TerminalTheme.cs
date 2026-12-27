@@ -8,6 +8,141 @@ namespace ComsolCli
 
     public sealed partial class Terminal
     {
+        sealed class PickList : DataGridView
+        {
+            public ChoiceList Data;
+            public Action<int> Pick;
+            public Action<int,bool,bool> Choose;
+            public delegate bool KeyHandler(ref Message message,Keys key);
+            public KeyHandler Route;
+            public int[] Order=new int[0];
+            public int AnchorIndex;
+            int sort=-1,unit,hover=-1,indexShown=-1;
+            bool descending,customizing,custom;
+            string marks="";
+            public int ItemHeight { get { return RowTemplate.Height; } }
+            public PickList() {
+                DoubleBuffered=true; BorderStyle=BorderStyle.None; BackgroundColor=Snow;
+                CellBorderStyle=DataGridViewCellBorderStyle.None;
+                ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.Single;
+                GridColor=Stroke; RowHeadersVisible=false; EnableHeadersVisualStyles=false;
+                ReadOnly=true; AllowUserToAddRows=false; AllowUserToDeleteRows=false;
+                AllowUserToResizeRows=false; TabStop=false; VirtualMode=true;
+                ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+                ColumnHeadersDefaultCellStyle.BackColor=ColumnHeadersDefaultCellStyle.SelectionBackColor=Ice;
+                ColumnHeadersDefaultCellStyle.ForeColor=ColumnHeadersDefaultCellStyle.SelectionForeColor=Navy;
+                ColumnHeadersDefaultCellStyle.WrapMode=DataGridViewTriState.False;
+                DefaultCellStyle.Padding=new Padding(4,0,4,0);
+                foreach(string title in new[]{"名称","修改日期","大小"})
+                    Columns.Add(new DataGridViewTextBoxColumn { HeaderText=title, MinimumWidth=56,
+                        SortMode=DataGridViewColumnSortMode.Programmatic,Resizable=DataGridViewTriState.True });
+                Columns[2].DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleRight;
+                ColumnWidthChanged+=delegate { if(!customizing && unit>0) custom=true; };
+                ColumnHeaderMouseClick+=delegate(object sender,DataGridViewCellMouseEventArgs e) {
+                    if(e.Button==MouseButtons.Left && e.ColumnIndex>=0 && Cursor!=Cursors.VSplit) SortBy(e.ColumnIndex);
+                };
+                ColumnDividerDoubleClick+=delegate(object sender,DataGridViewColumnDividerDoubleClickEventArgs e) {
+                    if(e.ColumnIndex>=0) { e.Handled=true; custom=true; AutoResizeColumn(e.ColumnIndex,DataGridViewAutoSizeColumnMode.AllCells); }
+                };
+            }
+            public void Fit(int scale,Font body,Font meta) {
+                if(unit!=scale) {
+                    unit=scale; custom=false;
+                    Font=body; ColumnHeadersDefaultCellStyle.Font=meta;
+                    Columns[1].DefaultCellStyle.Font=Columns[2].DefaultCellStyle.Font=meta;
+                    RowTemplate.Height=scale*34/100; ColumnHeadersHeight=scale*31/100;
+                    if(RowCount>0) { int count=RowCount; RowCount=0; RowCount=count; }
+                }
+                if(custom) return;
+                int width=ClientSize.Width-SystemInformation.VerticalScrollBarWidth;
+                int date=width<scale*44/10?scale*105/100:scale*147/100;
+                int size=width<scale*44/10?scale*74/100:scale*88/100;
+                customizing=true;
+                try {
+                    Columns[0].Width=Math.Max(scale*108/100,width-date-size);
+                    Columns[1].Width=date; Columns[2].Width=size;
+                } finally { customizing=false; }
+            }
+            CatalogFile FileAt(int index) {
+                return Data.Files==null?null:Data.Files[index];
+            }
+            public void SortBy(int column) {
+                descending=sort==column && !descending;
+                sort=column;
+                foreach(DataGridViewColumn c in Columns)
+                    c.HeaderCell.SortGlyphDirection=c.Index!=sort?SortOrder.None:descending?SortOrder.Descending:SortOrder.Ascending;
+                SortRows(); Invalidate();
+            }
+            void SortRows() {
+                if(sort<0 || Data==null) return;
+                Array.Sort(Order,delegate(int a,int b) {
+                    var x=FileAt(a); var y=FileAt(b);
+                    int value=0;
+                    if(sort!=0 && x!=null && y!=null) value=sort==1?x.Modified.CompareTo(y.Modified):x.Bytes.CompareTo(y.Bytes);
+                    if(value==0) value=StringComparer.CurrentCultureIgnoreCase.Compare(Data.Items[a],Data.Items[b]);
+                    if(value==0) value=a.CompareTo(b);
+                    return descending?-value:value;
+                });
+            }
+            public void Bind(ChoiceList list) {
+                bool reset=Data!=list;
+                if(reset) {
+                    Data=list; hover=-1; AnchorIndex=list.Index;
+                    Order=new int[list.Items.Length];
+                    for(int i=0;i<Order.Length;i++) Order[i]=i;
+                    SortRows();
+                    if(RowCount!=Order.Length) RowCount=Order.Length;
+                }
+                string stamp=String.Join(",",list.Selected());
+                if(!reset && indexShown==list.Index && stamp==marks) return;
+                if(indexShown!=list.Index && RowCount>0 && IsHandleCreated && Visible) {
+                    int row=Array.IndexOf(Order,list.Index),first=FirstDisplayedScrollingRowIndex;
+                    int n=Math.Max(1,DisplayedRowCount(false));
+                    if(row>=0 && (row<first || row>=first+n)) FirstDisplayedScrollingRowIndex=Math.Max(0,row-n/2);
+                }
+                indexShown=list.Index; marks=stamp; Invalidate();
+            }
+            protected override bool ProcessCmdKey(ref Message message,Keys key) {
+                // Grid navigation must follow the sorted projection, including Enter and Tab.
+                return (Route!=null && Route(ref message,key)) || base.ProcessCmdKey(ref message,key);
+            }
+            protected override void OnCellMouseDown(DataGridViewCellMouseEventArgs e) {
+                if(e.Button==MouseButtons.Left && e.Clicks==1 && e.RowIndex>=0 && e.RowIndex<Order.Length)
+                    Choose(Order[e.RowIndex],(ModifierKeys&Keys.Control)!=0,(ModifierKeys&Keys.Shift)!=0);
+                base.OnCellMouseDown(e);
+            }
+            protected override void OnCellMouseEnter(DataGridViewCellEventArgs e) {
+                SetHover(e.RowIndex); base.OnCellMouseEnter(e);
+            }
+            protected override void OnMouseLeave(EventArgs e) { SetHover(-1); base.OnMouseLeave(e); }
+            void SetHover(int row) {
+                if(hover==row) return;
+                if(hover>=0 && hover<RowCount) InvalidateRow(hover);
+                hover=row;
+                if(row>=0 && row<RowCount) InvalidateRow(row);
+            }
+            protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e) {
+                if(e.RowIndex>=0 && e.RowIndex<Order.Length) {
+                    bool selected=Enabled && Data.Marked(Order[e.RowIndex]);
+                    e.CellStyle.BackColor=selected?Ocean:hover==e.RowIndex?Ice:Snow;
+                    e.CellStyle.ForeColor=selected?Snow:e.ColumnIndex==0 && Enabled?Navy:Slate;
+                    e.Paint(e.ClipBounds,DataGridViewPaintParts.Background|DataGridViewPaintParts.ContentForeground);
+                    e.Handled=true;
+                } else base.OnCellPainting(e);
+            }
+            protected override void OnCellValueNeeded(DataGridViewCellValueEventArgs e) {
+                if(e.RowIndex<0 || e.RowIndex>=Order.Length) return;
+                int i=Order[e.RowIndex];
+                var file=FileAt(i);
+                if(e.ColumnIndex==0) e.Value=(i+1)+"   "+Data.Items[i];
+                else if(file==null || file.Bytes<0) e.Value="—";
+                else if(e.ColumnIndex==1) e.Value=new DateTime(file.Modified,DateTimeKind.Utc).ToLocalTime().ToString(
+                    !custom && Columns[1].Width<unit*14/10?"yyyy/MM/dd":"yyyy/MM/dd HH:mm");
+                else if(file.Bytes>=1048576) e.Value=file.Bytes>=1073741824 ?
+                    (file.Bytes/1073741824.0).ToString("0.#")+" GB":(file.Bytes/1048576.0).ToString("0.#")+" MB";
+                else e.Value=((file.Bytes+1023)/1024).ToString("N0")+" KB";
+            }
+        }
         static readonly Color Paper=Color.FromArgb(242,245,249), Navy=Color.FromArgb(19,44,72),
             Ocean=Color.FromArgb(24,86,158), Ice=Color.FromArgb(227,239,253),
             Slate=Color.FromArgb(78,99,121), Jade=Color.FromArgb(0,119,104),
@@ -56,7 +191,7 @@ namespace ComsolCli
                 Color ink=Selected?Snow:Color.FromArgb(211,225,242);
                 float scale=Height/46f;
                 var save=g.Save();
-                g.TranslateTransform(19*scale,13*scale);
+                g.TranslateTransform((kind>=5?11:19)*scale,13*scale);
                 g.ScaleTransform(scale,scale);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 using(var p=new Pen(ink,1.55f)) {
@@ -83,74 +218,10 @@ namespace ComsolCli
                     }
                 }
                 g.Restore(save);
-                int offset=(int)(51*scale);
+                int offset=(int)((kind>=5?40:51)*scale);
                 WriteLine(g,Text,Font,ink,new Rectangle(offset,0,Width-offset-4,Height));
             }
         }
 
-        sealed class PickList : ListBox
-        {
-            readonly ToolTip tip=new ToolTip { InitialDelay=400, AutoPopDelay=16000 };
-            int hover=-1;
-            public ChoiceList Data;
-            public bool CurrentPane;
-            public Action<int> Pick;
-            public PickList() {
-                BorderStyle=BorderStyle.None; DrawMode=DrawMode.OwnerDrawFixed;
-                IntegralHeight=false; TabStop=false; BackColor=Snow; SelectionMode=SelectionMode.None;
-                Cursor=Cursors.Hand;
-            }
-            protected override void Dispose(bool disposing) { if(disposing) tip.Dispose(); base.Dispose(disposing); }
-            protected override void OnMouseMove(MouseEventArgs e) {
-                int index=IndexFromPoint(e.Location);
-                if(index!=hover) {
-                    hover=index;
-                    tip.SetToolTip(this,index<0?"":Items[index].ToString());
-                    Invalidate();
-                }
-                base.OnMouseMove(e);
-            }
-            protected override void OnMouseLeave(EventArgs e) { hover=-1; Invalidate(); base.OnMouseLeave(e); }
-            protected override void OnMouseDown(MouseEventArgs e) {
-                int i=IndexFromPoint(e.Location);
-                if(e.Button==MouseButtons.Left && e.Clicks==1 && i>=0) Pick(i);
-                base.OnMouseDown(e);
-            }
-            int indexShown=-1;
-            string marks="";
-            public void Bind(ChoiceList list,bool current) {
-                bool reset=Data!=list;
-                if(reset) {
-                    BeginUpdate();
-                    try {
-                        Data=list; hover=-1; indexShown=-1; Items.Clear(); Items.AddRange(list.Items);
-                    } finally { EndUpdate(); }
-                }
-                string stamp=String.Join(",",list.Selected());
-                if(!reset && CurrentPane==current && indexShown==list.Index && stamp==marks) return;
-                CurrentPane=current;
-                if(indexShown!=list.Index) {
-                    int n=Math.Max(1,ClientSize.Height/ItemHeight);
-                    if(list.Index<TopIndex || list.Index>=TopIndex+n) TopIndex=Math.Max(0,list.Index-n/2);
-                }
-                indexShown=list.Index; marks=stamp; Invalidate();
-            }
-            protected override void OnDrawItem(DrawItemEventArgs e) {
-                if(e.Index<0 || Data==null || e.Index>=Data.Items.Length) return;
-                var r=e.Bounds;
-                bool selected=Data.Marked(e.Index), focus=CurrentPane && Data.Index==e.Index;
-                using(var b=new SolidBrush(focus?Ice:e.Index==hover?Paper:Snow)) e.Graphics.FillRectangle(b,r);
-                int side=ItemHeight*4/10, x=ItemHeight/3, y=r.Top+(r.Height-side)/2;
-                if(selected) {
-                    using(var b=new SolidBrush(Ocean)) e.Graphics.FillRectangle(b,x,y,side,side);
-                    using(var p=new Pen(Snow,Math.Max(1.5f,side/8f)))
-                        e.Graphics.DrawLines(p,new[]{new Point(x+side/5,y+side/2),new Point(x+side*2/5,y+side*3/4),new Point(x+side*4/5,y+side/4)});
-                } else using(var p=new Pen(Stroke)) e.Graphics.DrawRectangle(p,x,y,side,side);
-                int left=x+side+x;
-                WriteLine(e.Graphics,(e.Index+1).ToString(),Font,Slate,new Rectangle(left,r.Top,ItemHeight,r.Height));
-                left+=ItemHeight;
-                WriteLine(e.Graphics,Data.Items[e.Index],Font,selected?Ocean:Navy,new Rectangle(left,r.Top,r.Width-left-8,r.Height));
-            }
-        }
     }
 }
