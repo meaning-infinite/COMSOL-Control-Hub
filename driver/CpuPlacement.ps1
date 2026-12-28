@@ -6,7 +6,7 @@ function Import-CliRuntime([switch]$Desktop) {
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PerformanceLog.cs'))
     $refs = @('System.dll','System.Core.dll')
     if ($Desktop) {
-        foreach ($file in 'TerminalTheme.cs','DesktopActions.cs','StudioHosts.cs','StudioHome.cs','StudioJobs.cs','StudioSettings.cs','StudioFeedback.cs','StudioTransfer.cs','TerminalWindow.cs') {
+        foreach ($file in 'TerminalTheme.cs','DesktopActions.cs','StudioHosts.cs','StudioHome.cs','StudioJobs.cs','StudioSettings.cs','StudioFeedback.cs','StudioAbout.cs','StudioTransfer.cs','TerminalWindow.cs') {
             $source += [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
         }
         $refs += 'System.Drawing.dll','System.Windows.Forms.dll'

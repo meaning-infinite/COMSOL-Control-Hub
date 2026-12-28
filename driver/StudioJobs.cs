@@ -130,8 +130,8 @@ namespace ComsolCli {
                 int cell=metrics.Width/6;
                 for(int i=0;i<6;i++) {
                     int x=i*cell,w=cell-6,h=metrics.Height;
-                    e.Graphics.FillRectangle(Brushes.White,x,0,w,h);
-                    using(var brush=new SolidBrush(accents[i])) e.Graphics.FillRectangle(brush,x,0,w,3);
+                    DrawSurface(e.Graphics,Snow,x,0,w,h,10,Stroke);
+                    using(var brush=new SolidBrush(accents[i])) e.Graphics.FillRectangle(brush,x+12,0,w-24,3);
                     WriteLine(e.Graphics,captions[i],emphasis??Font,Navy,new Rectangle(x+14,6,w-20,h*4/10));
                     WriteLine(e.Graphics,values[i]<0?"—":values[i].ToString(),number,accents[i],
                         new Rectangle(x+14,h*4/10,w-20,h*6/10));
@@ -139,7 +139,7 @@ namespace ComsolCli {
             }
 
             Button Command(string caption, ConsoleKey key, bool primary) {
-                var b = new Button { Text = caption, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+                var b = new SoftButton { Text = caption, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
                     ForeColor = primary ? Color.White : blue, BackColor = primary ? blue : Color.FromArgb(235,243,253) };
                 b.FlatAppearance.BorderSize = 0;
                 b.Click += delegate {

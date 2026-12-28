@@ -32,13 +32,16 @@ jobs:
           }
           Write-Host "Checked $($files.Count) PowerShell files"
 
+      - name: Test feedback relay without publishing
+        run: node feedback/server.test.mjs
+
       - name: Run self-contained tests
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tests\desktop-launch.ps1' -Exe
           if ($LASTEXITCODE -ne 0) { throw 'EXE launcher test failed' }
-          $tests = @('tui', 'device-hub', 'link', 'workspace', 'workspace-details', 'paired-storage', 'model-archive', 'recover-remote', 'transfer', 'terminal-window', 'studio-directories', 'studio-catalog', 'studio-ledger', 'studio-transfer', 'terminal-restart', 'desktop-launch', 'terminal-update', 'hub-update', 'queue', 'package', 'software-log', 'mirror')
+          $tests = @('tui', 'device-hub', 'link', 'workspace', 'workspace-details', 'paired-storage', 'model-archive', 'recover-remote', 'transfer', 'terminal-window', 'studio-directories', 'studio-catalog', 'install-layout', 'studio-ledger', 'studio-transfer', 'terminal-restart', 'desktop-launch', 'terminal-update', 'hub-update', 'queue', 'package', 'software-log', 'mirror')
           foreach ($name in $tests) {
             $passed = $false
             for ($attempt = 1; $attempt -le 2; $attempt++) {

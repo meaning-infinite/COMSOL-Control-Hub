@@ -41,6 +41,17 @@ function New-DeviceHub([string]$modelsPath,[string]$folder,$restore=$null) {
                 $null=Add-HubDevice $hub $Matches[1] $file ($Matches[1] -notin $paused)
             }
         }
+        $orderFile=Join-Path $folder 'device-order.json'
+        if ([IO.File]::Exists($orderFile)) {
+            try {
+                $saved=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($orderFile))
+                $ordered=[ordered]@{}
+                foreach ($id in @($saved.Ids)+@($hub.Devices.Keys)) {
+                    if ($id -is [string] -and $hub.Devices.Contains($id)) { $ordered[$id]=$hub.Devices[$id] }
+                }
+                $hub.Devices=$ordered
+            } catch { Write-Verbose '忽略无效的设备排序' }
+        }
         $hub
     } catch { Close-DeviceHub $hub; throw }
 }
@@ -215,6 +226,13 @@ function Sync-HubDisplay($hub,$ui) {
         $ui.SetDevices([ComsolCli.DeviceInfo[]]@($hub.Devices.Values | ForEach-Object { $_.Info }))
         $hub.Dirty=$false
     }
+    # The desktop wizard ends as soon as the pairing has a normal device view.
+    if ($script:DesktopTicket -and $shown -and $shown.Link.Paired -and
+        $shown.Screen.Stage -in 'ready','saved','waiting','vpnListen' -and $ui.PSObject.Methods['ShowInspector']) {
+        $ui.ShowInspector($shown.Id)
+        $managed=''
+        $shown=$null
+    }
     if (!$shown) { $shown=if ($transfer) { $transfer } else { $active } }
     $screen=$shown.Screen
     $key="$managed|$($shown.Id)|$($shown.Revision)|$anyActive|$($shown.Name)"
@@ -252,6 +270,7 @@ function Reset-HubConnection($hub,$device,$ui) {
         # Changing routes keeps queued downloads and job leases.
         $device.Link=New-WorkspaceLink $hub.Models $device.File $link.ReopenRoute
         $device.Revision=-1
+        $hub.InspectorStamp=''
         $device.State.Frame=$null
         $device.ActivitySource=$null
         $hub.ScreenKey=''
@@ -278,6 +297,23 @@ function Invoke-HubCommand($hub,$cmd,$ui,$catalog) {
             if ($ui.Remote) { Show-Workspace $device.State $catalog $ui }
             return
         }
+        'Reorder' {
+            if (!$hub.Devices.Contains($cmd.Name)) { throw '设备已移除' }
+            $ids=[Collections.ArrayList]@($hub.Devices.Keys)
+            $to=$ids.IndexOf($cmd.Name)
+            $ids.Remove($device.Id)
+            $ids.Insert($to,$device.Id)
+            Write-TerminalJson (Join-Path $hub.Folder 'device-order.json') @{Ids=$ids.ToArray()}
+            $ordered=[ordered]@{}
+            foreach ($id in $ids) { $ordered[$id]=$hub.Devices[$id] }
+            $hub.Devices=$ordered
+            $hub.Dirty=$true
+        }
+        'DeleteDevice' {
+            if ($device.Id -eq 'local' -or !$link.Paired -or $device.Id -ne $ui.InspectorId) { throw '无法删除此设备' }
+            $link.DeletePairing()
+            Reset-HubConnection $hub $device $ui
+        }
         'Rename' { Rename-HubDevice $hub $device $cmd.Name }
         'Add' {
             Sync-HubDisplay $hub $ui
@@ -299,8 +335,13 @@ function Invoke-HubCommand($hub,$cmd,$ui,$catalog) {
                 $link.Navigate($snap.Revision,$index,0)
                 $after=$link.Read(-1)
                 $hub.InspectorStamp=''
-                if ($after.Stage -in 'policy','routes','ready','saved','start') {
+                if ($link.Stopped) {
+                    Reset-HubConnection $hub $device $ui
+                    break
+                }
+                if ($after.Stage -in 'policy','routes','ready','saved','start','waiting','vpnListen','closing','address','newAddress','routeAddress') {
                     $message=if ($after.Note -ne $snap.Note -and $after.Stage -eq $snap.Stage) { $after.Note } else { '' }
+                    if ($after.Stage -in 'address','newAddress','routeAddress') { $message=$after.Note }
                     if ($after.Stage -in 'policy','routes') { $link.Navigate($after.Revision,0,1) }
                     Sync-HubDisplay $hub $ui
                     $ui.Notify([string]$message)

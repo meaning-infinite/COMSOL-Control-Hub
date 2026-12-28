@@ -99,7 +99,7 @@ namespace ComsolCli {
                 public Tab Current { get { return Group.Current; } }
 
                 Button Tool(Control parent,string text,string hint,Action action) {
-                    var b=new Button { Text=text, AccessibleName=hint, FlatStyle=FlatStyle.Flat,
+                    var b=new SoftButton { Text=text, AccessibleName=hint, FlatStyle=FlatStyle.Flat,
                         BackColor=Color.White, ForeColor=owner.ink, Cursor=Cursors.Hand,
                         UseMnemonic=false, AutoEllipsis=true, TabStop=false };
                     b.FlatAppearance.BorderSize=0;
@@ -217,13 +217,28 @@ namespace ComsolCli {
                     strip.SuspendLayout();
                     while(strip.Controls.Count>0) strip.Controls[0].Dispose();
                 }
+                ContextMenuStrip dropdown;
                 void Menu(List<string> names,Action<int> select,Control control) {
-                    var menu=new ContextMenuStrip();
+                    var group=Group;
+                    var source=Current;
+                    if(dropdown!=null && !dropdown.IsDisposed) dropdown.Close();
+                    var menu=dropdown=new ContextMenuStrip {ShowImageMargin=false,Font=owner.Font};
+                    int chosen=-1;
                     for(int i=0;i<names.Count;i++) {
                         int index=i;
-                        menu.Items.Add(names[i].Replace("&","&&"),null,delegate { select(index); });
+                        var item=menu.Items.Add(names[i].Replace("&","&&"),null,delegate { chosen=index; });
+                        if(control==tabs && i==Group.Index) item.ForeColor=Ocean;
                     }
-                    menu.Closed+=delegate { menu.Dispose(); };
+                    // Closed can precede the item's Click. Rebuild only after dispatch.
+                    menu.Closed+=delegate {
+                        if(owner.IsDisposed || !owner.IsHandleCreated) { menu.Dispose(); return; }
+                        owner.BeginInvoke(new Action(delegate {
+                            menu.Dispose();
+                            if(dropdown==menu) dropdown=null;
+                            if(chosen>=0 && !owner.IsDisposed && group==Group && source==Current &&
+                               (control!=tabs || chosen<Group.Count)) select(chosen);
+                        }));
+                    };
                     menu.Show(control,0,control.Height);
                 }
                 void Render() {
@@ -386,7 +401,7 @@ namespace ComsolCli {
             Navigation active;
             readonly TextBox path;
             readonly ListView local=new FileList(), results=new FileList();
-            readonly Button reload, send=new Button(), expand=new Button(), pause=new Button();
+            readonly Button reload, send=new SoftButton(), expand=new SoftButton(), pause=new SoftButton();
             readonly TransferProgress progress=new TransferProgress();
             readonly ListView history=new FileList();
             Selection selection;
@@ -414,7 +429,23 @@ namespace ComsolCli {
                 active=left=new Navigation(this,false,local);
                 right=new Navigation(this,true,results);
                 path=left.Address; reload=left.Reload;
-                AddButton(send,"发送 →",delegate { Enqueue(); });
+                AddButton(send,"传输",delegate { Enqueue(); });
+                send.Padding=new Padding(0,0,21,0);
+                send.Paint+=delegate(object sender,PaintEventArgs e) {
+                    var g=e.Graphics;
+                    var state=g.Save();
+                    g.TranslateTransform(send.Width/2+U(18),send.Height/2);
+                    g.ScaleTransform(U(16)/16f,U(16)/16f);
+                    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using(var p=new Pen(send.Enabled?Snow:Slate,1.6f)) {
+                        p.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
+                        g.DrawArc(p,-7,-4,14,10,180,90); g.DrawLine(p,0,-4,6,-4);
+                        g.DrawLines(p,new[]{new Point(3,-7),new Point(6,-4),new Point(3,-1)});
+                        g.DrawArc(p,-7,-6,14,10,0,90); g.DrawLine(p,0,4,-6,4);
+                        g.DrawLines(p,new[]{new Point(-3,1),new Point(-6,4),new Point(-3,7)});
+                    }
+                    g.Restore(state);
+                };
                 AddButton(expand,"传输记录",delegate { expanded=!expanded; Arrange(); SyncButtons(); });
                 AddButton(pause,"暂停队列",delegate { selection.Paused=!selection.Paused; Sync(); });
                 pause.BackColor=expand.BackColor=Color.White;
@@ -494,6 +525,7 @@ namespace ComsolCli {
             public void SetZoom(float value,Font body,Font title) {
                 zoom=value;
                 Font=body; host.Font=peer.Font=title;
+                send.Padding=new Padding(0,0,U(24),0);
                 foreach(var list in new[]{local,results,history})
                     list.SmallImageList.ImageSize=new Size(1,Math.Max(U(32),body.Height+U(12)));
                 Arrange();
@@ -503,7 +535,7 @@ namespace ComsolCli {
                 int h=Math.Max(U(30),path.PreferredHeight+4);
                 host.SetBounds(m,4,w-U(82),h);
                 peer.SetBounds(x+U(82),4,w-U(82),h);
-                send.SetBounds((Width-U(146))/2,4,U(146),h);
+                send.SetBounds((Width-U(104))/2,2,U(104),h+3);
                 left.Arrange(m,w,h+9,h);
                 right.Arrange(x,w,h+9,h);
                 int top=3*h+U(16), full=2*w+m;
@@ -663,7 +695,8 @@ namespace ComsolCli {
                         if(((Entry)chosen.Tag).Folder) { send.Enabled=false; break; }
                     }
                     string label=files>1?files+" 个文件":"文件";
-                    send.Text=fromRight?"← 接收"+label:"发送"+label+" →";
+                    string hint=fromRight?"接收"+label+"到本机":"发送"+label+"到计算端";
+                    if(send.AccessibleName!=hint) {send.AccessibleName=hint; tips.SetToolTip(send,hint);}
                     send.BackColor=send.Enabled?ink:Color.FromArgb(225,233,243);
                     send.ForeColor=send.Enabled?Color.White:ink;
                     pause.Text=selection.Paused?"继续队列":"暂停队列";

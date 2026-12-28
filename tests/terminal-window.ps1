@@ -78,6 +78,19 @@ try {
             }
             Write-Output "PASS native layout at $case"
         }
+        $donation=$ui.GetType().GetMethod('Donation',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,@([string]$repo))
+        try {
+            $donation.Opacity=0
+            $donation.Show()
+            $images=@()
+            foreach($amount in '￥5.00','￥9.90','￥19.90','￥50.00','自定义') {
+                ($donation.Controls | Where-Object Text -eq $amount).PerformClick()
+                $view=$donation.Controls | Where-Object {$_ -is [Windows.Forms.PictureBox]}
+                if ($view.AccessibleName -ne ($amount+' 支付宝收款码') -or $images -contains $view.Image) {throw 'Payment mapping'}
+                $images+=$view.Image
+            }
+            Write-Output 'PASS four fixed amounts and custom select distinct payment images'
+        } finally { $donation.Dispose() }
         Press F11
         if ($form.WindowState -ne 'Maximized') {throw 'Native maximize'}
         Press F11
@@ -89,7 +102,7 @@ try {
         if ((Field popup).Visible) {throw 'Settings close'}
         Press 'Control,OemQuestion'
         $settings=Field preferences
-        if (!(Field popup).Visible -or !$settings.GetType().GetField('pages',$flags).GetValue($settings)[2].Visible) {throw 'Settings keys page'}
+        if (!(Field popup).Visible -or !$settings.GetType().GetField('pages',$flags).GetValue($settings)[3].Visible) {throw 'Settings keys page'}
         (Field popup).Close()
         $feedback=$ui.GetType().GetNestedType('FeedbackDialog','NonPublic')
         $dialog=[Activator]::CreateInstance($feedback,@('v9.8.7',[single]1))
@@ -197,6 +210,25 @@ try {
         $form.Render()
         if ((Field page) -ne (Field transfers)) {throw 'Transfer lost on switch'}
         Write-Output 'PASS sidebar navigation preserves progress and transfer'
+        $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='本机';Online=$true},
+            [ComsolCli.DeviceInfo]@{Id='other';Name='计算端 02';Online=$true;Paired=$true;Controller=$true},
+            [ComsolCli.DeviceInfo]@{Id='offline';Name='离线设备';Paired=$true;Controller=$true}))
+        $form.Render()
+        (Field targets).Choose.Invoke('offline')
+        if ($ui.InspectorId -ne 'offline' -or $ui.ManagedDeviceId -or !(Field trash).Visible) {throw 'offline inspector'}
+        Press F4
+        Press F6
+        if ($ui.ManagedDeviceId -or $ui.Next(0)) {throw 'unexpected legacy navigation'}
+        $directory=Field directory
+        $height=$directory.RowHeight
+        foreach ($method in 'OnMouseDown','OnMouseMove','OnMouseUp') {
+            $y=if($method -eq 'OnMouseDown'){12}else{$height+12}
+            $arg=[Windows.Forms.MouseEventArgs]::new('Left',1,25,$y,0)
+            $directory.GetType().GetMethod($method,$flags).Invoke($directory,@($arg))
+        }
+        $moved=$ui.Next(0)
+        if ($moved.Kind -ne 'Reorder' -or $moved.DeviceId -ne 'local' -or $moved.Name -ne 'other'){throw 'drag order'}
+        Write-Output 'PASS offline details, route shortcuts and device drag'
         Write-Output 'PASS keyboard, device rename, confirmation, archive, submission and cross-device dashboard isolation'
     } finally { $form.Dispose() }
 } finally { $ui.Dispose() }

@@ -47,6 +47,9 @@ namespace ComsolCli
             int hot=-1;
             string active="",focused="",signature="";
             public Action<string> Choose;
+            public Action<string,string> Reorder;
+            string pressed;
+            int drop=-1, origin;
             public Font Heading,Meta;
             public int RowHeight=78;
             public int Slots {get{return Math.Min(3,Math.Max(2,Count));}}
@@ -95,18 +98,38 @@ namespace ComsolCli
             int Track {get{return compact && Count>Capacity?Math.Max(9,Meta.Height*2/3):0;}}
             void Scrub(int y) { ScrollTo((int)Math.Round((double)y*Count/Height-Capacity/2.0)); }
             protected override void OnMouseDown(MouseEventArgs e) {
+                if(!compact && e.Button==MouseButtons.Left && Reorder!=null) {
+                    int index=Hit(e.Y);
+                    if(index>=0 && index<rows.Count) {
+                        pressed=rows[index].Device.Id; origin=e.Y; drop=-1; Capture=true;
+                    }
+                }
                 if(Track>0 && e.X>=Width-Track && e.Button==MouseButtons.Left) {
                     Capture=dragging=true; Scrub(e.Y);
                 }
             }
-            protected override void OnMouseCaptureChanged(EventArgs e) { dragging=false; base.OnMouseCaptureChanged(e); }
+            protected override void OnMouseUp(MouseEventArgs e) {
+                if(pressed!=null && drop>=0 && drop<rows.Count && ClientRectangle.Contains(e.Location)) {
+                    string id=pressed, target=rows[drop].Device.Id;
+                    if(id!=target) Reorder(id,target);
+                }
+                pressed=null; drop=-1; Invalidate();
+                base.OnMouseUp(e);
+            }
+            protected override void OnMouseCaptureChanged(EventArgs e) { pressed=null; drop=-1; Invalidate(); dragging=false; base.OnMouseCaptureChanged(e); }
             protected override void OnMouseClick(MouseEventArgs e) {
                 int i=Hit(e.Y);
-                if(dragging || e.X>=Width-Track || e.Button!=MouseButtons.Left || i<0 || i>=Count) return;
+                if(drop>=0 || dragging || e.X>=Width-Track || e.Button!=MouseButtons.Left || i<0 || i>=Count) return;
                 Choose(i<rows.Count?rows[i].Device.Id:null);
             }
             protected override void OnMouseWheel(MouseEventArgs e) { ScrollTo(bar.Value+(e.Delta<0?1:-1)); }
             protected override void OnMouseMove(MouseEventArgs e) {
+                if(pressed!=null && (drop>=0 || Math.Abs(e.Y-origin)>SystemInformation.DragSize.Height)) {
+                    if(e.Y<6) ScrollTo(bar.Value-1);
+                    if(e.Y>Height-6) ScrollTo(bar.Value+1);
+                    drop=Hit(Math.Max(0,Math.Min(e.Y,Capacity*RowHeight-1)));
+                    tip.Hide(this); Invalidate(); return;
+                }
                 if(dragging) { Scrub(e.Y); return; }
                 int i=e.X>=Width-Track?-1:Hit(e.Y);
                 if(hot==i) return;
@@ -145,8 +168,8 @@ namespace ComsolCli
                     var d=rows[i].Device; bool selected=d.Id==focused;
                     Color background=compact?(selected?Color.FromArgb(37,78,119):Color.FromArgb(27,56,87)):(selected?Ice:Snow);
                     if(i==hot && !selected) background=compact?Color.FromArgb(41,72,103):Paper;
-                    using(var b=new SolidBrush(background)) g.FillRectangle(b,x,y,w,h);
-                    if(selected) using(var b=new SolidBrush(compact?Color.FromArgb(98,209,224):Ocean)) g.FillRectangle(b,x,y,3,h);
+                    DrawSurface(g,background,x,y,w,h,9,drop==i?Ocean:Color.Empty);
+                    if(selected) using(var b=new SolidBrush(compact?Color.FromArgb(98,209,224):Ocean)) g.FillRectangle(b,x+2,y+10,3,h-20);
                     int pad=Math.Max(10,Heading.Height/2),first=compact?h*2/3:h/2;
                     using(var b=new SolidBrush(d.Pending?Color.Orange:!d.Online?Color.FromArgb(175,183,196):compact?Color.FromArgb(76,222,177):Jade))
                         g.FillEllipse(b,x+pad,y+first/2-4,8,8);

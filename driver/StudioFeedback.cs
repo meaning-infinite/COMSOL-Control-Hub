@@ -8,7 +8,7 @@ namespace ComsolCli {
     using System.Windows.Forms;
 
     public sealed partial class Terminal {
-        // Prepare a draft in the user's browser. No tokens, background uploads or automatic posting.
+        // Publishing credentials stay on the maintainer-hosted relay.
         sealed class FeedbackDialog : Form {
             const string Issues="https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/new";
             static readonly string[] Categories={"产品建议","界面设计","Bug 反馈","网络连接","文件传输","其他"};
@@ -17,12 +17,13 @@ namespace ComsolCli {
             readonly float zoom;
             readonly TextBox description=new TextBox {Multiline=true,AcceptsReturn=true,ScrollBars=ScrollBars.Vertical,
                 MaxLength=16000,BorderStyle=BorderStyle.FixedSingle,AccessibleName="反馈内容"};
-            readonly TextBox contact=new TextBox {MaxLength=120,BorderStyle=BorderStyle.FixedSingle,AccessibleName="联系方式（可选）"};
+            readonly Button submit;
+            bool posting,submitted;
             readonly ListBox files=new ListBox {BorderStyle=BorderStyle.None,IntegralHeight=false,HorizontalScrollbar=true};
             readonly Label impactLabel=Caption("影响程度",Slate), hint=Caption("",Slate);
             readonly Button[] tags=new Button[Categories.Length],levels=new Button[Impact.Length];
             readonly Button launch,remove,copyFiles,drop,copyText;
-            readonly Label desc=Caption("反馈内容",Slate),attach=Caption("图片或视频（可选）",Slate),address=Caption("联系方式（可选，随议题公开）",Slate);
+            readonly Label desc=Caption("反馈内容",Slate),attach=Caption("图片或视频（可选）",Slate);
             int category,severity=-1;
             int U(int value) {return (int)Math.Round(value*zoom);}
             public FeedbackDialog(string version,float scale) {
@@ -54,7 +55,7 @@ namespace ComsolCli {
                 drop.Paint+=delegate(object sender,PaintEventArgs e) {
                     using(var p=new Pen(Slate,Math.Max(1,zoom))) {
                         p.DashStyle=DashStyle.Dash;
-                        e.Graphics.DrawRectangle(p,1,1,drop.Width-3,drop.Height-3);
+                        using(var path=RoundPath(2,2,drop.Width-5,drop.Height-5,U(9))) e.Graphics.DrawPath(p,path);
                         p.DashStyle=DashStyle.Solid; p.Width=U(3);
                         int x=drop.Width/2,y=drop.Height/2;
                         e.Graphics.DrawLine(p,x-U(10),y,x+U(10),y);
@@ -67,16 +68,19 @@ namespace ComsolCli {
                 files.FormattingEnabled=true;
                 remove=Tool("移除",delegate {if(files.SelectedIndex>=0) files.Items.RemoveAt(files.SelectedIndex); Arrange();});
                 copyFiles=Tool("复制附件",CopyFiles); copyText=Tool("复制正文",delegate {CopyBody();});
-                launch=Tool("打开 GitHub 草稿 ↗",Launch,true);
-                Controls.AddRange(new Control[]{impactLabel,desc,description,contact,address,files,drop,attach,remove,copyFiles,copyText,launch,hint});
+                launch=Tool("使用我的 GitHub",Launch);
+                submit=Tool(Endpoint()==null?"免登录 · 未配置":"免登录提交",Submit,true);
+                Controls.AddRange(new Control[]{impactLabel,desc,description,submit,files,drop,attach,remove,copyFiles,copyText,launch,hint});
                 files.SelectedIndexChanged+=delegate {remove.Enabled=files.SelectedIndex>=0;};
                 description.TextChanged+=delegate {CheckInput();};
                 KeyDown+=delegate(object sender,KeyEventArgs e) {if(e.KeyCode==Keys.Escape) Close();};
                 Arrange();
             }
             void CheckInput() {
-                launch.Enabled=copyText.Enabled=description.Text.Trim().Length>0 && (category!=2 || severity>=0);
-                launch.BackColor=launch.Enabled?Ocean:Ice;
+                bool ready=!posting && description.Text.Trim().Length>0 && (category!=2 || severity>=0);
+                launch.Enabled=copyText.Enabled=ready;
+                submit.Enabled=ready && !submitted && files.Items.Count==0;
+                submit.BackColor=submit.Enabled?Ocean:Ice;
             }
             static void Mark(Button b,bool selected) {
                 b.BackColor=selected?Ocean:Snow; b.ForeColor=selected?Snow:Navy;
@@ -89,7 +93,7 @@ namespace ComsolCli {
                 impactLabel.Visible=bug;
                 for(int i=0;i<levels.Length;i++) {levels[i].Visible=bug;Mark(levels[i],severity==i);}
                 int x=U(26),w=ClientSize.Width-U(66),bottom=Math.Max(U(550),ClientSize.Height-U(22));
-                int top=U(bug?164:122),y=bottom-U(267);
+                int top=U(bug?164:122),y=bottom-U(202);
                 desc.SetBounds(x,top,w,U(26));
                 description.SetBounds(x,top+U(30),w,y-top-U(36));
                 attach.SetBounds(x,y,w,U(25));
@@ -98,12 +102,12 @@ namespace ComsolCli {
                 remove.SetBounds(x+w-U(104),y+U(30),U(104),U(34));
                 copyFiles.SetBounds(x+w-U(104),y+U(72),U(104),U(34));
                 copyFiles.Enabled=files.Items.Count!=0; remove.Enabled=files.SelectedIndex>=0;
-                address.SetBounds(x,y+U(112),w,U(26));
-                contact.SetBounds(x,y+U(141),w,U(32));
-                hint.SetBounds(x,y+U(174),w,U(48));
-                hint.Text="议题将公开。请先移除敏感信息。可复制附件后粘贴到 GitHub 编辑器，再确认提交。";
-                copyText.SetBounds(x+w-U(306),bottom-U(39),U(110),U(39));
-                launch.SetBounds(x+w-U(184),bottom-U(39),U(184),U(39));
+                hint.SetBounds(x,y+U(111),w,U(46));
+                hint.Text=files.Items.Count==0?"反馈将公开。免登录提交仅发送版本、类型、影响程度和正文，请移除敏感信息。":
+                    "附件仅支持使用自己的 GitHub 账号提交。请在议题编辑器粘贴附件，确认上传后发布。";
+                copyText.SetBounds(x,bottom-U(39),U(110),U(39));
+                launch.SetBounds(x+w-U(336),bottom-U(39),U(176),U(39));
+                submit.SetBounds(x+w-U(148),bottom-U(39),U(148),U(39));
                 CheckInput();
             }
             void Pick() {
@@ -133,7 +137,6 @@ namespace ComsolCli {
                 string value="版本　"+version+"\r\n类型　"+Categories[category];
                 if(category==2 && severity>=0) value+="\r\n影响　"+Impact[severity];
                 value+="\r\n\r\n"+description.Text.Trim();
-                if(contact.Text.Trim()!="") value+="\r\n\r\n联系方式　"+contact.Text.Trim();
                 if(files.Items.Count>0) value+="\r\n\r\n附件　请在此处粘贴 "+files.Items.Count+" 个文件";
                 return value;
             }
@@ -147,6 +150,54 @@ namespace ComsolCli {
             bool CopyBody() {
                 try {Clipboard.SetText(Body()); hint.Text="正文已复制，请在 GitHub 粘贴。";return true;}
                 catch(Exception ex) {hint.Text=ex.Message;return false;}
+            }
+            static Uri Endpoint() {
+                string url=Environment.GetEnvironmentVariable("COMSOL_HUB_FEEDBACK_URL");
+                Uri target;
+                if(!Uri.TryCreate(url,UriKind.Absolute,out target) || target.Scheme!="https" ||
+                   target.UserInfo!="" || target.Query!="" || target.Fragment!="") return null;
+                return target;
+            }
+            void Submit() {
+                if(!submit.Enabled) return;
+                var uri=Endpoint();
+                if(uri==null) {
+                    hint.Text="免登录通道尚未配置，内容已保留。可使用自己的 GitHub 账号或复制正文。";
+                    return;
+                }
+                if(MessageBox.Show(this,"将反馈发送至 "+uri.Host+"，由维护者账号公开发布到 GitHub。确定提交？",
+                    Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return;
+                string body=Body();
+                posting=true; submit.Text="提交中…"; CheckInput();
+                foreach(Control c in Controls) if(c!=hint) c.Enabled=false;
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                    string result;
+                    bool success=false;
+                    try {
+                        var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(uri);
+                        request.Method="POST";request.ContentType="text/plain; charset=utf-8";
+                        request.Timeout=request.ReadWriteTimeout=15000; request.AllowAutoRedirect=false;
+                        request.Headers.Add("X-Hub-Feedback","1");
+                        byte[] data=System.Text.Encoding.UTF8.GetBytes(body);
+                        request.ContentLength=data.Length;
+                        using(var stream=request.GetRequestStream()) stream.Write(data,0,data.Length);
+                        using(var response=(System.Net.HttpWebResponse)request.GetResponse())
+                        using(var reader=new StreamReader(response.GetResponseStream())) {
+                            char[] buf=new char[16];
+                            int count=reader.ReadBlock(buf,0,buf.Length),id;
+                            if(response.StatusCode!=System.Net.HttpStatusCode.Created ||
+                               !int.TryParse(new string(buf,0,count),out id) || id<1) throw new IOException();
+                            result="已公开提交到 GitHub Issue #"+id;success=true;
+                        }
+                    } catch(Exception) {result="未确认提交结果，请先查看 GitHub 议题列表，避免重复提交。";}
+                    try {
+                        BeginInvoke(new Action(delegate {
+                            posting=false;submitted=success;
+                            foreach(Control c in Controls)c.Enabled=true;
+                            submit.Text=success?"已提交":"免登录提交"; Arrange();hint.Text=result;
+                        }));
+                    } catch(InvalidOperationException) {}
+                });
             }
             void Launch() {
                 try {

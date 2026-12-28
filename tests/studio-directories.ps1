@@ -52,10 +52,8 @@ try {
     Save-TerminalDirectories @{WorkRoot=$Root; Name=(Join-Path $Root 'models'); JobDir=(Join-Path $Root 'output'); Policy=(Join-Path $Root 'recipes')}
     $config=Read-Config
     if ($config.WorkRoot -or $config.Output -or $config.Models -or $config.Recipes -or !$config.ComsolBatch) { throw 'reset' }
-    $source=(@('CpuGroups','ConsoleUi','PerformanceLog','StudioSettings') | ForEach-Object {
-        [IO.File]::ReadAllText((Join-Path $PSScriptRoot "../driver/$_.cs"))
-    }) -join [Environment]::NewLine
-    Add-Type -TypeDefinition $source -ReferencedAssemblies System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll
+    . (Join-Path $PSScriptRoot '../driver/CpuPlacement.ps1')
+    Import-CliRuntime -Desktop
     $ui=[ComsolCli.Terminal]::new('v1',[ComsolCli.CpuGroup[]]@([ComsolCli.CpuGroup]@{Count=1}))
     $ui.SetDirectories($Root,'m','o','r')
     $page=[Activator]::CreateInstance([ComsolCli.Terminal].GetNestedType('SettingsPage','NonPublic'),[object[]]@($ui,[Action]{}))

@@ -30,6 +30,7 @@ try {
     $cs=Join-Path $app 'driver\TerminalWindow.cs'
     $source=[IO.File]::ReadAllText($cs).Replace('Text = Product;', 'Opacity=0; ShowInTaskbar=false; Text = Product;').Replace('timer.Start(); Activate();','timer.Start();')
     $source=$source.Replace('protected override void OnShown(', 'protected override bool ShowWithoutActivation {get{return true;}} protected override void OnShown(')
+    $source=$source.Replace('public bool StartWindow() {', '[DllImport("shell32.dll", ExactSpelling=true)] static extern int GetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] out string id); public static string TestIdentity(){string id; return GetCurrentProcessExplicitAppUserModelID(out id)==0?id:"";} public bool StartWindow() {')
     [IO.File]::WriteAllText($cs,$source)
     # Exercise one update restart after the launcher exits. Record the actual
     # child console handle without querying or closing any other window.
@@ -40,7 +41,7 @@ try {
             $handle=[ComsolCli.Terminal].GetMethod('GetConsoleWindow',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,@())
             $name=if ($restart) { 'second.json' } else { 'first.json' }
             Write-TerminalJson (Join-Path $Root $name) @{
-                process=$PID;ticket=$ticket;restore=$restart;console=$handle.ToInt64()
+                appId=[ComsolCli.Terminal]::TestIdentity();process=$PID;ticket=$ticket;restore=$restart;console=$handle.ToInt64()
                 models=$Models;batch=$comsolBatch;cores=$Cores;heap=$Heap;open=$opened
             }
             Confirm-TerminalDesktop $script:DesktopTicket
@@ -80,11 +81,15 @@ try {
         $null=$child.Handle
         if ($info.console -ne 0 -or !$info.open -or $child.HasExited -or $info.models -ne $models -or
             $info.batch -ne $batch -or (!$Exe -and ($info.cores -ne 3 -or $info.heap -ne '768m'))) { throw "Bad $name desktop handoff" }
+        if ($info.appId -notmatch '^MeaningInfinite[.]ComsolHub[.]Session[a-f0-9]{32}$') {throw 'Missing process AppUserModelID'}
         if ($name -eq 'first') {
+            $firstId=$info.appId
             $ticket=$info.ticket
             [IO.File]::WriteAllText((Join-Path $root 'restart'),'')
             Write-Output 'PASS launcher exited, independent desktop is alive with no attached console'
         } else {
+            if ($info.appId -eq $firstId) {throw 'Taskbar session identity reused'}
+            Write-Output 'PASS separate taskbar identities read back from Windows'
             if ($ticket -ne $info.restore -or $info.ticket -eq $ticket) {throw 'Lost desktop restart ticket'}
             [IO.File]::WriteAllText($quit,'')
             Write-Output 'PASS independent restart restores the session and parameters without CMD'

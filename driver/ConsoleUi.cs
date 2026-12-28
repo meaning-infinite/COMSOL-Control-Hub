@@ -1133,7 +1133,7 @@ namespace ComsolCli
         void Send(UiCommand cmd) {
             if (busy) return;
             if(cmd.DeviceId==null) cmd.DeviceId=cmd.Kind=="Link"?managedId:activeId;
-            bool control=cmd.Kind=="Switch" || cmd.Kind=="Add" || cmd.Kind=="Manage" || cmd.Kind=="Rename" ||
+            bool control=cmd.Kind=="Reorder" || cmd.Kind=="DeleteDevice" || cmd.Kind=="Switch" || cmd.Kind=="Add" || cmd.Kind=="Manage" || cmd.Kind=="Rename" ||
                 cmd.Kind=="Link" || cmd.Kind=="Toggle" || cmd.Kind=="Install" || cmd.Kind=="Check";
             if(remote && !control) {
                 cmd.Remote=true;

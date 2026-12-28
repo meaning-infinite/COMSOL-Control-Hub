@@ -153,6 +153,21 @@ $page.Dispose()
 Open-Transfer
 Wait-Folder
 if($left.Current.Location -ne $driver -or (Field 'local').SelectedItems[0].Text -ne 'StudioTransfer.cs'){throw 'legacy migration'}
+1..18 | ForEach-Object { $left.AddTab() }
+Wait-Folder
+$strip=$left.GetType().GetField('tabs',$flags).GetValue($left)
+foreach($i in 0,17,3,18,0) {
+    $overflow=$strip.Controls | Where-Object AccessibleName -eq '所有标签页'
+    if(!$overflow){throw 'missing overflow'}
+    $overflow.PerformClick()
+    $menu=$left.GetType().GetField('dropdown',$flags).GetValue($left)
+    if(!$menu.Visible -or $menu.Items.Count -ne 19){throw 'all tabs'}
+    $menu.Items[$i].PerformClick()
+    $menu.Close()
+    [Windows.Forms.Application]::DoEvents()
+    Wait-Folder
+    if(!$menu.IsDisposed -or $left.Group.Index -ne $i){throw "menu selection $i"}
+}
 'STUDIO TRANSFER PASS'
 } finally {
     if($page){$page.Dispose()}

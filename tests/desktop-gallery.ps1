@@ -19,7 +19,7 @@ function Save-DesktopFrame([string]$Page) {
     [Windows.Forms.Application]::DoEvents()
     for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
     $path = Join-Path $destination "studio-$Page.png"
-    $surface = if($Page -eq 'settings'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
+    $surface = if($Page -in 'settings','thanks'){$popup}elseif($Page -eq 'feedback' -or $Page -like 'donation-*'){$dialog}else{$form}
     $image = [Drawing.Bitmap]::new($surface.ClientSize.Width,$surface.ClientSize.Height)
     $origin=[Drawing.Point]::Empty
     $surface.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$surface.Size))
@@ -117,7 +117,21 @@ try {
     $popup.FormBorderStyle='None'
     $type.GetMethod('ShowSettings',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@())
     Save-DesktopFrame settings
+    $preferences=$type.GetField('preferences','Instance,NonPublic').GetValue($form)
+    $preferences.GetType().GetMethod('SelectSection',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($preferences,@(4))
+    Save-DesktopFrame thanks
     $popup.Close()
+    $dialog=$ui.GetType().GetMethod('Donation',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,@([string]$repo))
+    $dialog.Opacity=0
+    $dialog.FormBorderStyle='None'
+    $dialog.Show()
+    foreach($amount in '￥5.00','￥9.90','￥19.90','￥50.00','自定义') {
+        ($dialog.Controls | Where-Object Text -eq $amount).PerformClick()
+        $code=$dialog.Controls | Where-Object {$_ -is [Windows.Forms.PictureBox]}
+        if ($code.AccessibleName -ne ($amount+' 支付宝收款码')) { throw 'Donation selection' }
+        Save-DesktopFrame ('donation-'+$amount)
+    }
+    $dialog.Dispose()
     $feedback=$ui.GetType().GetNestedType('FeedbackDialog','NonPublic')
     $dialog=[Activator]::CreateInstance($feedback,@($version,[single]($Dpi/96)))
     $dialog.Opacity=0

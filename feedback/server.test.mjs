@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {handler} from './server.mjs';
+let calls=0;
+const relay=handler('fixture',async(url,options)=>{
+  assert.equal(url,'https://api.github.com/repos/meaning-infinite/COMSOL-Control-Hub/issues');
+  assert.equal(options.headers.Authorization,'Bearer fixture');
+  assert.ok(!options.body.includes('@team'));
+  calls++;
+  return {status:201,json:async()=>({number:83})};
+});
+async function post(text) {
+  const req=Object.assign(Readable.from([Buffer.from(text)]),{method:'POST',url:'/issues',
+    headers:{'x-hub-feedback':'1','content-type':'text/plain; charset=utf-8'},socket:{remoteAddress:'127.0.0.1'}});
+  let code;
+  await relay(req,{writeHead:n=>{code=n},end:v=>{if(code===201) assert.equal(v,'83')}});
+  return code;
+}
+const title='版本　v4.3.0\r\n类型　Bug 反馈';
+const valid=title+'\r\n影响　轻微\r\n\r\n@team 传输菜单';
+assert.equal(await post(title+'\r\n\r\nmissing severity'),400);
+assert.equal(await post('x'.repeat(65537)),413);
+for(let i=0;i<3;i++) assert.equal(await post(valid),201);
+assert.equal(await post(valid),429);
+assert.equal(calls,3);
+console.log('PASS mock GitHub, severity, length, mentions and throttling');

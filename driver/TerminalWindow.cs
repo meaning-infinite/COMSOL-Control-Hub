@@ -12,6 +12,7 @@ namespace ComsolCli
         // Loading the ICO into memory lets the updater replace it while this window is open.
         byte[] iconData;
         public void LoadIcon(string path) {
+            installation=Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(path)));
             byte[] data = File.ReadAllBytes(path);
             using (var buffer = new MemoryStream(data,false))
             using (var icon = new Icon(buffer,32,32)) iconData = data;
@@ -247,7 +248,7 @@ namespace ComsolCli
                 Modify(delegate {
                     var d=ui.FindDevice(id);
                     if(d==null) return;
-                    if(!d.Selectable || d.Pending) { ui.Manage(d,3); return; }
+                    if(!d.Selectable || d.Pending) { ui.CloseLink(); transfer=false; ui.OpenDevices(id); return; }
                     if(id==ui.activeId) { if(ui.deviceMenu) ui.FocusDevice(id); return; }
                     returnPage=lastIndex;
                     openingId=id;
@@ -264,7 +265,7 @@ namespace ComsolCli
             }
             void ShowSettings() {
                 if(ui.renaming || ui.pendingConfirmation!=null || ui.installing) return;
-                if(!popup.Visible) preferences.OpenFolders();
+                if(!popup.Visible) preferences.OpenIntro();
                 preferences.Sync();
                 popupStatus.Text="";
                 if(!popup.Visible) popup.Show(this); else popup.Activate();
@@ -373,8 +374,8 @@ namespace ComsolCli
                 windowThread = new Thread(delegate() {
                     try {
                         try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
-                        // Use a stable taskbar group instead of the PowerShell host's identity.
-                        SetCurrentProcessExplicitAppUserModelID("MeaningInfinite.ComsolTui");
+                        // Keep independently launched desktops separate on the taskbar.
+                        SetCurrentProcessExplicitAppUserModelID("MeaningInfinite.ComsolHub.Session"+Guid.NewGuid().ToString("N"));
                         Application.EnableVisualStyles();
                         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException,true);
                         var screen = Screen.FromPoint(System.Windows.Forms.Cursor.Position);

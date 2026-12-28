@@ -235,6 +235,19 @@ namespace ComsolCli {
             Display("busy","计算端 · 正在验证邀请","请保持控制端开启","取消");
             Start(delegate{Join(code);});
         }
+        public void DeletePairing() {
+            lock(gate) {
+                if(!paired || updateReserved || serving || stage=="busy" || stage=="receive" || stage=="review")
+                    throw new InvalidOperationException("正在传输或更新，请稍后删除。");
+                stopped=true;
+            }
+            Dispose(); WaitForClose();
+            lock(gate) {
+                File.Delete(profile);
+                paired=false;
+                File.Delete(profile+".route"); File.Delete(PolicyFile);
+            }
+        }
         public bool Stopped {get{return stopped;}}
         public void ClearCopy(){
             lock(gate) {

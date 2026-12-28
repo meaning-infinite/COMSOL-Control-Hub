@@ -122,6 +122,10 @@ try {
     try { Invoke-HubCommand $hub @{Kind='Link';DeviceId=$x.Id;Mode=$x.Revision;Groups=@(0,0)} $ui $catalog } catch { $rejected=$true }
     Assert-Hub ($rejected -and !$x.Link.AgentMask) 'stale link commands cannot change another device'
     Set-LinkFixture $b.Link 'online' $false
+    Set-LinkFixture $b.Link 'stage' 'saved'
+    $b.Revision=-1
+    Sync-HubDisplay $hub $ui
+    Assert-Hub (!$ui.ManagedDeviceId -and $ui.InspectorId -eq $b.Id) 'disconnect returns to selected inspector'
     Sync-HubDisplay $hub $ui
     $rejected=$false
     try { Invoke-HubCommand $hub @{Kind='Switch';DeviceId=$b.Id} $ui $catalog } catch { $rejected=$true }
@@ -130,8 +134,10 @@ try {
     $null=$y.State.Session.Dirs.Add('jobY')
     $tracked=Get-HubTrackedJobs $hub $session
     Assert-Hub ($tracked.Dirs.Count -eq 2 -and $tracked.Owners['jobY'] -eq '控制台乙' -and !$session.Dirs.Count) 'host progress labels do not become mirrored window jobs'
-    $b.Link.Dispose()
-    Reset-HubConnection $hub $b $ui
+    Invoke-HubCommand $hub @{Kind='Reorder';DeviceId=$a.Id;Name='local'} $ui $catalog
+    Assert-Hub (@($hub.Devices.Keys)[0] -eq $a.Id -and $ui.ActiveDeviceId -eq $a.Id) 'order follows identity'
+    $ui.GetType().GetMethod('OpenDevices',[Reflection.BindingFlags]'NonPublic,Instance').Invoke($ui,@($b.Id))
+    Invoke-HubCommand $hub @{Kind='DeleteDevice';DeviceId=$b.Id} $ui $catalog
     Sync-HubDisplay $hub $ui
     Assert-Hub (!$hub.Devices.Contains($b.Id) -and $a.Link.Online -and $ui.ActiveDeviceId -eq $a.Id) 'removing a peer preserves other links'
     $null=$ui.SwitchDevice('local')
@@ -143,6 +149,7 @@ try {
     }
     $hub=New-DeviceHub $modelsHome $folder
     Sync-HubDisplay $hub $ui
+    Assert-Hub (@($hub.Devices.Keys)[0] -eq $a.Id) 'order persists and stale entries drop'
     Assert-Hub ($hub.Devices.Count -eq 3 -and $hub.Devices.local.Name -eq '笔记本' -and $hub.Devices.legacy -and
         $hub.Devices[$a.Id].Name -eq '实验室 A' -and !$hub.Devices.legacy.Link.HasAgent) 'legacy and new profiles coexist, aliases survive restart, invalid grants stay closed'
 } finally {

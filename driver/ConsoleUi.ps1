@@ -345,6 +345,10 @@ function Start-Terminal {
         if ($script:DesktopTicket) {
             try { $ui.LoadIcon((Join-Path $ScriptDir 'assets/waveguide.ico')) } catch { Write-Verbose $_.Exception.Message }
             $ui.SetDirectories($Root,$Models,$JobsDir,$RecipeDir)
+            try {
+                . (Join-Path $ScriptDir 'driver/InstallLayout.ps1')
+                Install-HubLayout $ScriptDir $Models $JobsDir
+            } catch { Write-Verbose $_.Exception.Message }
             $ui.TransferFolder=$session.Folder
             $opened=$ui.StartWindow()
             if (!$opened) { throw '桌面窗口启动失败' }
@@ -390,7 +394,7 @@ function Start-Terminal {
                     if ($updates.Request -and $request.Kind -in 'Check','Install','Toggle') {
                         throw '正在处理已授权的远程更新，请稍后再试。'
                     }
-                    if ($request.Kind -in 'Add','Manage','Rename','Switch','Link') {
+                    if ($request.Kind -in 'Add','Manage','Rename','Switch','Link','DeleteDevice','Reorder') {
                         if (!$hub) { throw '设备管理不可用，请检查 Windows PowerShell 和 .NET Framework 4.8' }
                         $wasRemote=$ui.Remote
                         if (!$wasRemote -and $request.Kind -eq 'Switch') { $localCatalog=$catalog }

@@ -192,8 +192,48 @@ namespace ComsolCli
             Slate=Color.FromArgb(78,99,121), Jade=Color.FromArgb(0,119,104),
             Stroke=Color.FromArgb(211,222,234), Snow=Color.White;
 
+        static GraphicsPath RoundPath(int x,int y,int w,int h,int radius) {
+            var path=new GraphicsPath();
+            int d=Math.Min(radius*2,Math.Min(w,h));
+            path.AddArc(x,y,d,d,180,90); path.AddArc(x+w-d,y,d,d,270,90);
+            path.AddArc(x+w-d,y+h-d,d,d,0,90); path.AddArc(x,y+h-d,d,d,90,90);
+            path.CloseFigure();return path;
+        }
+        static void DrawSurface(Graphics g,Color color,int x,int y,int w,int h,int radius,Color border) {
+            if(w<3 || h<3) return;
+            var mode=g.SmoothingMode;
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var shape=RoundPath(x,y,w-1,h-1,radius))
+            using(var fill=new SolidBrush(color)) {
+                g.FillPath(fill,shape);
+                if(!border.IsEmpty) using(var pen=new Pen(border)) g.DrawPath(pen,shape);
+            }
+            g.SmoothingMode=mode;
+        }
+        sealed class SoftButton : Button {
+            public SoftButton() { DoubleBuffered=true; ResizeRedraw=true; UseMnemonic=false; }
+            protected override void OnPaint(PaintEventArgs e) {
+                if(Width<3 || Height<3)return;
+                var g=e.Graphics;
+                var state=g.Save();
+                using(var shape=RoundPath(0,0,Width-1,Height-1,Math.Min(10,Height/4+1))) {
+                    if(Parent!=null && Parent.BackColor.A==255) g.Clear(Parent.BackColor);
+                    g.SetClip(shape,CombineMode.Intersect);
+                    base.OnPaint(e);
+                    g.Restore(state);
+                    if(FlatAppearance.BorderSize>0) {
+                        var color=FlatAppearance.BorderColor;
+                        using(var pen=new Pen(color.IsEmpty?Stroke:color)) {
+                            g.SmoothingMode=SmoothingMode.AntiAlias;
+                            g.DrawPath(pen,shape);
+                        }
+                    }
+                }
+            }
+        }
+
         static Button Tool(string name,Action action,bool primary=false) {
-            var b=new Button { Text=name, FlatStyle=FlatStyle.Flat, Cursor=Cursors.Hand,
+            var b=new SoftButton { Text=name, FlatStyle=FlatStyle.Flat, Cursor=Cursors.Hand,
                 ForeColor=primary?Snow:Navy, BackColor=primary?Ocean:Snow, TabStop=false,
                 UseVisualStyleBackColor=false, AutoEllipsis=true, Margin=Padding.Empty };
             b.FlatAppearance.BorderColor=primary?Ocean:Stroke;
@@ -232,11 +272,11 @@ namespace ComsolCli
             protected override void OnMouseLeave(EventArgs e) { hot=false; Invalidate(); base.OnMouseLeave(e); }
             protected override void OnPaint(PaintEventArgs e) {
                 Graphics g=e.Graphics;
-                g.Clear(hot && !Selected?Color.FromArgb(36,67,99):Navy);
+                g.Clear(Navy);
+                if(hot && !Selected) DrawSurface(g,Color.FromArgb(36,67,99),8,3,Width-16,Height-6,9,Color.Empty);
                 if(kind<5 && Band<Bottom && Band+Height>Top) {
-                    using(var fill=new SolidBrush(Ocean)) g.FillRectangle(fill,0,Band-Top,Width,Height);
-                    using(var stripe=new SolidBrush(Color.FromArgb(91,218,231)))
-                        g.FillRectangle(stripe,0,Band-Top,Math.Max(7,Height/7),Height);
+                    DrawSurface(g,Ocean,8,Band-Top+3,Width-16,Height-6,9,Color.Empty);
+                    DrawSurface(g,Color.FromArgb(91,218,231),14,Band-Top+10,Math.Max(6,Height/8),Height-20,4,Color.Empty);
                 }
                 Color ink=Selected?Snow:Color.FromArgb(211,225,242);
                 float scale=Height/46f;

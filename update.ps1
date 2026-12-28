@@ -231,6 +231,13 @@ if ($isGit -and $git -and -not $Offline -and -not $Source -and -not $TerminalUpd
     Write-Host ''
     Repair-Bom $ScriptDir
     Repair-Driver $ScriptDir
+    try {
+        $layoutScript=Join-Path $ScriptDir 'driver/InstallLayout.ps1'
+        if ([IO.File]::Exists($layoutScript)) {
+            . $layoutScript
+            Install-HubLayout $ScriptDir
+        }
+    } catch { Write-Warning $_.Exception.Message }
 
     Write-Host ('[完成] 已更新到 ' + $ver) -ForegroundColor Green
     exit 0
@@ -445,6 +452,13 @@ try {
         [IO.File]::Copy($src,$dst,$true)
     }
     Repair-Driver $ScriptDir
+    try {
+        $layoutScript=Join-Path $ScriptDir 'driver/InstallLayout.ps1'
+        if ([IO.File]::Exists($layoutScript)) {
+            . $layoutScript
+            Install-HubLayout $ScriptDir
+        }
+    } catch { Write-Warning $_.Exception.Message }
     Write-Host ('[完成] 已检查 ' + $files.Count + ' 个发布文件，更新 ' + $applied.Count + ' 个。') -ForegroundColor Green
     if ($applied.Contains('update.bat.new')) { Write-Host '启动器更新在 update.bat.new，关闭当前窗口后替换。' }
 } catch {

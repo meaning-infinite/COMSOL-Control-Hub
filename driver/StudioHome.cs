@@ -38,7 +38,6 @@ namespace ComsolCli
             public int Count { get { return projects.Count; } }
             public void Bind(Terminal ui) {
                 var next=new List<Project>();
-                var idle=new List<Project>();
                 foreach(var d in ui.devices) {
                     if(!d.Local && (!d.Paired || !d.Controller)) continue;
                     UiJob[] jobs;
@@ -50,7 +49,7 @@ namespace ComsolCli
                             Percent=j.Status=="pending"?-1:Math.Min(100,j.Pct),
                             Status=j.Status=="pending"?"排队":String.IsNullOrEmpty(j.Stage)?"运行中":j.Stage });
                     }
-                    if(next.Count==start) idle.Add(new Project {Device=d.Name,Id=d.Id,Online=d.Online,Percent=-1,
+                    if(next.Count==start) next.Add(new Project {Device=d.Name,Id=d.Id,Online=d.Online,Percent=-1,
                         Name=!d.Online?"等待重新连接":String.IsNullOrEmpty(d.Detail)?"暂无运行作业":d.Detail,Status=d.Status});
                 }
                 // Interleave devices, so one large batch cannot hide all other hosts.
@@ -65,7 +64,6 @@ namespace ComsolCli
                     Queue<Project> q;
                     if(grouped.TryGetValue(d.Id,out q) && q.Count>0) { next.Add(q.Dequeue()); left--; }
                 }
-                next.AddRange(idle);
                 bool changed=projects.Count!=next.Count;
                 for(int i=0;i<next.Count;i++) {
                     var n=next[i];
@@ -112,8 +110,7 @@ namespace ComsolCli
                     var p=projects[i];
                     int x=(i-first)*step,w=step-12;
                     Color accent=p.Percent>=0?Ocean:p.Online?Jade:Slate;
-                    e.Graphics.FillRectangle(Brushes.White,x,0,w,h);
-                    using(var pen=new Pen(hover==i?Ocean:Stroke)) e.Graphics.DrawRectangle(pen,x,0,w-1,h-1);
+                    DrawSurface(e.Graphics,Snow,x,0,w,h,11,hover==i?Ocean:Stroke);
                     using(var b=new SolidBrush(accent)) e.Graphics.FillEllipse(b,x+pad,h/4-4,8,8);
                     WriteLine(e.Graphics,p.Device,Font,Slate,new Rectangle(x+pad+14,1,w-2*pad-98,h/2));
                     WriteLine(e.Graphics,p.Status,Font,accent,new Rectangle(x+w-pad-85,1,85,h/2),true);
@@ -199,7 +196,7 @@ namespace ComsolCli
                     int k=i==0?0:first+i, x=Arrow+i*Cell;
                     int w=Cell-5, pad=Math.Max(6,Font.Height/3);
                     bool on=selected==k;
-                    using(var b=new SolidBrush(on?Ocean:hover==k?Ice:Snow)) g.FillRectangle(b,x,0,w,Height);
+                    DrawSurface(g,on?Ocean:hover==k?Ice:Snow,x,0,w,Height,9,on?Ocean:Stroke);
                     string name=k==0?"自动":"G"+ids[k-1];
                     string value=loads[k]<0?"—":loads[k]+"%";
                     var line=new Rectangle(x+pad,1,w-2*pad,Height/2-2);
