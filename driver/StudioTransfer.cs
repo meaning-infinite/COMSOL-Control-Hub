@@ -29,6 +29,8 @@ namespace ComsolCli {
             const string Computer="磁盘";
             sealed class Tab {
                 public string Location, Selected;
+                public int SortColumn;
+                public bool Descending;
                 public Stack<string> Past=new Stack<string>(), Future=new Stack<string>();
                 public Tab(string location) { Location=location; }
                 public void Commit(string location,int direction) {
@@ -61,6 +63,8 @@ namespace ComsolCli {
             sealed class Entry {
                 public string Path;
                 public bool Folder;
+                public long Size;
+                public DateTime Modified;
             }
             // A details ListView scrolls in whole rows. Keep partial wheel deltas
             // and spread multi-row ticks over a few frames, without losing lines.
@@ -97,6 +101,29 @@ namespace ComsolCli {
                     base.Dispose(disposing);
                 }
             }
+            static readonly Color TabRail=Color.FromArgb(230,237,245), AddressFill=Color.FromArgb(243,246,250),
+                Muted=Color.FromArgb(83,101,124), Tint=Color.FromArgb(233,244,255), Line=Color.FromArgb(216,225,235);
+            // Tab and row glyphs use the same optical size and palette at every DPI.
+            static void FileGlyph(Graphics g,int x,int center,int size,bool folder) {
+                var state=g.Save();
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TranslateTransform(x,center-size*.5f);
+                g.ScaleTransform(size/20f,size/20f);
+                if(folder) {
+                    using(var back=new SolidBrush(Color.FromArgb(225,149,30)))
+                        g.FillPolygon(back,new[]{new Point(1,4),new Point(2,3),new Point(8,3),new Point(10,5),
+                            new Point(18,5),new Point(19,6),new Point(19,16),new Point(1,16)});
+                    DrawSurface(g,Color.FromArgb(255,226,151),2,6,17,6,1,Color.Empty);
+                    DrawSurface(g,Color.FromArgb(251,191,63),1,8,19,10,2,Color.Empty);
+                } else {
+                    using(var pen=new Pen(Color.FromArgb(87,136,185),1.25f)) {
+                        g.DrawPolygon(pen,new[]{new Point(4,2),new Point(12,2),new Point(16,6),new Point(16,18),new Point(4,18)});
+                        g.DrawLines(pen,new[]{new Point(12,2),new Point(12,6),new Point(16,6)});
+                        g.DrawLine(pen,7,10,13,10);g.DrawLine(pen,7,13,11,13);
+                    }
+                }
+                g.Restore(state);
+            }
             sealed class ExplorerButton : Button {
                 public bool TabTitle,CloseTab,Selected;
                 public ExplorerButton Partner;
@@ -108,22 +135,20 @@ namespace ComsolCli {
                 protected override void OnPaint(PaintEventArgs e) {
                     var g=e.Graphics;
                     g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    g.Clear(Parent.BackColor);
+                    g.Clear(Parent is TransferPage?Color.White:Parent.BackColor);
                     int h=Height,w=Width;
                     if(TabTitle || CloseTab) {
-                        if(Selected || hover || (Partner!=null && Partner.hover)) DrawSurface(g,Selected?Color.White:Color.FromArgb(242,241,240),
+                        if(Selected || hover || (Partner!=null && Partner.hover)) DrawSurface(g,Selected?Color.White:Color.FromArgb(244,248,252),
                             CloseTab?-10:0,0,w+10,h+10,8,Color.Transparent);
-                        if(!Selected && CloseTab) g.DrawLine(Pens.Silver,w-1,h/4,w-1,h*3/4);
+                        if(!Selected && CloseTab) g.DrawLine(Pens.LightSteelBlue,w-1,h/4,w-1,h*3/4);
                     }
                     if(hover && Enabled && !TabTitle)
                         DrawSurface(g,Color.FromArgb(230,233,236),2,3,w-4,h-6,5,Color.Transparent);
                     int size=(int)(h*.52);
                     if(TabTitle) {
                         int y=(h-size)/2;
-                        g.FillRectangle(Brushes.Goldenrod,y,y+size/8,size/2,size/3);
-                        g.FillRectangle(Brushes.Orange,y,y+size/4,size,size*2/3);
-                        g.FillRectangle(Brushes.Gold,y,y+size/3,size,size*3/5);
-                        WriteLine(g,Text,Font,ForeColor,new Rectangle(y+size+6,0,Math.Max(1,w-size-y-8),h));
+                        FileGlyph(g,y,h/2,size,true);
+                        WriteLine(g,Text,Font,ForeColor,new Rectangle(y+size+7,0,Math.Max(1,w-size-y-8),h));
                         return;
                     }
                     if(IconName==null) {
@@ -134,7 +159,7 @@ namespace ComsolCli {
                     g.TranslateTransform(w/2f,h/2f);
                     float scale=Math.Min(w,h)/32f;
                     g.ScaleTransform(scale,scale);
-                    using(var pen=new Pen(Enabled?Color.FromArgb(54,62,70):Color.FromArgb(166,171,176),1.35f)) {
+                    using(var pen=new Pen(Enabled?Muted:Color.FromArgb(166,171,176),1.35f)) {
                         pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
                         pen.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
                         switch(IconName) {
@@ -197,8 +222,13 @@ namespace ComsolCli {
                 public Navigation(TransferPage owner,bool remote,ListView list) {
                     this.owner=owner; this.remote=remote; this.list=list;
                     owner.Controls.AddRange(new Control[]{tabs,crumbs,Address});
-                    tabs.BackColor=Color.FromArgb(228,226,224);
-                    crumbs.BackColor=Color.White; crumbs.Click+=delegate { Edit(); };
+                    list.ColumnClick+=delegate(object sender,ColumnClickEventArgs e) {
+                        if(Group==null || !Ready)return;
+                        Current.Descending=Current.SortColumn==e.Column && !Current.Descending;
+                        Current.SortColumn=e.Column; SortRows();
+                    };
+                    tabs.BackColor=TabRail;
+                    crumbs.BackColor=AddressFill; crumbs.ForeColor=Muted; crumbs.Click+=delegate { Edit(); };
                     back=Tool(owner,"←","后退 (Alt+←)",delegate{ History(-1); });
                     forward=Tool(owner,"→","前进 (Alt+→)",delegate{ History(1); });
                     up=Tool(owner,"↑","上一级 (Alt+↑)",Parent);
@@ -224,16 +254,42 @@ namespace ComsolCli {
                         if(entry.Folder) Go(entry.Path,0);
                     };
                 }
+                public void SortRows(List<ListViewItem> rows=null) {
+                    var tab=Current;
+                    var comparer=new EntryComparer(tab);
+                    if(rows!=null) rows.Sort((a,b)=>comparer.Compare(a,b));
+                    else {
+                        list.ListViewItemSorter=comparer;
+                        list.ListViewItemSorter=null;
+                    }
+                    for(int i=0;i<list.Columns.Count;i++) {
+                        string label=list.Columns[i].Text.Split(' ')[0];
+                        list.Columns[i].Text=label+(i==tab.SortColumn?(tab.Descending?"  ↓":"  ↑"):"");
+                    }
+                }
+                sealed class EntryComparer : System.Collections.IComparer {
+                    readonly Tab tab;
+                    public EntryComparer(Tab tab) {this.tab=tab;}
+                    public int Compare(object a,object b) {
+                        var first=(ListViewItem)a; var second=(ListViewItem)b;
+                        var left=(Entry)first.Tag; var right=(Entry)second.Tag;
+                        if(left.Folder!=right.Folder) return left.Folder?-1:1;
+                        int order=tab.SortColumn==1?left.Size.CompareTo(right.Size):
+                            tab.SortColumn==2?left.Modified.CompareTo(right.Modified):0;
+                        if(order==0)order=StringComparer.CurrentCultureIgnoreCase.Compare(first.Text,second.Text);
+                        return tab.Descending?-order:order;
+                    }
+                }
                 int U(int value) { return owner.U(value); }
                 public void Arrange(int x,int w,int y,int h) {
                     tabs.SetBounds(x,y,w,h);
-                    y+=h+3;
-                    int left=x;
+                    y+=h+U(8);
+                    int left=x+U(3);
                     foreach(Button b in new[]{back,forward,up,Reload}) {
-                        b.SetBounds(left,y,U(34),h); left+=U(36);
+                        b.SetBounds(left,y,U(30),h-U(4)); left+=U(31);
                     }
-                    crumbs.SetBounds(left,y,x+w-left,h);
-                    Address.SetBounds(left,y+(h-Address.PreferredHeight)/2,crumbs.Width,Address.PreferredHeight);
+                    crumbs.SetBounds(left+U(6),y,x+w-left-U(18),h-U(4));
+                    Address.SetBounds(crumbs.Left,y+(crumbs.Height-Address.PreferredHeight)/2,crumbs.Width,Address.PreferredHeight);
                     if(Group!=null) Render();
                 }
                 public void Edit() {
@@ -335,7 +391,7 @@ namespace ComsolCli {
                     Reset(tabs);
                     int visible=Math.Min(Group.Count,Math.Max(1,(tabs.Width-U(62))/U(105)));
                     int start=Math.Max(0,Group.Index-visible+1);
-                    int width=Math.Min(U(200),(tabs.Width-U(62))/visible),x=0;
+                    int width=Math.Min(U(178),(tabs.Width-U(62))/visible),x=0;
                     for(int i=start;i<start+visible;i++) {
                         int index=i;
                         string location=Group[i].Location;
@@ -343,7 +399,8 @@ namespace ComsolCli {
                         title.MouseUp+=delegate(object sender,MouseEventArgs e){ if(e.Button==MouseButtons.Middle) Close(index); };
                         title.TabTitle=true;
                         title.Selected=i==Group.Index;
-                        title.SetBounds(x+U(3),U(4),width-U(31),tabs.Height-U(4));
+                        title.ForeColor=title.Selected?Navy:Muted;
+                        title.SetBounds(x+U(3),U(5),width-U(31),tabs.Height-U(5));
                         var close=Tool(tabs,"×","关闭标签页",delegate{ Close(index); });
                         close.Partner=title; title.Partner=close;
                         close.CloseTab=true;close.IconName="×";close.Selected=title.Selected;
@@ -483,7 +540,7 @@ namespace ComsolCli {
             Navigation active;
             readonly TextBox path;
             readonly ListView local=new FileList(), results=new FileList();
-            readonly Button reload, send=new SoftButton(), expand=new SoftButton(), pause=new SoftButton();
+            readonly Button reload, send=new SoftButton(), expand=new Button(), pause=new Button();
             readonly TransferProgress progress=new TransferProgress();
             readonly ListView history=new FileList();
             Selection selection;
@@ -496,13 +553,15 @@ namespace ComsolCli {
             public TransferPage(Terminal ui, Action refresh) {
                 this.ui=ui; this.refresh=refresh;
                 DoubleBuffered=true;
-                BackColor=Color.FromArgb(242,246,252);
+                ResizeRedraw=true; BackColor=Paper;
                 Font=new Font("Microsoft YaHei UI",14,GraphicsUnit.Pixel);
                 foreach(Label label in new[]{host,peer,status,scope,count}) {
                     label.ForeColor=ink; label.TextAlign=ContentAlignment.MiddleLeft;
                     label.AutoEllipsis=true; label.UseMnemonic=false;
                     Controls.Add(label);
                 }
+                foreach(var label in new[]{host,peer}) label.ForeColor=Navy;
+                foreach(var label in new[]{count,scope,status}) { label.ForeColor=Muted; label.BackColor=Snow; }
                 Controls.Add(progress);
                 host.Text=Environment.MachineName;
                 peer.TextAlign=ContentAlignment.MiddleRight;
@@ -531,6 +590,9 @@ namespace ComsolCli {
                 AddButton(expand,"传输记录",delegate { expanded=!expanded; Arrange(); SyncButtons(); });
                 AddButton(pause,"暂停队列",delegate { selection.Paused=!selection.Paused; Sync(); });
                 pause.BackColor=expand.BackColor=Color.White;
+                pause.FlatAppearance.BorderSize=expand.FlatAppearance.BorderSize=0;
+                send.FlatAppearance.BorderSize=0;
+                pause.FlatAppearance.MouseOverBackColor=expand.FlatAppearance.MouseOverBackColor=Tint;
                 Setup(history,"文件名","状态","大小","本机路径","远端路径","完成时间","操作");
                 history.MouseClick+=delegate(object sender,MouseEventArgs e) {
                     var hit=history.HitTest(e.Location);
@@ -565,35 +627,34 @@ namespace ComsolCli {
                 list.SmallImageList=sizing;
                 list.Disposed+=delegate { sizing.Dispose(); };
                 list.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e) {
-                    using(var brush=new SolidBrush(Color.FromArgb(235,241,248))) e.Graphics.FillRectangle(brush,e.Bounds);
-                    var bounds=e.Bounds; bounds.Inflate(-8,0);
-                    TextRenderer.DrawText(e.Graphics,e.Header.Text,Font,bounds,ink,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+                    using(var brush=new SolidBrush(Color.FromArgb(247,249,252))) e.Graphics.FillRectangle(brush,e.Bounds);
+                    var bounds=e.Bounds; bounds.Inflate(-U(10),0);
+                    WriteLine(e.Graphics,e.Header.Text,detailFont??Font,Muted,bounds,list!=history && e.ColumnIndex==1);
                 };
+                int hot=-1;
+                Action<int> hover=delegate(int index) {
+                    if(index==hot)return;
+                    int old=hot;hot=index;
+                    if(old>=0 && old<list.Items.Count) list.Invalidate(list.GetItemRect(old));
+                    if(index>=0 && index<list.Items.Count) list.Invalidate(list.GetItemRect(index));
+                };
+                list.MouseMove+=delegate(object sender,MouseEventArgs e) {var item=list.GetItemAt(e.X,e.Y);hover(item==null?-1:item.Index);};
+                list.MouseLeave+=delegate {hover(-1);};
                 list.DrawItem+=delegate(object sender,DrawListViewItemEventArgs e) { };
                 list.DrawSubItem+=delegate(object sender,DrawListViewSubItemEventArgs e) {
-                    Rectangle r=e.Bounds;
+                    var r=e.Bounds;
                     if(e.ColumnIndex==0) r.Width=list.Columns[0].Width;
-                    using(var brush=new SolidBrush(e.Item.Selected?Color.FromArgb(218,235,255):Color.White))
+                    using(var brush=new SolidBrush(e.Item.Selected?Color.FromArgb(220,237,255):hot==e.ItemIndex?AddressFill:Snow))
                         e.Graphics.FillRectangle(brush,r);
-                    e.Graphics.DrawLine(Pens.AliceBlue,r.Left,r.Bottom-1,r.Right,r.Bottom-1);
                     if(e.ColumnIndex==0 && list!=history) {
-                        int x=r.X+9,y=r.Y+r.Height/2;
-                        if(((Entry)e.Item.Tag).Folder) {
-                            e.Graphics.FillRectangle(Brushes.Goldenrod,x,y-6,8,4);
-                            e.Graphics.FillRectangle(Brushes.SandyBrown,x,y-4,17,11);
-                        } else {
-                            e.Graphics.DrawRectangle(Pens.SteelBlue,x,y-7,11,14);
-                            e.Graphics.DrawLine(Pens.SteelBlue,x+3,y-2,x+8,y-2);
-                            e.Graphics.DrawLine(Pens.SteelBlue,x+3,y+2,x+8,y+2);
-                        }
-                        r.X+=24; r.Width-=24;
+                        FileGlyph(e.Graphics,r.X+U(10),r.Y+r.Height/2,U(19),((Entry)e.Item.Tag).Folder);
+                        r.X+=U(26); r.Width-=U(26);
                     }
-                    r.Inflate(-6,0);
-                    var color=list==history && e.ColumnIndex==6?Color.FromArgb(18,103,204):Color.FromArgb(29,54,84);
-                    TextRenderer.DrawText(e.Graphics,e.SubItem.Text,Font,r,color,
-                        TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+                    r.Inflate(-U(10),0);
+                    var color=list==history && e.ColumnIndex==6?Ocean:e.ColumnIndex==0?Navy:Muted;
+                    WriteLine(e.Graphics,e.SubItem.Text,e.ColumnIndex==0?Font:detailFont??Font,color,r,list!=history && e.ColumnIndex==1);
                 };
-                list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
+                list.HeaderStyle=list==history?ColumnHeaderStyle.Nonclickable:ColumnHeaderStyle.Clickable;
                 foreach(string title in titles) list.Columns.Add(title);
                 Controls.Add(list);
             }
@@ -602,46 +663,81 @@ namespace ComsolCli {
                 b.ForeColor=ink; b.FlatAppearance.BorderColor=Color.FromArgb(191,211,231);
                 b.Click+=click; Controls.Add(b);
             }
+            Font detailFont;
             float zoom=1;
             int U(int value) {return (int)Math.Round(zoom*value);}
-            public void SetZoom(float value,Font body,Font title) {
+            public void SetZoom(float value,Font body,Font title,Font detail=null) {
                 zoom=value;
                 Font=body; host.Font=peer.Font=title;
+                detailFont=detail??body;
+                count.Font=scope.Font=status.Font=pause.Font=expand.Font=detailFont;
                 send.Padding=new Padding(0,0,U(24),0);
                 foreach(var list in new[]{local,results,history})
-                    list.SmallImageList.ImageSize=new Size(1,Math.Max(U(32),body.Height+U(12)));
+                    list.SmallImageList.ImageSize=new Size(1,Math.Max(U(35),body.Height+U(12)));
                 Arrange();
             }
-            void Arrange() {
-                int m=U(14), w=Math.Max(U(270),(Width-3*m)/2), x=w+2*m;
-                int h=Math.Max(U(38),path.PreferredHeight+4);
-                host.SetBounds(m,4,w-U(82),h);
-                peer.SetBounds(x+U(82),4,w-U(82),h);
-                send.SetBounds((Width-U(104))/2,2,U(104),h+3);
-                left.Arrange(m,w,h+9,h);
-                right.Arrange(x,w,h+9,h);
-                int top=3*h+U(16), full=2*w+m;
-                int tail=expanded?Math.Max(0,Math.Min(Height/3,Height-top-U(162))):0;
-                int bottom=Height-tail-h-U(50);
-                local.SetBounds(m,top,w,bottom-top);
-                results.SetBounds(x,top,w,bottom-top);
+            protected override void OnPaint(PaintEventArgs e) {
+                base.OnPaint(e);
+                if(left==null || local.Width<1)return;
+                var g=e.Graphics;
+                int h=send.Height;
                 foreach(var list in new[]{local,results}) {
-                    list.Columns[0].Width=w-U(239);
-                    list.Columns[1].Width=U(102);
-                    list.Columns[2].Width=U(116);
+                    int x=list.Left-U(4), w=list.Width+U(8), top=h+U(10);
+                    DrawSurface(g,Snow,x,top,w,list.Bottom-top+U(36),U(11),Line);
+                    DrawSurface(g,TabRail,x+1,top+1,w-2,h+U(12),U(11),Color.Empty);
+                    g.FillRectangle(Brushes.White,x+1,top+h+U(2),w-2,U(12));
+                    using(var rule=new Pen(Line)) g.DrawLine(rule,x+1,list.Bottom,x+w-2,list.Bottom);
                 }
-                count.SetBounds(m,bottom,w,U(26)); scope.SetBounds(x,bottom,w,U(26));
-                bottom+=U(28);
-                status.SetBounds(m,bottom,full-U(222),h);
-                pause.SetBounds(m+full-U(216),bottom,U(86),h);
-                expand.SetBounds(m+full-U(124),bottom,U(124),h);
-                progress.SetBounds(m,bottom+h+4,full,U(7));
+                DrawSurface(g,Snow,0,status.Top-U(6),Width,h+U(15),U(10),Line);
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using(var p=new Pen(Ocean,Math.Max(1.4f,1.5f*zoom))) {
+                    int y=h/2-U(8);
+                    g.DrawRectangle(p,U(5),y,U(19),U(13));
+                    g.DrawLine(p,U(14),y+U(13),U(14),y+U(17));
+                    g.DrawLine(p,U(9),y+U(17),U(19),y+U(17));
+                    int x=Width-U(25);
+                    for(int i=0;i<2;i++) {
+                        g.DrawRectangle(p,x,y,U(19),U(7));
+                        g.DrawLine(p,x+U(4),y+U(3),x+U(7),y+U(3)); y+=U(10);
+                    }
+                }
+            }
+            void Arrange() {
+                int m=U(12),w=Math.Max(U(270),(Width-m)/2),x=w+m;
+                int h=Math.Max(U(38),path.PreferredHeight+4);
+                host.SetBounds(U(34),0,w-U(108),h);
+                peer.SetBounds(x+U(74),0,w-U(108),h);
+                send.SetBounds((Width-U(108))/2,0,U(108),h);
+                int tabTop=h+U(12);
+                left.Arrange(U(6),w-U(12),tabTop,h);
+                right.Arrange(x+U(6),w-U(12),tabTop,h);
+                int top=tabTop+2*h+U(13),full=2*w+m;
+                int tail=expanded?Math.Max(0,Math.Min(Height/3,Height-top-U(168))):0;
+                int bottom=Height-tail-h-U(61);
+                local.SetBounds(U(4),top,w-U(8),bottom-top);
+                results.SetBounds(x+U(4),top,w-U(8),bottom-top);
+                foreach(var list in new[]{local,results}) {
+                    list.Columns[1].Width=U(w<U(435)?90:99);
+                    list.Columns[2].Width=U(106);
+                    FitName(list);
+                }
+                count.SetBounds(U(15),bottom+U(3),w-U(30),U(29));
+                scope.SetBounds(x+U(15),bottom+U(3),w-U(30),U(29));
+                bottom+=U(51);
+                status.SetBounds(U(18),bottom,full-U(263),h);
+                pause.SetBounds(full-U(232),bottom,U(86),h);
+                expand.SetBounds(full-U(144),bottom,U(138),h);
+                progress.SetBounds(U(12),bottom+h+1,full-U(24),U(3));
+                Invalidate();
                 history.Visible=expanded;
-                history.SetBounds(m,Height-tail,full,tail);
+                history.SetBounds(0,Height-tail,full,tail);
                 int space=Math.Max(U(100),(full-U(392))/3);
                 int col=0;
                 foreach(int size in new[]{space,U(80),U(88),space,space,U(138),U(66)})
                     history.Columns[col++].Width=size;
+            }
+            void FitName(ListView list) {
+                list.Columns[0].Width=Math.Max(U(75),list.ClientSize.Width-list.Columns[1].Width-list.Columns[2].Width);
             }
             static ListViewItem Selected(ListView list) {
                 return list.SelectedItems.Count==0?null:list.SelectedItems[0];
@@ -668,19 +764,18 @@ namespace ComsolCli {
             }
 
             ListViewItem Row(string path,string title,bool folder,long size,DateTime date) {
-                return new ListViewItem(new[]{title,folder?"文件夹":Bytes(size),
+                return new ListViewItem(new[]{title,folder?"":Bytes(size),
                     date==DateTime.MinValue?"":date.ToString("yyyy-MM-dd")}) {
-                    Tag=new Entry {Path=path,Folder=folder}, ToolTipText=path };
+                    Tag=new Entry {Path=path,Folder=folder,Size=size,Modified=date}, ToolTipText=path };
             }
             void Populate(Navigation nav,ListView list,List<ListViewItem> rows) {
                 rebuilding=true;
-                rows.Sort(delegate(ListViewItem a,ListViewItem b) {
-                    int order=((Entry)b.Tag).Folder.CompareTo(((Entry)a.Tag).Folder);
-                    return order!=0?order:StringComparer.CurrentCultureIgnoreCase.Compare(a.Text,b.Text);
-                });
-                list.BeginUpdate(); list.Items.Clear(); list.Items.AddRange(rows.ToArray());
+                list.BeginUpdate();
+                if(nav.Group!=null)nav.SortRows(rows);
+                list.Items.Clear(); list.Items.AddRange(rows.ToArray());
                 foreach(var row in rows) if(((Entry)row.Tag).Path==nav.Current.Selected) row.Selected=true;
                 list.EndUpdate();
+                FitName(list);
                 if(Selected(list)!=null) {
                     Selected(list).EnsureVisible();
                     var other=nav==left?results:local;
@@ -781,8 +876,10 @@ namespace ComsolCli {
                     if(send.AccessibleName!=hint) {send.AccessibleName=hint; tips.SetToolTip(send,hint);}
                     send.BackColor=send.Enabled?ink:Color.FromArgb(225,233,243);
                     send.ForeColor=send.Enabled?Color.White:ink;
+                    pause.Visible=selection.Paused || selection.History.Exists(t=>t.Waiting) || selection.Running!=null;
+                    progress.Visible=selection.Running!=null;
                     pause.Text=selection.Paused?"继续队列":"暂停队列";
-                    expand.Text="传输记录 ("+selection.History.Count+") "+(expanded?"▴":"▾");
+                    expand.Text="传输记录  "+selection.History.Count+(expanded?"  ▾":"  ▴");
                 }
             }
             void Enqueue() {
@@ -906,7 +1003,7 @@ namespace ComsolCli {
                     string line=selection.Running!=null?selection.Running.Row.Text+"   "+(pct<0?"传输中":pct+"%"):
                         error??(waiting>0?(selection.Paused?"已暂停":"等待传输")+"   "+waiting+" 个文件":
                         history.Items.Count>0?history.Items[0].SubItems[1].Text+"   "+history.Items[0].Text:
-                        "选择文件后，传输至另一侧当前目录");
+                        "选择文件，将其传输到另一侧当前目录");
                     if(selection.Running!=null && waiting>0)
                         line+="   ·   "+waiting+" 个等待"+(selection.Paused?"（队列已暂停）":"");
                     status.Text=line;

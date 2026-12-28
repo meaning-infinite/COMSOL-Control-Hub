@@ -18,4 +18,4 @@
 
 只接收文字。每个服务进程每小时最多转发 30 条，同一连接来源地址最多 3 条。反向代理可能使多个用户共享限额。公开地址可能被滥用，请监控 Issue 与服务用量。令牌只限单仓库，仍可管理该仓库的议题。
 
-自托管可使用 Node.js 22 或更高版本。设置 `HUB_TLS_KEY`、`HUB_TLS_CERT` 为私钥和完整证书链的路径，通过服务的密钥管理器注入 `HUB_ISSUE_TOKEN`。执行 `node feedback/server.mjs`，默认 HTTPS 端口 8443。使用 `node feedback/server.test.mjs` 运行离线测试。
+自托管可使用 Node.js 22 或更高版本。设置 `HUB_TLS_KEY`、`HUB_TLS_CERT` 为私钥和完整证书链的路径，通过服务的密钥管理器注入 `HUB_ISSUE_TOKEN`。托管平台也可将专用于反馈的仓库令牌作为服务端环境变量 `GITHUB_TOKEN` 注入，程序优先读取 `HUB_ISSUE_TOKEN`。执行 `node feedback/server.mjs`，默认 HTTPS 端口 8443。使用 `node feedback/server.test.mjs` 运行离线测试。

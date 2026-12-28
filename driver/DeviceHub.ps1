@@ -172,7 +172,7 @@ function Sync-HubDisplay($hub,$ui) {
         $screen=$link.Read($entry.Revision)
         if ($entry.AutoCopy -and $screen -and $screen.Stage -ne 'busy') {
             $entry.AutoCopy=$false
-            if ($screen.Stage -eq 'invite') {
+            if ($screen.Stage -eq 'invite' -and $entry.Id -eq $managed) {
                 $link.Navigate($screen.Revision,0,0)
                 $screen=$link.Read(-1)
             }

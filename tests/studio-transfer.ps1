@@ -169,6 +169,20 @@ foreach($i in 0,17,3,18,0) {
     if(!$menu.IsDisposed -or $left.Group.Index -ne $i){throw "menu selection $i"}
 }
 $list=Field 'local'
+$click=[Windows.Forms.ListView].GetMethod('OnColumnClick',$flags)
+foreach($col in 1,2) {
+    foreach($descending in $false,$true) {
+        $click.Invoke($list,@([Windows.Forms.ColumnClickEventArgs]::new($col)))
+        $values=@(foreach($item in $list.Items) {
+            if(!$item.Tag.Folder) {if($col -eq 1){$item.Tag.Size}else{$item.Tag.Modified.Ticks}}
+        })
+        if($values.Count -lt 2 -or ($values -join ',') -ne (($values | Sort-Object -Descending:$descending) -join ',')) {
+            throw "File sort $col $descending"
+        }
+        if($list.SelectedItems[0].Text -ne 'StudioTransfer.cs'){ throw 'Sort lost selection' }
+    }
+}
+'PASS size and time sorting preserves selection'
 $lines=[Windows.Forms.SystemInformation]::MouseWheelScrollLines
 if($lines -ge 1 -and $lines -le 6) {
     $list.TopItem=$list.Items[0]

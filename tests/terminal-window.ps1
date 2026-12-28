@@ -108,6 +108,16 @@ try {
         Press 'Control,OemQuestion'
         $settings=Field preferences
         if (!(Field popup).Visible -or !$settings.GetType().GetField('pages',$flags).GetValue($settings)[3].Visible) {throw 'Settings keys page'}
+        $keys=$settings.GetType().GetField('pages',$flags).GetValue($settings)[3]
+        $table=$keys.Controls | Where-Object {$_ -is [Windows.Forms.ListView]}
+        $finder=$keys.Controls.Find('shortcutSearch',$true)[0]
+        $total=$table.Items.Count
+        foreach ($term in 'Ctrl+Shift+Tab','上一个标签') {
+            $finder.Text=$term
+            if ($table.Items.Count -ne 2 -or $table.Items[1].SubItems[1].Text -ne '上一个标签'){throw 'shortcut search'}
+        }
+        $finder.Clear()
+        if ($table.Items.Count -ne $total){throw 'shortcut reset'}
         (Field popup).Close()
         $feedback=$ui.GetType().GetNestedType('FeedbackDialog','NonPublic')
         $dialog=[Activator]::CreateInstance($feedback,@('v9.8.7',[single]1))
@@ -127,6 +137,17 @@ try {
         } finally { $dialog.Dispose() }
         Write-Output 'PASS shortcut settings and feedback draft without upload'
         Press 'Control,D'
+        (Field addDevice).PerformClick()
+        if ($ui.Next(0).Kind -ne 'Add') {throw 'add command'}
+        $ui.SetManagedDevice('draft')
+        $ui.SetLink(1,'网关','邀请',@('192.168.0.1'),@(),-1,$false,'address')
+        $ui.Notify('')
+        $form.Render()
+        if((Field actions).Visible -or (Field heading).Visible -or !(Field directory).Visible -or !(Field pairing).Visible -or (Field pairing).Parent -ne (Field inspector) -or
+            (Field inspector).Left -le (Field directory).Right){ throw 'Pairing displaced the device list' }
+        (Field directory).Choose.Invoke('local')
+        $form.Render()
+        if((Field pairing).Visible -or !(Field heading).Visible -or !(Field directory).Visible) {throw 'Device selection while pairing'}
         Press Down
         Press R
         (Field rename).Text='实验室甲'

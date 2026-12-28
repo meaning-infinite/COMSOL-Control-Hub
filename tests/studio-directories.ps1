@@ -64,7 +64,12 @@ try {
         $fields[0].Text=$workspace
         foreach ($width in 740,960) {
             $page.Width=$width
-            if ($fields[1].Right -gt ($fields[1].Parent.Width-100) -or $fields[1].Width -lt 300) { throw 'field layout' }
+            foreach ($field in $fields) {
+                $box=$field.Parent
+                $browse=$box.Parent.Controls | Where-Object { $_.Text -eq '选择' -and $_.Top -eq $box.Top }
+                if (!$browse -or $box.Right -ge $browse.Left -or $browse.Right -gt $box.Parent.Width -or
+                    $field.Left -lt 0 -or $field.Right -gt $box.Width -or $field.Width -lt 300) { throw 'field layout' }
+            }
         }
         $fields[1].Text='custom'
         $page.GetType().GetField('save',$flags).GetValue($page).PerformClick()

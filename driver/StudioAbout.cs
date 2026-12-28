@@ -62,7 +62,7 @@ namespace ComsolCli {
             }
             void Arrange() {
                 if(!Visible || Width<100) return;
-                int width=ClientSize.Width-64, y=18;
+                int width=Math.Min(ClientSize.Width-64,(int)(Font.Size*44)), y=12;
                 SuspendLayout();
                 try {
                     foreach(Control block in blocks) {
@@ -70,9 +70,9 @@ namespace ComsolCli {
                         int height=pic!=null?width*pic.Image.Height/pic.Image.Width:block is Button?40:
                             TextRenderer.MeasureText(block.Text,block.Font,new Size(width-5,0),
                             TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height+10;
-                        if(block.Font.Bold)y+=10;
-                        block.SetBounds(28,y+AutoScrollPosition.Y,block is Button?250:width,height);
-                        y+=height+6;
+                        if(block.Font.Bold)y+=block.Tag==null?12:9;
+                        block.SetBounds((ClientSize.Width-width)/2,y+AutoScrollPosition.Y,block is Button?250:width,height);
+                        y+=height+(block.Tag==null?5:0);
                     }
                     AutoScrollMinSize=new Size(0,y+20);
                 } finally {ResumeLayout(true);}
@@ -104,7 +104,7 @@ namespace ComsolCli {
                 }
                 VisibleChanged+=delegate {if(Visible && view.Image==null) SelectAmount(selected);};
                 Resize+=delegate {
-                    int gap=Width/32, left=Width/2+gap, w=(Width-left-2*gap)/2, h=Height/11;
+                    int gap=Math.Min(Width/32,Height/20), left=Width/2+gap, w=(Width-left-2*gap)/2, h=Height/11;
                     view.SetBounds(gap,gap,Width/2-gap*2,Height-2*gap);
                     for(int j=0;j<5;j++)
                         buttons[j].SetBounds(left+(j%2)*(w+gap/2),Height*4/10+(h+gap/2)*(j/2),j==4?2*w+gap/2:w,h);
@@ -123,9 +123,10 @@ namespace ComsolCli {
                     message.Text=index==4?"请用支付宝扫码，自行输入赞赏金额。":"请用支付宝扫码，核对金额 "+amount+" 后确认。";
                 } catch(IOException) { message.Text="未找到此金额的收款码。"; }
                 for(int j=0;j<5;j++) {
-                    buttons[j].BackColor=index==j?Ocean:Ice;
+                    buttons[j].BackColor=index==j?Ocean:Snow;
+                    buttons[j].FlatAppearance.BorderColor=index==j?Ocean:Stroke;
                     buttons[j].ForeColor=index==j?Snow:Navy;
-                    buttons[j].FlatAppearance.MouseOverBackColor=index==j?Ocean:Stroke;
+                    buttons[j].FlatAppearance.MouseOverBackColor=index==j?Ocean:Ice;
                 }
             }
             protected override void Dispose(bool disposing) {
@@ -134,11 +135,12 @@ namespace ComsolCli {
             }
             protected override void OnPaint(PaintEventArgs e) {
                 base.OnPaint(e);
-                int left=Width/2+Width/32, y=Height/9;
-                using(var title=new Font("Microsoft YaHei UI",Width/36f,FontStyle.Bold,GraphicsUnit.Pixel))
-                using(var font=new Font("Segoe UI",Width/34f,FontStyle.Italic,GraphicsUnit.Pixel))
-                using(var wish=new Font("Microsoft YaHei UI",Width/54f,GraphicsUnit.Pixel))
-                using(var pen=new Pen(Navy,Math.Max(2,Width/300f))) {
+                int left=Width/2+Math.Min(Width/32,Height/20), y=Height/11;
+                float basis=Math.Min(Width,Height*1.76f);
+                using(var title=new Font("Microsoft YaHei UI",basis/36f,FontStyle.Bold,GraphicsUnit.Pixel))
+                using(var font=new Font("Segoe UI",basis/34f,FontStyle.Italic,GraphicsUnit.Pixel))
+                using(var wish=new Font("Microsoft YaHei UI",basis/54f,GraphicsUnit.Pixel))
+                using(var pen=new Pen(Navy,Math.Max(2,basis/300f))) {
                     var fmt=TextFormatFlags.NoPadding|TextFormatFlags.SingleLine;
                     TextRenderer.DrawText(e.Graphics,"赛博乞讨：",title,new Point(left,y),Navy,fmt);
                     y+=title.Height+4;

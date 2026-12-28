@@ -46,12 +46,12 @@ namespace ComsolCli
             readonly ComboBox gateway=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="局域网网关"};
             readonly Label pairStatus=Caption("",Ocean);
             readonly Label[] pairLabels={
-                Caption("添加设备",Navy),Caption("0    准备工作",Ocean),
-                Caption("两端安装 COMSOL 和控制中台，并接入同一局域网。",Navy),
-                Caption("1    控制端",Ocean),Caption("选择网关（网卡地址），将邀请发给计算端。",Navy),
-                Caption("2    计算端",Ocean),Caption("复制收到的邀请，在这里粘贴并授权。",Navy),
-                Caption("3    核对权限",Ocean),Caption("两端需独立配置权限。新配对默认全开，包括 Agent、远程更新及人工磁盘访问。请仅连接可信设备。",Navy),
-                Caption("当前仅支持局域网连接（如校园网）。跨网连接调试中，系统代理通常无需调整，请允许局域网直连。",Slate)
+                Caption("添加设备",Navy),Caption("0   连接准备",Ocean),
+                Caption("两端安装 COMSOL 和控制中台，接入同一局域网。",Navy),
+                Caption("1   在控制端生成邀请",Ocean),Caption("选择局域网网关，将复制的邀请私下发给计算端。",Navy),
+                Caption("2   在计算端接受邀请",Ocean),Caption("复制收到的邀请，在本机粘贴并授权。",Navy),
+                Caption("3   两端分别核对权限",Ocean),Caption("请仅连接可信设备。新配对默认开放全部权限，包括 Agent、远程更新和人工磁盘访问。配对后可按需关闭。",Navy),
+                Caption("目前仅支持局域网（如校园网）。跨网连接调试中，系统代理通常无需调整。",Slate)
             };
             Button hostPair,joinPair,cancelPair;
             void SendPair(string policy) {
@@ -65,32 +65,43 @@ namespace ComsolCli
             }
             void BuildPairing() {
                 hostPair=Tool("生成并复制邀请",delegate {SendPair(ui.linkStage=="invite"?"pairCopy":"pairHost");},true);
-                joinPair=Tool("粘贴邀请并授权连接",delegate {SendPair("pairJoin");},true);
+                joinPair=Tool("粘贴邀请并授权连接",delegate {SendPair("pairJoin");});
                 cancelPair=Tool("返回设备管理",delegate {SendPair("pairCancel");});
+                gateway.FlatStyle=FlatStyle.Flat;
+                gateway.BackColor=Paper;
+                gateway.DrawMode=DrawMode.OwnerDrawFixed;
+                gateway.DrawItem+=delegate(object sender,DrawItemEventArgs e) {
+                    if(e.Index<0 || e.Index>=gateway.Items.Count)return;
+                    bool hot=gateway.DroppedDown && (e.State&DrawItemState.Selected)!=0;
+                    using(var brush=new SolidBrush(hot?Ice:Paper))e.Graphics.FillRectangle(brush,e.Bounds);
+                    var bounds=e.Bounds; bounds.Inflate(-U(9),0);
+                    WriteLine(e.Graphics,gateway.Items[e.Index].ToString(),bodyFont,Navy,bounds);
+                };
                 gateway.SelectedIndexChanged+=delegate {hostPair.Enabled=gateway.SelectedIndex>=0;};
                 pairing.Controls.AddRange(pairLabels);
                 pairing.Controls.AddRange(new Control[]{gateway,hostPair,joinPair,cancelPair,pairStatus});
-                devicesPage.Controls.Add(pairing);
+                inspector.Controls.Add(pairing);
                 pairing.Resize+=delegate {LayoutPairing();};
             }
             void LayoutPairing() {
-                int w=Math.Min(U(920),pairing.ClientSize.Width-U(60));
-                if(w<U(300))return;
-                int x=(pairing.ClientSize.Width-w)/2, c=(w-U(44))/2, b=x+w-c;
-                int y=pairing.AutoScrollPosition.Y+U(20);
-                int[] tops={0,66,99,158,192,158,192,356,391,457};
+                int w=pairing.ClientSize.Width-U(48);
+                if(w<U(240))return;
+                int x=U(24),y=pairing.AutoScrollPosition.Y+U(16);
+                int[] tops={0,55,85,140,170,272,302,402,437,521};
                 for(int i=0;i<pairLabels.Length;i++) {
                     var label=pairLabels[i];
-                    label.Font=i==0?headingFont:i==1 || i==3 || i==5 || i==7?sectionFont:bodyFont;
-                    bool half=i>=3 && i<=6;
-                    label.SetBounds(i==5 || i==6?b:x,y+U(tops[i]),half?c:w,U(i>=8?60:i==4 || i==6?42:34));
+                    label.Font=i==0?headingFont:i==1 || i==3 || i==5 || i==7?sectionFont:i==9?metaFont:bodyFont;
+                    label.AutoEllipsis=false;
+                    label.SetBounds(x,y+U(tops[i]),i==0?w-U(130):w,U(i==8?71:i==9?47:i==2 || i==4 || i==6?44:34));
                 }
-                gateway.SetBounds(x,y+U(237),c,U(36));
-                hostPair.SetBounds(x,y+U(279),c,U(44));
-                joinPair.SetBounds(b,y+U(279),c,U(44));
-                cancelPair.SetBounds(x+w-U(154),y,U(154),U(38));
-                pairStatus.Font=bodyFont;
-                pairStatus.SetBounds(b,y+U(232),c,U(44));
+                int action=U(158);
+                if(gateway.ItemHeight!=U(30))gateway.ItemHeight=U(30);
+                gateway.SetBounds(x,y+U(215),w-action-U(14),U(36));
+                hostPair.SetBounds(x+w-action,y+U(214),action,U(38));
+                joinPair.SetBounds(x,y+U(346),U(187),U(38));
+                cancelPair.SetBounds(x+w-U(126),y,U(126),U(34));
+                pairStatus.Font=metaFont;
+                pairStatus.SetBounds(x+U(200),y+U(342),w-U(200),U(48));
             }
             void BindPairing() {
                 displayedRevision=ui.linkRevision;
@@ -107,13 +118,18 @@ namespace ComsolCli
                 hostPair.Enabled=!ui.busy && (invite || choose && gateway.SelectedIndex>=0);
                 joinPair.Enabled=!ui.busy && (choose || ui.linkStage=="start");
                 cancelPair.Enabled=!ui.busy && !String.IsNullOrEmpty(displayedId);
-                cancelPair.Text=invite || ui.linkStage=="busy"?"取消配对请求":"返回设备管理";
+                cancelPair.Text=invite || ui.linkStage=="busy"?"取消邀请":"关闭";
                 pairStatus.Text=ui.linkNote;
                 LayoutPairing();
             }
             void BuildDevices() {
                 BuildPairing();
-                directory.Choose=delegate(string id) { Modify(delegate {ui.FocusDevice(id);}); };
+                directory.Choose=delegate(string id) {
+                    Modify(delegate {
+                        if(!pairing.Visible) ui.FocusDevice(id);
+                        else if(id!=ui.managedId) ui.OpenDevices(id);
+                    });
+                };
                 directory.Reorder=delegate(string id,string target) {
                     Modify(delegate {ui.Send(new UiCommand {Kind="Reorder",DeviceId=id,Name=target});});
                 };
@@ -276,7 +292,7 @@ namespace ComsolCli
                 directory.RowHeight=U(78); directory.SetBounds(0,line+U(9),divider,h-line*2-U(20));
                 directory.Arrange();
                 ui.deviceCount=directory.Capacity;
-                int start=link?0:divider+U(16);
+                int start=link && !pairing.Visible?0:divider+U(16);
                 inspector.SetBounds(start,0,w-start,h);
                 int wide=inspector.Width-2*p;
                 int titleWidth=link?wide:Math.Min(wide-U(218),TextRenderer.MeasureText(heading.Text,headingFont).Width+U(6));
@@ -310,16 +326,21 @@ namespace ComsolCli
                     bool adding=link && !ui.remembered && displayedId!="local" &&
                         (ui.linkStage=="" || ui.linkStage=="start" || ui.linkStage=="address" ||
                         ui.linkStage=="busy" || ui.linkStage=="invite" || ui.linkStage=="error" || ui.linkStage=="closed");
-                    pairing.Visible=adding;
-                    inspector.Visible=!adding;
-                    if(adding) {
-                        countLine.Visible=directory.Visible=addDevice.Visible=false;
-                        pairing.BringToFront(); BindPairing(); return;
-                    }
                     directory.Heading=sectionFont; directory.Meta=metaFont;
                     directory.Bind(ui);
                     countLine.Font=sectionFont;
-                    countLine.Text="已登记设备    "+ui.devices.Length;
+                    countLine.Text="已登记设备    "+Array.FindAll(ui.devices,item=>item.Local || item.Paired).Length;
+                    pairing.Visible=adding;
+                    if(adding) {
+                        countLine.Visible=directory.Visible=addDevice.Visible=true;
+                        foreach(Control child in inspector.Controls) if(child!=pairing)child.Visible=false;
+                        addDevice.Text="正在添加设备"; addDevice.Enabled=false; addDevice.BackColor=Ice;
+                        directory.Enabled=!ui.busy;
+                        LayoutDevices();
+                        pairing.BringToFront(); BindPairing(); return;
+                    }
+                    heading.Visible=subtitle.Visible=true;
+                    addDevice.Text="＋  添加设备"; addDevice.BackColor=Ocean;
                     heading.Font=headingFont; identity.Font=sectionFont;
                     heading.Text=link?ui.linkTitle:edit?"重命名设备":d.Name;
                     subtitle.Text=link?ui.ManagedTitle:edit?"名称仅在本机显示，最多 24 个字符":d.Role+"     ·     "+ui.DeviceVersion(d);

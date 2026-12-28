@@ -22,12 +22,44 @@ namespace ComsolCli
                 Ink=Color.FromArgb(32,52,76), Grey=Color.FromArgb(83,105,130);
             readonly Terminal ui;
             readonly Action refresh;
-            readonly Control marker=new Control {BackColor=Blue};
+            sealed class SwitchButton : Button {
+                public SwitchButton() {DoubleBuffered=ResizeRedraw=true;Cursor=Cursors.Hand;AccessibleRole=AccessibleRole.CheckButton;}
+                protected override void OnPaint(PaintEventArgs e) {
+                    bool on=Text=="开";
+                    var g=e.Graphics;
+                    g.Clear(Parent.BackColor);
+                    int h=Height*2/3,w=2*h,y=(Height-h)/2,x=(Width-w)/2;
+                    DrawSurface(g,Enabled?(on?Blue:Color.FromArgb(153,169,187)):Stroke,x,y,w,h,h/2,Color.Empty);
+                    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    int pad=Math.Max(3,h/8);
+                    g.FillEllipse(Brushes.White,x+pad+(on?h:0),y+pad,h-2*pad-1,h-2*pad-1);
+                    if(Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+                }
+            }
+            // Use native editing, with a shared focus ring and consistent padding.
+            static TextBox Input(Control card,string name,string value,Rectangle bounds) {
+                var wrap=new StudioPanel {Bounds=bounds,BackColor=Snow,Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};
+                var field=new TextBox {Text=value,AccessibleName=name,ForeColor=Ink,BorderStyle=BorderStyle.None};
+                Action layout=delegate {
+                    int pad=Math.Max(6,wrap.Height/3);
+                    field.SetBounds(pad,(wrap.Height-field.PreferredHeight)/2,Math.Max(1,wrap.Width-2*pad),field.PreferredHeight);
+                };
+                wrap.Paint+=delegate(object sender,PaintEventArgs e) {
+                    DrawSurface(e.Graphics,Snow,0,0,wrap.Width,wrap.Height,7,field.Focused?Blue:Color.FromArgb(205,216,229));
+                };
+                wrap.Resize+=delegate {layout();};
+                field.FontChanged+=delegate {layout();};
+                field.GotFocus+=delegate {wrap.Invalidate();};
+                field.LostFocus+=delegate {wrap.Invalidate();};
+                wrap.Click+=delegate {field.Focus();};
+                wrap.Controls.Add(field); card.Controls.Add(wrap); layout();
+                return field;
+            }
             readonly Button[] tabs=new Button[5], toggles=new Button[5];
             readonly TextBox[] fields=new TextBox[4];
             readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[5];
             readonly Label directoryHelp, updateInfo;
-            const string DirectoryHelp="下次启动时生效。保存会创建缺失目录，不移动已有文件。";
+            const string DirectoryHelp="重启后生效。已有文件留在原处。";
             readonly Button check, install, save;
             bool saving;
             static readonly string[] names={"models","output","recipes"};
@@ -40,22 +72,21 @@ namespace ComsolCli
                 BackColor=Color.White;
                 ForeColor=Ink;
                 Size=new Size(860,600);
-                var menu=new System.Windows.Forms.Panel {Dock=DockStyle.Top,Height=64,BackColor=Color.White};
-                var content=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,BackColor=Color.FromArgb(244,248,254),Padding=new Padding(22,16,22,16)};
+                var menu=new StudioPanel {Dock=DockStyle.Top,Height=64,BackColor=Color.White,Width=860};
+                var content=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,BackColor=Paper,Padding=new Padding(22,16,22,16)};
                 Controls.Add(content);
                 Controls.Add(menu);
                 string[] sections={"介绍","工作目录","作业与更新","快捷键","赞赏"};
-                RightButton(menu,"提交反馈",14,108,delegate {if(Feedback!=null) Feedback();});
+                RightButton(menu,"提交反馈",14,104,delegate {if(Feedback!=null) Feedback();});
                 for(int i=0;i<sections.Length;i++) {
                     int index=i;
-                    tabs[i]=MakeButton(menu,sections[i],14+116*i,14,109,delegate { SelectSection(index); });
+                    tabs[i]=MakeButton(menu,sections[i],18+108*i,14,100,delegate { SelectSection(index); });
                     tabs[i].Font=new Font(Font,FontStyle.Bold);
                     pages[i]=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Visible=false,Size=new Size(816,504)};
                     content.Controls.Add(pages[i]);
                 }
 
-                menu.Controls.Add(marker);
-                marker.BringToFront();
+
                 menu.Paint+=delegate(object sender,PaintEventArgs e){
                     e.Graphics.DrawLine(Pens.Gainsboro,0,menu.Height-1,menu.Width,menu.Height-1);
                 };
@@ -98,13 +129,13 @@ namespace ComsolCli
                     row.BackColor=row.SubItems[1].BackColor=list.Items.Count%2==0?Color.White:Color.FromArgb(245,248,252);
                     list.Items.Add(row);
                 }
-                pages[3].Controls.Add(list);
+                BuildShortcuts(list);
                 var folders=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Size=new Size(816,452)};
                 var footer=new System.Windows.Forms.Panel {Dock=DockStyle.Bottom,Size=new Size(816,50)};
                 pages[1].AutoScroll=false;
                 pages[1].Controls.Add(folders);
                 pages[1].Controls.Add(footer);
-                var paths=Card(folders,0,262);
+                var paths=Card(folders,0,266);
                 Caption(paths,"本机工作目录",8,true).Width-=150;
                 RightButton(paths,"使用默认结构",8,138,ResetFields);
                 string[] titles={"根目录","模型","输出","配方"};
@@ -114,25 +145,24 @@ namespace ComsolCli
                     var label=Caption(paths,titles[i],y,false);
                     label.Anchor=AnchorStyles.Top|AnchorStyles.Left;
                     label.Width=60;
-                    fields[i]=new TextBox {BorderStyle=BorderStyle.FixedSingle,Text=values[i],Bounds=new Rectangle(88,y+6,paths.ClientSize.Width-204,28),
-                        Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top};
-                    paths.Controls.Add(fields[i]);
-                    RightButton(paths,"浏览…",y,84,delegate { Browse(index); });
+                    fields[i]=Input(paths,titles[i],values[i],new Rectangle(88,y,paths.ClientSize.Width-200,36));
+                    RightButton(paths,"选择",y,78,delegate { Browse(index); });
                 }
                 fields[0].TextChanged+=delegate { ResetFields(); };
-                Caption(paths,"更改根目录会重填下方路径。各目录可单独修改，内置配方始终可用。",220,false);
+                Caption(paths,"修改根目录后，下方三个路径会随之更新。也可以分别选择目录。",220,false);
 
-                var structure=Card(folders,276,170);
-                Caption(structure,"默认结构",4,true);
+                var structure=Card(folders,278,174);
+                Caption(structure,"默认结构",5,true);
                 var tree=new TreeView {Bounds=new Rectangle(20,40,structure.ClientSize.Width-40,126),
                     Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right,BorderStyle=BorderStyle.None,
-                    ForeColor=Grey,ItemHeight=20,ShowRootLines=false,ShowPlusMinus=false,TabStop=false};
+                    ForeColor=Grey,ItemHeight=20,LineColor=Color.FromArgb(137,165,194),Indent=30,ShowRootLines=false,ShowPlusMinus=false,TabStop=false};
                 var root=tree.Nodes.Add("根目录");
                 var models=root.Nodes.Add("models    源模型  ·  .mph");
                 models.Nodes.Add("solved    已求解模型");
                 models.Nodes.Add("archive    已归档源模型");
                 root.Nodes.Add("output    作业结果、日志与远程收件");
                 root.Nodes.Add("recipes    自定义配方  ·  .psd1");
+                root.ForeColor=models.ForeColor=Blue;
                 tree.ExpandAll();
                 tree.VisibleChanged+=delegate { if(tree.Visible) tree.ExpandAll(); };
                 structure.Controls.Add(tree);
@@ -141,16 +171,19 @@ namespace ComsolCli
                 save=RightButton(footer,"保存目录",12,116,SavePaths);
                 save.ForeColor=Color.White;
 
-                var jobs=Card(pages[2],0,98);
-                Caption(jobs,"作业",6,true);
-                Option(jobs,AutoArchive,48);
-                var updates=Card(pages[2],112,386);
-                Caption(updates,"软件更新",8,true);
-                for(int id=0;id<=Route;id++) Option(updates,id,52+id*48);
-                updateInfo=Caption(updates,"",246,false);
-                updateInfo.Height=64;
-                check=MakeButton(updates,"检查更新",18,326,120,delegate { SetOption(Check); });
-                install=MakeButton(updates,"安装并重启",150,326,208,delegate { SetOption(Install); });
+                var jobs=Card(pages[2],0,104);
+                Caption(jobs,"作业归档",8,true);
+                Option(jobs,AutoArchive,49);
+                var updates=Card(pages[2],116,254);
+                Caption(updates,"更新偏好",8,true);
+                for(int id=0;id<=Route;id++) Option(updates,id,49+id*50);
+                var release=Card(pages[2],382,110);
+                Caption(release,"当前版本   "+ui.version,9,true).Width-=360;
+                updateInfo=Caption(release,"",46,false);
+                updateInfo.Height=52;
+                check=RightButton(release,"检查更新",14,120,delegate { SetOption(Check); });
+                install=RightButton(release,"安装并重启",14,208,delegate { SetOption(Install); });
+                install.Left-=132;
                 install.BackColor=Blue;
                 install.ForeColor=Color.White;
                 pages[4].Controls.Add(new Thanks(ui.installation));
@@ -158,6 +191,52 @@ namespace ComsolCli
                 Sync();
             }
 
+            void BuildShortcuts(ListView list) {
+                var filter=new StudioPanel {BackColor=Snow,Dock=DockStyle.Top,Height=60,Width=816};
+                var title=Caption(filter,"查找快捷键",12,true);
+                title.Width=115;title.Anchor=AnchorStyles.Left|AnchorStyles.Top;
+                var search=Input(filter,"搜索操作或按键","",new Rectangle(140,12,558,36));
+                search.Name="shortcutSearch";
+                RightButton(filter,"清除",12,86,delegate {search.Clear();search.Focus();});
+                var all=new System.Collections.Generic.List<ListViewItem>();
+                foreach(ListViewItem item in list.Items) all.Add(item);
+                search.TextChanged+=delegate {
+                    string query=search.Text.Trim().Replace(" ","");
+                    list.BeginUpdate();
+                    try {
+                        list.Items.Clear();
+                        ListViewItem header=null;
+                        bool shown=false;
+                        foreach(var item in all) {
+                            if(item.Tag!=null){header=item;shown=false;continue;}
+                            string row=header.Text+item.Text+item.SubItems[1].Text;
+                            if(row.Replace(" ","").IndexOf(query,StringComparison.OrdinalIgnoreCase)<0)continue;
+                            if(!shown){list.Items.Add(header);shown=true;}
+                            list.Items.Add(item);
+                        }
+                        if(list.Items.Count==0) list.Items.Add(new ListViewItem(new[]{"    没有匹配的快捷键","试试操作名称或按键"}));
+                    } finally {list.EndUpdate();}
+                };
+                list.OwnerDraw=true;
+                list.DrawItem+=delegate {};
+                list.DrawSubItem+=delegate(object sender,DrawListViewSubItemEventArgs e) {
+                    bool group=e.Item.Tag!=null;
+                    var r=e.Bounds;
+                    if(e.ColumnIndex==0)r.Width=list.Columns[0].Width;
+                    using(var fill=new SolidBrush(group?Paper:e.Item.Selected?Pale:Snow))e.Graphics.FillRectangle(fill,r);
+                    int pad=(int)(18*zoom);
+                    r.Inflate(-pad,0);
+                    string value=e.SubItem.Text.Trim();
+                    if(!group && e.ColumnIndex==0) {
+                        int width=Math.Min(r.Width,TextRenderer.MeasureText(value,Font).Width+pad);
+                        DrawSurface(e.Graphics,Color.FromArgb(247,250,253),r.X,r.Y+r.Height/6,width,r.Height*2/3,6,Stroke);
+                        r.X+=pad/2; r.Width-=pad;
+                    }
+                    WriteLine(e.Graphics,value,group?tabs[0].Font:Font,group?Blue:Ink,r);
+                };
+                pages[3].Controls.Add(list);
+                pages[3].Controls.Add(filter);
+            }
             public Action Feedback {get;set;}
             public void OpenKeys() { SelectSection(3); }
             public void OpenIntro() { SelectSection(0); }
@@ -188,25 +267,37 @@ namespace ComsolCli
             static Control Card(Control page,int y,int height) {
                 var card=new System.Windows.Forms.Panel {BackColor=Color.White,Bounds=new Rectangle(0,y,page.ClientSize.Width,height),
                     Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};
+                Action round=delegate {
+                    if(card.Width<3 || card.Height<3)return;
+                    var previous=card.Region;
+                    using(var shape=RoundPath(0,0,card.Width,card.Height,12)) card.Region=new Region(shape);
+                    if(previous!=null)previous.Dispose();
+                };
+                card.Resize+=delegate {round();}; round();
                 page.Controls.Add(card);
                 return card;
             }
             void Option(Control card,int id,int y) {
-                Caption(card,options[id],y,false).Width-=150;
-                toggles[id]=RightButton(card,"",y,124,delegate { SetOption(id); });
+                var name=Caption(card,options[id],y,false);name.ForeColor=Ink; name.Width-=152;
+                if(id==Route) {
+                    toggles[id]=RightButton(card,"",y,140,delegate {SetOption(id);});
+                    return;
+                }
+                var button=new SwitchButton {AccessibleName=options[id],Bounds=new Rectangle(card.Width-77,y,62,36),
+                    Anchor=AnchorStyles.Right|AnchorStyles.Top};
+                button.Click+=delegate { SetOption(id); };
+                name.Cursor=Cursors.Hand;
+                name.Click+=delegate {button.PerformClick();};
+                card.Controls.Add(button);
+                toggles[id]=button;
             }
             void SelectSection(int index) {
                 if(index==0 && pages[0].Controls.Count==0) pages[0].Controls.Add(new Guide(ui.installation,zoom));
                 for(int i=0;i<pages.Length;i++) {
                     pages[i].Visible=i==index;
-                    tabs[i].BackColor=Color.White;
+                    tabs[i].BackColor=i==index?Pale:Snow;
                     tabs[i].ForeColor=i==index?Blue:Grey;
-                    tabs[i].FlatAppearance.MouseOverBackColor=i==index?Color.White:Pale;
-                    if(i==index) {
-                        var tab=tabs[i];
-                        int width=TextRenderer.MeasureText(tab.Text,tab.Font).Width+(int)(14*zoom);
-                        marker.SetBounds(tab.Left+(tab.Width-width)/2,tab.Bottom+(int)(10*zoom),width,(int)(3*zoom));
-                    }
+                    tabs[i].FlatAppearance.MouseOverBackColor=i==index?Pale:Paper;
                 }
             }
             static Label Caption(Control parent,string text,int y,bool title) {
@@ -267,15 +358,14 @@ namespace ComsolCli
                     for(int i=0;i<toggles.Length;i++) {
                         toggles[i].Text=ui.SettingValue(i);
                         toggles[i].Enabled=ready;
-                        toggles[i].BackColor=ui.switches[i]?Blue:Pale;
-                        toggles[i].ForeColor=ui.switches[i]?Color.White:Blue;
+                        toggles[i].AccessibleDescription=ui.SettingValue(i);
                     }
                     check.Enabled=ready&&!ui.checking;
                     check.Text=ui.checking?"检查中…":"检查更新";
                     install.Visible=ui.updateVersion.Length>0;
                     install.Enabled=ready&&!ui.checking;
                     install.Text=ui.installing?"正在安装…":"安装 v"+ui.updateVersion+" 并重启";
-                    updateInfo.Text="当前版本    "+ui.version+"     "+ui.repository+Environment.NewLine+ui.updateMessage;
+                    updateInfo.Text=String.IsNullOrWhiteSpace(ui.updateMessage)?"通过 GitHub 或本地离线包获取更新。":ui.updateMessage;
                 }
             }
         }

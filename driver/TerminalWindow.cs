@@ -103,7 +103,7 @@ namespace ComsolCli
                     Math.Min(U(605),Screen.FromHandle(Handle).WorkingArea.Height-60)));
             }
             void ScalePanels() {
-                transfers.SetZoom(scale,bodyFont,sectionFont);
+                transfers.SetZoom(scale,bodyFont,sectionFont,metaFont);
                 var area=Screen.FromHandle(Handle).WorkingArea;
                 preferences.SetZoom(Math.Min(scale,(area.Height-76)/640f));
                 popupStatus.Font=metaFont;

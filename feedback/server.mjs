@@ -55,11 +55,12 @@ export function handler(token, send=fetch, now=Date.now) {
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const env=process.env;
+  const token=env.HUB_ISSUE_TOKEN || env.GITHUB_TOKEN;
   if(env.RENDER==='true' && env.HUB_MANAGED_TLS==='1') {
     // Only Render terminates TLS. Direct deployments require a certificate.
-    httpServer({requestTimeout:15000,headersTimeout:10000},handler(env.HUB_ISSUE_TOKEN))
+    httpServer({requestTimeout:15000,headersTimeout:10000},handler(token))
       .listen(Number(env.PORT || 10000),'0.0.0.0');
   } else createServer({key:readFileSync(env.HUB_TLS_KEY),cert:readFileSync(env.HUB_TLS_CERT),
-    requestTimeout:15000,headersTimeout:10000},handler(env.HUB_ISSUE_TOKEN))
+    requestTimeout:15000,headersTimeout:10000},handler(token))
     .listen(Number(env.PORT||8443));
 }

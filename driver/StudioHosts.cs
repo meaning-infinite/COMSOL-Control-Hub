@@ -74,14 +74,14 @@ namespace ComsolCli
                 var key=new StringBuilder();
                 rows.Clear();
                 foreach(var d in ui.devices) {
-                    if(compact && !d.Local && !(d.Controller && d.Paired)) continue;
+                    if(!d.Local && (!d.Paired || compact && !d.Controller)) continue;
                     var data=ui.MeterFor(d);
                     rows.Add(new Row { Device=d,Cpu=data });
                     key.Append(d.Id).Append('|').Append(d.Name).Append('|').Append(d.Status).Append('|').Append(d.Latency);
                     if(!compact) key.Append(d.Detail).Append(d.Version).Append(d.Role);
                     if(data!=null) key.Append(String.Join(",",data.Groups)).Append(':').Append(String.Join(",",data.Percent));
                 }
-                string next=compact?ui.activeId:ui.Focused.Id;
+                string next=compact?ui.activeId:ui.linkPage?"":ui.Focused.Id;
                 string code=key.ToString();
                 if(signature==code && active==ui.activeId && focused==next) return;
                 signature=code; active=ui.activeId;
