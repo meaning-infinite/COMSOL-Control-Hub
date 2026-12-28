@@ -1,18 +1,18 @@
-<h1 align="center">COMSOL 控制中台</h1>
+<h1 align="center">COMSOL Hub</h1>
 
 <p align="center">
   一台电脑管理多台计算端，也能接收多台控制端的作业。
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.7.0" src="https://img.shields.io/badge/version-v4.7.0-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.8.0" src="https://img.shields.io/badge/version-v4.8.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="https://github.com/meaning-infinite/COMSOL-Control-Hub/archive/refs/heads/master.zip"><strong>下载 ZIP</strong></a>　·　
-  <a href="https://github.com/meaning-infinite/COMSOL-Control-Hub/releases/latest">离线更新包</a>　·　
+  <a href="https://github.com/meaning-infinite/COMSOL-Hub/archive/refs/heads/master.zip"><strong>下载 ZIP</strong></a>　·　
+  <a href="https://github.com/meaning-infinite/COMSOL-Hub/releases/latest">离线更新包</a>　·　
   <a href="docs/API.md#连接和进度">设备与线路</a>　·　
   <a href="recipes/README.md">配方指南</a>　·　
   <a href="docs/API.md">命令行参考</a>
@@ -40,11 +40,11 @@
 
 ![Agent 分析结果并决定结束或迭代参数，本地调度器预检建模、选机提交，远程中台调度求解后回传结果，校验归档并写入数据库](assets/agent-workflow.png)
 
-### 尚有极大优化空间，欢迎提 [issues](https://github.com/meaning-infinite/COMSOL-Control-Hub/issues)、[PR](https://github.com/meaning-infinite/COMSOL-Control-Hub/pulls)！
+### 尚有极大优化空间，欢迎提 [issues](https://github.com/meaning-infinite/COMSOL-Hub/issues)、[PR](https://github.com/meaning-infinite/COMSOL-Hub/pulls)！
 
 ## 工作区
 
-![工作区。已选择两个模型、一份配方，CPU 组为自动。](assets/studio-workspace-v4.3.png)
+![工作区。已选择两个模型、一份配方，CPU 组为自动。](assets/studio-workspace-v4.8.png)
 
 <p align="center"><sub>首页同时显示各计算端的运行和排队项目。图中作业、设备和负载均为模拟数据。</sub></p>
 
@@ -59,7 +59,7 @@
 
 ## 连接多台设备
 
-两端安装 COMSOL 和控制中台，接入同一局域网（如校园网）。跨网连接尚在调试中。
+两端安装 COMSOL 和 COMSOL Hub，接入同一局域网（如校园网）。跨网连接尚在调试中。
 
 1. **控制端**　在「设备管理 → 添加设备」选择网关，点击「生成并复制邀请」，私下发给计算端。
 2. **计算端**　复制邀请，在同一页面点击「粘贴并授权连接」。
@@ -71,7 +71,7 @@
 
 GUI 使用 `ComsolHub.exe`，命令行和 Agent 保留 `run.bat` 入口。点击左下角「反馈」，可以免登录提交文字，也可以用自己的 GitHub 账号提交并添加附件。两种方式都会公开创建 Issue。希望私下沟通时，请发邮件至 [2311648@mail.nankai.edu.cn](mailto:2311648@mail.nankai.edu.cn)。
 
-[安装与更新](docs/API.md#67-结果交接与安装) · [设备与权限](docs/API.md#连接和进度) · [Agent 接入](docs/API.md#agent) · [反馈服务配置](https://github.com/meaning-infinite/COMSOL-Control-Hub/tree/master/feedback) · [更新记录](docs/API.md#7-变更记录)
+[安装与更新](docs/API.md#67-结果交接与安装) · [设备与权限](docs/API.md#连接和进度) · [Agent 接入](docs/API.md#agent) · [反馈服务配置](https://github.com/meaning-infinite/COMSOL-Hub/tree/master/feedback) · [更新记录](docs/API.md#7-变更记录)
 
 ## 许可
 

@@ -24,7 +24,7 @@ try {
     $ui.SetCatalog($names,@('solved/A.mph'),@('配方一','配方二','配方三'))
     $ui.SetSample($groups)
     $first = Frame
-    Assert ($first -match 'COMSOL 控制中台' -and $first -match '(?m)v9\.8\.7\r?$' -and $first -match '总占用 63%' -and
+    Assert ($first -match 'COMSOL Hub' -and $first -match '(?m)v9\.8\.7\r?$' -and $first -match '总占用 63%' -and
         $first -match 'G0 16核 .*50%' -and $first -match 'G1 8核 .*88%') 'raised title, version and weighted CPU levels'
     Assert ($first -match 'N +工作区 +P +作业进度 +G +模型归档' -and (Frame 42 12) -match 'N +工作区 +P +进度 +G +归档') 'three tabs with compact labels in narrow consoles'
     Press F2

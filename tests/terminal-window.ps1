@@ -12,14 +12,20 @@ $groups = @([ComsolCli.CpuGroup]@{Id=0;Count=64;Idle=63},[ComsolCli.CpuGroup]@{I
 $ui = [ComsolCli.Terminal]::new('v9.8.7',$groups)
 function Lines([int]$cols,[int]$rows) { $ui.Frame($cols,$rows) -replace '\x1b\[[0-9;]+m','' }
 try {
-    $ico = Join-Path $repo 'assets/waveguide.ico'
+    $ico = Join-Path $repo 'assets/hub.ico'
     $ui.LoadIcon($ico)
     $iconStream = [IO.File]::Open($ico,'Open','Read','None')
     $iconStream.Dispose()
     foreach ($pixel in 16,20,24,32,40,48,64) {
         $icon = [Drawing.Icon]::new($ico,$pixel,$pixel)
         try { if ($icon.Width -ne $pixel -or $icon.Height -ne $pixel) { throw "No $pixel px taskbar icon" } }
-        finally { $icon.Dispose() }
+        finally {
+            $preview=$icon.ToBitmap()
+            try {
+                $center=$preview.GetPixel($pixel/2,$pixel/2)
+                if($center.R -lt 225 -or $center.G -lt 140 -or $center.B -gt 95){throw "Invalid $pixel px Hub cell"}
+            } finally {$preview.Dispose();$icon.Dispose()}
+        }
     }
     Write-Output 'PASS small and large taskbar icons load without retaining a file lock'
     $ui.SetSample($groups)
@@ -76,7 +82,31 @@ try {
                 (Field submit).Right -gt (Field home).Width -or (Field picks)[1].Left -lt (Field picks)[0].Right) {
                 throw "Layout collision at $case"
             }
+            if ((Field brand).PreferredWidth -gt (Field brand).Width){throw "Truncated brand at $case"}
             Write-Output "PASS native layout at $case"
+        }
+        if ((Field brand).Text -ne 'COMSOL Hub' -or (Field version).Text -ne 'v9.8.7') {throw 'brand layout'}
+        if([Windows.Forms.SystemInformation]::MouseWheelScrollLines -gt 0) {
+            $grid=(Field picks)[0]
+            $grid.FirstDisplayedScrollingRowIndex=0
+            $fixed=$grid.Bounds
+            $wheel=[Windows.Forms.MouseEventArgs]::new('None',0,10,50,-30)
+            $grid.GetType().GetMethod('OnMouseWheel',$flags).Invoke($grid,@($wheel))
+            $grid.GetType().GetField('motion',$flags).GetValue($grid).Step()
+            if($grid.Bounds -ne $fixed -or $grid.GetType().GetField('offset',$flags).GetValue($grid) -le 0){throw 'grid wheel'}
+            $view=[Activator]::CreateInstance($ui.GetType().GetNestedType('JobViewport','NonPublic'))
+            try {
+                $view.Size=[Drawing.Size]::new(400,165)
+                $view.Bind([string[]](1..20),0)
+                $bar=$view.GetType().GetField('scroll',$flags).GetValue($view)
+                $view.GetType().GetMethod('OnMouseWheel',$flags).Invoke($view,@($wheel))
+                $view.GetType().GetField('motion',$flags).GetValue($view).Step()
+                if($bar.Value -le 0 -or $bar.Value -ge $view.ItemHeight){throw 'job wheel'}
+                $pixel=$bar.Value
+                $view.Bind([string[]](1..20),0)
+                if($bar.Value -ne $pixel){throw 'job update lost scroll'}
+            } finally {$view.Dispose()}
+            'PASS catalog and progress wheel motion survives refresh'
         }
         (Field popup).Opacity=0
         Press 'Control,Oemcomma'
@@ -151,7 +181,7 @@ try {
             if (!$mail.StartsWith('mailto:2311648@mail.nankai.edu.cn?subject=') -or
                 ![Uri]::UnescapeDataString($mail).Contains('中文 & a+b #问题') -or $mail.Contains($repo)) {throw 'Mail draft'}
             $plain=[Uri]::UnescapeDataString($url)
-            if(!$url.StartsWith('https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/new?title=') -or
+            if(!$url.StartsWith('https://github.com/meaning-infinite/COMSOL-Hub/issues/new?title=') -or
                 !$plain.Contains('v9.8.7') -or !$plain.Contains('影响使用') -or !$plain.Contains('中文 & a+b #问题') -or
                 !$plain.Contains('1 个文件') -or $plain.Contains($repo)){throw 'Feedback issue draft'}
         } finally { $dialog.Dispose() }

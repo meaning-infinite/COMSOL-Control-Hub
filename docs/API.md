@@ -1,6 +1,6 @@
-# COMSOL 控制中台 · 命令行与 API
+# COMSOL Hub · 命令行与 API
 
-> 最后更新 2026-12-29 · 对应 v4.7.0 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
+> 最后更新 2026-12-29 · 对应 v4.8.0 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
 > 接口与内部约定的参考手册，随版本持续更新。使用说明见 [README.md](../README.md)，配方写法见 [recipes/README.md](../recipes/README.md)。
 
 ## 1. 分层与调用链
@@ -26,7 +26,7 @@ run.bat  →  cli.ps1  →  job.properties  →  ExportDriver.java  →  handler
 
 ## 2. CLI 接口（cli.ps1）
 
-双击 `ComsolHub.exe` 或 `run.bat` 打开 COMSOL 控制中台。点击左侧「工作区」「作业进度」「模型归档」或按 `N`、`P`、`G` 切页。启动和更新重启时，Windows 窗口自动最大化，保留任务栏。按 `F11` 或点击标题栏的还原按钮，回到可移动、可缩放的普通窗口。首次还原时贴齐工作区左上角。文字、行高和列表随屏幕缩放和可用空间调整。
+双击 `ComsolHub.exe` 或 `run.bat` 打开 COMSOL Hub。点击左侧「工作区」「作业进度」「模型归档」或按 `N`、`P`、`G` 切页。启动和更新重启时，Windows 窗口自动最大化，保留任务栏。按 `F11` 或点击标题栏的还原按钮，回到可移动、可缩放的普通窗口。首次还原时贴齐工作区左上角。文字、行高和列表随屏幕缩放和可用空间调整。
 
 SSH、内嵌终端、`-Console`、`-WinWidth`、`-WinDebug` 或 `COMSOL_EXPORT_NORESIZE=1` 使用纯终端。桌面窗口不可用时也会尝试纯终端，宿主不支持终端颜色控制时回到经典菜单。管道、重定向和已有命令行调用继续使用原来的参数和编号。
 
@@ -114,13 +114,13 @@ SSH、内嵌终端、`-Console`、`-WinWidth`、`-WinDebug` 或 `COMSOL_EXPORT_N
 
 普通重开时，自动接回当前安装中已关闭窗口留下的运行项和排队项。其他窗口仍在监视的批次留在原窗口。旧版 v1.23 没有 `tui` 来源标记，只接回能从运行中的 `-DispatchBatch` 进程确认来源的作业。接回监视不会重新发起求解。运行项显示进度条，完成项收为一行，选中后显示已保存的模型文件名或导出配方。失败项选中后显示错误。其它窗口和命令行提交的作业可用 `run.bat -Mode watch` 查看。
 
-桌面窗口和任务栏使用 `assets/waveguide.ico`。侧栏依次为工作区、作业进度、文件传输、模型归档和设备管理。底部显示至多三台设备，滚动可查看更多。分段条对应各处理器组，悬停查看组号与百分比。首页交错显示各计算端的作业，点按在线项目可定位进度。
+桌面窗口和任务栏使用 `assets/hub.ico`。侧栏依次为工作区、作业进度、文件传输、模型归档和设备管理。底部显示至多三台设备，滚动可查看更多。分段条对应各处理器组，悬停查看组号与百分比。首页交错显示各计算端的作业，点按在线项目可定位进度。
 
 **工作区**　模型和配方按名称、修改日期、大小排序。拖动列分隔线调宽，双击自适应。蓝底表示选中，支持 `Ctrl` 单项增减、`Shift` 范围选择和 `Ctrl+A` 全选。排序保留原始编号。拖入本机模型列表的 `.mph` 或配方列表的 `.psd1` 会生成 Windows 快捷方式，重名加序号。列表自动检测目录变化。旧计算端未提供的日期或大小显示为横线。
 
 **启动器**　`ComsolHub.exe` 调用同目录的 `cli.ps1`，桌面就绪后退出。更新可替换启动器、脚本、驱动与资源。开发时可用 Windows PowerShell 运行 `driver/Build-Launcher.ps1` 重新编译启动器。命令行继续用 `run.bat`，纯终端用 `run.bat -Console`。
 
-**安装目录**　解压离线包后保留 `COMSOL-Control-Hub/`。首次桌面启动会创建模型目录和输出目录，在工具的上一级创建 `ComsolHub.exe`、`CPU-Check.bat`、`run.bat`、`update.bat`、`update-offline.bat` 的快捷方式。同名文件保持原样。每个桌面进程使用独立的任务栏标识。
+**安装目录**　解压离线包后保留 `COMSOL-Hub/`。首次桌面启动会创建模型目录和输出目录，在工具的上一级创建 `ComsolHub.exe`、`CPU-Check.bat`、`run.bat`、`update.bat`、`update-offline.bat` 的快捷方式。同名文件保持原样。每个桌面进程使用独立的任务栏标识。
 
 **设备管理**　在「添加设备」中，控制端选择网关生成并复制邀请，计算端复制后点击「粘贴并授权连接」。仅与可信设备配对。两端的权限独立配置，新配对默认开放全部权限，包括人工磁盘访问和 Agent 更新。拖动列表行调整顺序，计算概览和侧栏按同一顺序显示可计算的设备。单击离线设备定位到详情页。名称旁的铅笔用于改名，垃圾桶删除本机的配对和授权，作业与已有结果保留。
 
@@ -128,7 +128,7 @@ SSH、内嵌终端、`-Console`、`-WinWidth`、`-WinDebug` 或 `COMSOL_EXPORT_N
 
 **反馈**　使用自己的 GitHub 账号时，浏览器打开预填草稿，长正文可自行粘贴，图片视频需在 GitHub 确认上传。免登录提交仅发送版本、类别、Bug 影响程度和正文。两种方式的 Issue 都会公开。右上角邮箱链接预填邮件草稿，长正文复制到剪贴板，附件需自行添加。按 Esc 返回设置。
 
-**免登录服务部署**　[部署模板与验证步骤](https://github.com/meaning-infinite/COMSOL-Control-Hub/tree/master/feedback)。维护者在独立 HTTPS 主机使用 Node.js 22 或更高版本，配置 `HUB_TLS_KEY`、`HUB_TLS_CERT` 为证书私钥和证书文件路径，`HUB_ISSUE_TOKEN` 为仅限本仓库、具备 [Issues 写权限](https://docs.github.com/en/rest/issues/issues#create-an-issue) 的令牌。运行源码仓库中的 `node feedback/server.mjs`，默认端口 8443，可用 `PORT` 修改。仅服务端持有令牌。官方客户端默认连接 https://comsol-hub-feedback.onrender.com/issues 。如需覆盖，设置客户端环境变量 `COMSOL_HUB_FEEDBACK_URL` 指向该 HTTPS 服务的 `/issues`。按进程每小时最多 30 条，同一来源地址最多 3 条。服务端测试运行 `node feedback/server.test.mjs`，不发布真实议题。
+**免登录服务部署**　[部署模板与验证步骤](https://github.com/meaning-infinite/COMSOL-Hub/tree/master/feedback)。维护者在独立 HTTPS 主机使用 Node.js 22 或更高版本，配置 `HUB_TLS_KEY`、`HUB_TLS_CERT` 为证书私钥和证书文件路径，`HUB_ISSUE_TOKEN` 为仅限本仓库、具备 [Issues 写权限](https://docs.github.com/en/rest/issues/issues#create-an-issue) 的令牌。运行源码仓库中的 `node feedback/server.mjs`，默认端口 8443，可用 `PORT` 修改。仅服务端持有令牌。官方客户端默认连接 https://comsol-hub-feedback.onrender.com/issues 。如需覆盖，设置客户端环境变量 `COMSOL_HUB_FEEDBACK_URL` 指向该 HTTPS 服务的 `/issues`。按进程每小时最多 30 条，同一来源地址最多 3 条。服务端测试运行 `node feedback/server.test.mjs`，不发布真实议题。
 
 
 **文件传输**　两栏各自维护标签、访问历史和选择。新标签从磁盘列表开始。点击地址层级跳转，点击地址栏空白处输入路径。按设备保存两侧标签、选择和最近 100 条结束记录。关闭后不会重放传输请求。
@@ -672,6 +672,7 @@ v4.7.0 支持在两栏内右键操作。选中文件后按 `Ctrl+C` 复制或 `C
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v4.8.0 | 2026-12-29 | 更名为 COMSOL Hub，更新应用图标和仓库地址。固定文件表头和滚动条，作业、设备、目录及设置列表支持平滑滚动。 |
 | v4.7.0 | 2026-12-29 | 文件列表按像素滚动，新增分列线、文件关联图标、右键整理与跨端粘贴，展示十进制 MB/s。设备排序后更新器继续跟踪实际连接，短暂响应自动重试，明确提示占用原因。 |
 | v4.6.0 | 2026-12-28 | 人工双向传输文件夹，支持空目录和同名避让。介绍页恢复分层问答，替换自动化流程图。修复反馈窗口 Esc 返回设置，接入免登录 Issue 和邮件反馈。 |
 | v4.5.1 | 2026-12-28 | 侧栏 CPU 缺帧时保留最近读数，满 4 秒淡化、满 30 秒清除，不参与调度。修复配对按钮布局，介绍页改为无序列表。改进免登录反馈服务状态提示与成功后的议题跳转。 |

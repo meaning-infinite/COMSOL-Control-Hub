@@ -221,10 +221,20 @@ if($lines -ge 1 -and $lines -le 6) {
         $message=[Windows.Forms.Message]::Create($list.Handle,0x20a,[IntPtr]($delta * 65536),[IntPtr]::Zero)
         $wheel.Invoke($list,[object[]]@($message))
     }
-    $step=$list.GetType().GetMethod('Step',$flags)
-    $step.Invoke($list,@())
-    if ($list.Top -ge 0 -or -$list.Top -ge $list.GetItemRect(0).Height) {throw 'wheel did not move a fraction of a row'}
-    1..25 | ForEach-Object { $step.Invoke($list,@()) }
+    $motion=$list.GetType().GetField('motion',$flags).GetValue($list)
+    $bounds=$list.Bounds
+    $motion.Step()
+    if ($list.Bounds -ne $bounds -or $list.PixelOffset -le 0 -or $list.PixelOffset -ge $list.GetItemRect(0).Height) {throw 'wheel moved the control or skipped fractional movement'}
+    $origin=$list.GetItemRect($list.TopItem.Index).Top
+    $previous=0
+    1..25 | ForEach-Object {
+        $motion.Step()
+        $first=$list.TopItem.Index
+        $rect=$list.GetItemRect($first)
+        $pixel=$first*$rect.Height+$list.PixelOffset
+        if($pixel -lt $previous -or $list.Bounds -ne $bounds -or $rect.Top -ne $origin){throw 'scroll jitter or header movement'}
+        $previous=$pixel
+    }
     if ($list.TopItem.Index -ne $lines) { throw "wheel moved $($list.TopItem.Index) instead of $lines" }
     'PASS high-resolution wheel deltas use the system line count'
 }

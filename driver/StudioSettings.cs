@@ -82,7 +82,7 @@ namespace ComsolCli
                     int index=i;
                     tabs[i]=MakeButton(menu,sections[i],18+108*i,14,100,delegate { SelectSection(index); });
                     tabs[i].Font=new Font(Font,FontStyle.Bold);
-                    pages[i]=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Visible=false,Size=new Size(816,504)};
+                    pages[i]=new SmoothPanel {Dock=DockStyle.Fill,AutoScroll=true,Visible=false,Size=new Size(816,504)};
                     content.Controls.Add(pages[i]);
                 }
 
@@ -90,7 +90,7 @@ namespace ComsolCli
                 menu.Paint+=delegate(object sender,PaintEventArgs e){
                     e.Graphics.DrawLine(Pens.Gainsboro,0,menu.Height-1,menu.Width,menu.Height-1);
                 };
-                var list=new ListView {Dock=DockStyle.Fill,View=System.Windows.Forms.View.Details,FullRowSelect=true,
+                var list=new SmoothDetails {Dock=DockStyle.Fill,View=System.Windows.Forms.View.Details,FullRowSelect=true,
                     HeaderStyle=ColumnHeaderStyle.None,BorderStyle=BorderStyle.None,ForeColor=Ink,HideSelection=false};
                 list.Columns.Add("按键"); list.Columns.Add("功能");
                 var heights=new ImageList();
@@ -130,7 +130,7 @@ namespace ComsolCli
                     list.Items.Add(row);
                 }
                 BuildShortcuts(list);
-                var folders=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Size=new Size(816,452)};
+                var folders=new SmoothPanel {Dock=DockStyle.Fill,AutoScroll=true,Size=new Size(816,452)};
                 var footer=new System.Windows.Forms.Panel {Dock=DockStyle.Bottom,Size=new Size(816,50)};
                 pages[1].AutoScroll=false;
                 pages[1].Controls.Add(folders);
@@ -191,7 +191,7 @@ namespace ComsolCli
                 Sync();
             }
 
-            void BuildShortcuts(ListView list) {
+            void BuildShortcuts(SmoothDetails list) {
                 var filter=new StudioPanel {BackColor=Snow,Dock=DockStyle.Top,Height=60,Width=816};
                 var title=Caption(filter,"查找快捷键",12,true);
                 title.Width=115;title.Anchor=AnchorStyles.Left|AnchorStyles.Top;
@@ -204,7 +204,7 @@ namespace ComsolCli
                     string query=search.Text.Trim().Replace(" ","");
                     list.BeginUpdate();
                     try {
-                        list.Items.Clear();
+                        list.StopMotion(); list.Items.Clear();
                         ListViewItem header=null;
                         bool shown=false;
                         foreach(var item in all) {

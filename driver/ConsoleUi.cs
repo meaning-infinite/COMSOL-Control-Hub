@@ -312,7 +312,7 @@ namespace ComsolCli
             Pick = Paint(Teal, MarkBg), Panel = Paint(Ink, Surface), Subtle = Paint(Quiet, Surface),
             Gold = Paint(Amber, Canvas), Red = Paint(Coral, Canvas, true);
         static readonly string[] Modes = { "求解并导出", "仅求解", "仅导出" };
-        const string Product = "COMSOL 控制中台";
+        const string Product = "COMSOL Hub";
         string[] footerHints;
         string badgeText, summaryTitle, summaryIndex;
         int summaryY;

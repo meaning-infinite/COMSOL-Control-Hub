@@ -8,7 +8,7 @@ namespace ComsolCli {
     public sealed partial class Terminal {
         string installation="";
         // Render the packaged README locally. No HTML execution or network image requests.
-        sealed class Guide : System.Windows.Forms.Panel {
+        sealed class Guide : SmoothPanel {
             readonly List<Bitmap> pictures=new List<Bitmap>();
             readonly List<Control> blocks=new List<Control>();
             readonly Dictionary<Control,Label> bullets=new Dictionary<Control,Label>();
@@ -26,7 +26,7 @@ namespace ComsolCli {
             public Guide(string root,float zoom) {
                 Dock=DockStyle.Fill; BackColor=Snow; DoubleBuffered=true; AutoScroll=true;
                 SetZoom(zoom);
-                Add("COMSOL 控制中台",true);
+                Add("COMSOL Hub",true);
                 try {
                     foreach(string raw in File.ReadAllLines(Path.Combine(root,"README.md"))) {
                         string line=raw.Trim();
@@ -52,7 +52,7 @@ namespace ComsolCli {
                     }
                 } catch(IOException) { Add("无法读取安装目录中的 README.md。",false); }
                 var open=Tool("在 GitHub 阅读完整文档",delegate {
-                    try {System.Diagnostics.Process.Start("https://github.com/meaning-infinite/COMSOL-Control-Hub#readme");}
+                    try {System.Diagnostics.Process.Start("https://github.com/meaning-infinite/COMSOL-Hub#readme");}
                     catch(Exception ex) {MessageBox.Show(ex.Message);}
                 });
                 Controls.Add(open); blocks.Add(open);

@@ -69,71 +69,7 @@ namespace ComsolCli {
                 public long Size;
                 public DateTime Modified;
             }
-            // Keep native hit testing, selection and column resizing. The viewport
-            // clips the fractional row while the header stays at its original Y.
-            sealed class FileList : ListView {
-                [System.Runtime.InteropServices.DllImport("user32.dll")]
-                static extern IntPtr SendMessage(IntPtr handle,int msg,IntPtr w,IntPtr l);
-                [System.Runtime.InteropServices.DllImport("user32.dll")]
-                static extern bool SetWindowPos(IntPtr handle,IntPtr after,int x,int y,int width,int height,uint flags);
-                readonly Timer motion=new Timer {Interval=15};
-                public readonly Panel Viewport=new Panel { BackColor=Color.White };
-                double pending;
-                int offset;
-                public FileList(){
-                    DoubleBuffered=true;
-                    Viewport.Controls.Add(this);
-                    Viewport.Resize+=delegate { Position(0); };
-                    motion.Tick+=delegate {Step();};
-                }
-                void Position(int pixels){
-                    offset=pixels;
-                    SetBounds(0,-offset,Viewport.ClientSize.Width,Viewport.ClientSize.Height+offset);
-                    if(IsHandleCreated)PinHeader();
-                }
-                void PinHeader(){
-                    var header=SendMessage(Handle,0x101f,IntPtr.Zero,IntPtr.Zero);
-                    if(header!=IntPtr.Zero)SetWindowPos(header,IntPtr.Zero,-HorizontalOrigin(),offset,0,0,0x15);
-                }
-                int HorizontalOrigin(){return Items.Count==0?0:Math.Max(0,-GetItemRect(0).Left);}
-                public void StopMotion() { motion.Stop(); pending=0; if(offset!=0)Position(0); }
-                void Step() {
-                    if(!Visible || Items.Count==0 || TopItem==null) {StopMotion();return;}
-                    int delta=(int)Math.Round(pending);
-                    if(delta==0){motion.Stop();return;}
-                    int dy=Math.Sign(delta)*Math.Max(1,(int)Math.Ceiling(Math.Abs(delta)*.32));
-                    int row=GetItemRect(0).Height;
-                    if(row<=0){StopMotion();return;}
-                    int top=TopItem.Index;
-                    int space=Viewport.ClientSize.Height-(GetItemRect(top).Top);
-                    int limit=Math.Max(0,Items.Count*row-space);
-                    int current=top*row+offset;
-                    int dest=Math.Max(0,Math.Min(limit,current+dy));
-                    pending-=dy;
-                    int shift=dest/row-top;
-                    if(shift!=0)SendMessage(Handle,0x1014,IntPtr.Zero,(IntPtr)(shift*row));
-                    Position(dest%row);
-                    if(dest==0||dest==limit){motion.Stop();pending=0;}
-                }
-                protected override void WndProc(ref Message m) {
-                    if(m.Msg==0x20a && ModifierKeys==Keys.None && Items.Count!=0 && SystemInformation.MouseWheelScrollLines!=0) {
-                        int delta=(short)(m.WParam.ToInt64()>>16);
-                        int lines=SystemInformation.MouseWheelScrollLines;
-                        int distance=lines<0?Viewport.Height:lines*GetItemRect(0).Height;
-                        if(Math.Sign(delta)==Math.Sign(pending))pending=0;
-                        pending-=delta*distance/120.0;
-                        if(!motion.Enabled)motion.Start();
-                        return;
-                    }
-                    if(m.Msg==0x115||m.Msg==0x100)StopMotion();
-                    base.WndProc(ref m);
-                    if(offset!=0 && (m.Msg==0x114 || m.Msg==5))PinHeader();
-                }
-                protected override void Dispose(bool disposing) {
-                    if(disposing) motion.Dispose();
-                    base.Dispose(disposing);
-                }
-            }
+
             static readonly Color TabRail=Color.FromArgb(230,237,245), AddressFill=Color.FromArgb(243,246,250),
                 Muted=Color.FromArgb(83,101,124), Tint=Color.FromArgb(233,244,255), Line=Color.FromArgb(216,225,235);
             // Tab and row glyphs use the same optical size and palette at every DPI.
@@ -391,7 +327,7 @@ namespace ComsolCli {
                 public void ReloadView() { if(Group!=null) Go(Address.Text,0); }
                 public void Go(string value,int direction) {
                     if(Group==null) return;
-                    ((FileList)list).StopMotion();
+                    ((SmoothDetails)list).StopMotion();
                     value=value.Trim().Trim('"').Replace('/','\\');
                     if(value.Length==2 && value[1]==':') value+="\\";
                     if(value.Length==0) value=Computer;
@@ -621,10 +557,10 @@ namespace ComsolCli {
             readonly Navigation left,right;
             Navigation active;
             readonly TextBox path;
-            readonly ListView local=new FileList(), results=new FileList();
+            readonly ListView local=new SmoothDetails(), results=new SmoothDetails();
             readonly Button reload, send=new SoftButton(), expand=new Button(), pause=new Button();
             readonly TransferProgress progress=new TransferProgress();
-            readonly ListView history=new FileList();
+            readonly ListView history=new SmoothDetails();
             Selection selection;
             string device, error, pending, requested;
             int direction;
@@ -720,8 +656,7 @@ namespace ComsolCli {
                 Action<int> hover=delegate(int index) {
                     if(index==hot)return;
                     int old=hot;hot=index;
-                    if(old>=0 && old<list.Items.Count) list.Invalidate(list.GetItemRect(old));
-                    if(index>=0 && index<list.Items.Count) list.Invalidate(list.GetItemRect(index));
+                    if(old!=index)list.Invalidate();
                 };
                 list.MouseMove+=delegate(object sender,MouseEventArgs e) {var item=list.GetItemAt(e.X,e.Y);hover(item==null?-1:item.Index);};
                 list.MouseLeave+=delegate {hover(-1);};
@@ -744,7 +679,8 @@ namespace ComsolCli {
                 };
                 list.HeaderStyle=list==history?ColumnHeaderStyle.Nonclickable:ColumnHeaderStyle.Clickable;
                 foreach(string title in titles) list.Columns.Add(title);
-                Controls.Add(((FileList)list).Viewport);
+                var viewport=new System.Windows.Forms.Panel {BackColor=Snow};
+                list.Dock=DockStyle.Fill; viewport.Controls.Add(list); Controls.Add(viewport);
             }
             void AddButton(Button b,string caption,EventHandler click) {
                 b.Text=caption; b.FlatStyle=FlatStyle.Flat; b.Cursor=Cursors.Hand;
@@ -999,7 +935,7 @@ namespace ComsolCli {
             }
             void Populate(Navigation nav,ListView list,List<ListViewItem> rows) {
                 rebuilding=true;
-                ((FileList)list).StopMotion();
+                ((SmoothDetails)list).StopMotion();
                 list.BeginUpdate();
                 if(nav.Group!=null)nav.SortRows(rows);
                 list.Items.Clear(); list.Items.AddRange(rows.ToArray());

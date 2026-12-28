@@ -313,7 +313,7 @@ function Start-Terminal {
     $ticket = $env:COMSOL_TUI_LAUNCHER
     $managed = $ticket -match '^[0-9a-f]{32}$'
     $legacyRestart = -not $managed -and $restart -match '^[0-9a-f]{32}$'
-    if ($legacyRestart) { Write-Host '  COMSOL 控制中台   正在重新打开…' }
+    if ($legacyRestart) { Write-Host '  COMSOL Hub   正在重新打开…' }
     $comsolBatch = Resolve-Comsol $ComsolPath
     $Models = Resolve-ModelsFolder $Models
     # Keep the console path for SSH, explicit sizing and hosts without a desktop.
@@ -343,7 +343,7 @@ function Start-Terminal {
         } catch { Write-Verbose $_.Exception.Message }
         $opened = $false
         if ($script:DesktopTicket) {
-            try { $ui.LoadIcon((Join-Path $ScriptDir 'assets/waveguide.ico')) } catch { Write-Verbose $_.Exception.Message }
+            try { $ui.LoadIcon((Join-Path $ScriptDir 'assets/hub.ico')) } catch { Write-Verbose $_.Exception.Message }
             $ui.SetDirectories($Root,$Models,$JobsDir,$RecipeDir)
             try {
                 . (Join-Path $ScriptDir 'driver/InstallLayout.ps1')
@@ -554,7 +554,7 @@ function Start-Terminal {
         # The original batch has already exited for desktop windows.
         if ($script:DesktopTicket) {
             if (!(Start-TerminalDesktop $Models $comsolBatch $saveName)) {
-                [void][Windows.Forms.MessageBox]::Show('更新已完成，请重新打开 run.bat。','COMSOL 控制中台')
+                [void][Windows.Forms.MessageBox]::Show('更新已完成，请重新打开 run.bat。','COMSOL Hub')
             }
             return
         }

@@ -15,8 +15,8 @@ namespace ComsolCli {
             const string Mailbox="2311648@mail.nankai.edu.cn";
             readonly LinkLabel email=new LinkLabel {Text=Mailbox,AccessibleName="邮件反馈 "+Mailbox,
                 TextAlign=ContentAlignment.MiddleLeft,LinkColor=Ocean,LinkBehavior=LinkBehavior.HoverUnderline};
-            const string SetupGuide="https://github.com/meaning-infinite/COMSOL-Control-Hub/tree/master/feedback";
-            const string IssueBase="https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/";
+            const string SetupGuide="https://github.com/meaning-infinite/COMSOL-Hub/tree/master/feedback";
+            const string IssueBase="https://github.com/meaning-infinite/COMSOL-Hub/issues/";
             const string Issues=IssueBase+"new";
             static readonly string[] Categories={"产品建议","界面设计","Bug 反馈","网络连接","文件传输","其他"};
             static readonly string[] Impact={"轻微","影响使用","阻断工作"};
@@ -27,7 +27,7 @@ namespace ComsolCli {
             readonly Button submit;
             bool posting,submitted;
             int issueNumber;
-            readonly ListBox files=new ListBox {BorderStyle=BorderStyle.None,IntegralHeight=false,HorizontalScrollbar=true};
+            readonly ListBox files=new SmoothBox {BorderStyle=BorderStyle.None,IntegralHeight=false,HorizontalScrollbar=true};
             readonly Label impactLabel=Caption("影响程度",Slate), hint=Caption("",Slate);
             readonly Button[] tags=new Button[Categories.Length],levels=new Button[Impact.Length];
             readonly Button launch,remove,copyFiles,drop,copyText;
@@ -44,7 +44,7 @@ namespace ComsolCli {
                 ClientSize=new Size(Math.Min(U(740),area.Width-36),Math.Min(U(610),area.Height-72));
                 AutoScroll=true; AutoScrollMinSize=new Size(U(685),U(568));
                 int w=ClientSize.Width-U(66);
-                var product=Caption("COMSOL 控制中台    "+version,Navy);
+                var product=Caption("COMSOL Hub    "+version,Navy);
                 var mail=Caption("邮件反馈",Slate);
                 mail.SetBounds(U(26)+w-U(304),U(12),U(72),U(34));
                 email.SetBounds(U(26)+w-U(232),U(12),U(232),U(34));
@@ -167,7 +167,7 @@ namespace ComsolCli {
                     "&body="+Uri.EscapeDataString(Body());
             }
             string MailDraft() {
-                string url="mailto:"+Mailbox+"?subject="+Uri.EscapeDataString("COMSOL 控制中台 "+version+" · "+Categories[category]);
+                string url="mailto:"+Mailbox+"?subject="+Uri.EscapeDataString("COMSOL Hub "+version+" · "+Categories[category]);
                 string body=Uri.EscapeDataString(Body());
                 return url.Length+body.Length>1850?url:url+"&body="+body;
             }

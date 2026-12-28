@@ -4,7 +4,7 @@ $repo=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'driver/InstallLayout.ps1')
 $parent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $root=Join-Path $parent ('TEMP_layout_'+[guid]::NewGuid().ToString('N'))
-$app=Join-Path $root '安装 位置\COMSOL-Control-Hub'
+$app=Join-Path $root '安装 位置\COMSOL-Hub'
 $work=Split-Path -Parent $app
 try {
     [void][IO.Directory]::CreateDirectory($app)

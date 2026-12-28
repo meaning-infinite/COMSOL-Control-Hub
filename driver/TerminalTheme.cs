@@ -21,7 +21,62 @@ namespace ComsolCli
             bool descending,customizing,custom;
             string marks="";
             public int ItemHeight { get { return RowTemplate.Height; } }
+            readonly WheelMotion motion;
+            int offset;
+            int BodyHeight {get{return ClientSize.Height-ColumnHeadersHeight-(HorizontalScrollBar.Visible?HorizontalScrollBar.Height:0);}}
+            int MovePixels(int dy) {
+                int first=FirstDisplayedScrollingRowIndex;
+                if(first<0||ItemHeight<=0||BodyHeight<1)return 0;
+                int old=first*ItemHeight+offset;
+                int next=Math.Max(0,Math.Min(RowCount*ItemHeight-BodyHeight,old+dy));
+                if(next/ItemHeight!=first)FirstDisplayedScrollingRowIndex=next/ItemHeight;
+                offset=next%ItemHeight;
+                hover=-1; Invalidate();
+                return next-old;
+            }
+            protected override void OnMouseWheel(MouseEventArgs e) {
+                motion.Wheel(e.Delta,ItemHeight,Math.Max(1,BodyHeight));
+                if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;
+            }
+            int RowAt(int y) {
+                int first=FirstDisplayedScrollingRowIndex;
+                if(first<0||y<ColumnHeadersHeight||y>=ColumnHeadersHeight+BodyHeight)return -1;
+                int row=first+(y-ColumnHeadersHeight+offset)/ItemHeight;
+                return row<Order.Length?row:-1;
+            }
+            // Headers are native. Render the virtual rows independently so the
+            // clipped first and last cells share the same origin as hit testing.
+            protected override void OnRowPrePaint(DataGridViewRowPrePaintEventArgs e) { e.Handled=true; }
+            void DrawBody(Graphics g) {
+                int first=FirstDisplayedScrollingRowIndex;
+                if(first<0||Data==null||BodyHeight<=0)return;
+                int top=ColumnHeadersHeight;
+                var body=new Rectangle(0,top,ClientSize.Width,BodyHeight);
+                var save=g.Save();
+                g.IntersectClip(body);
+                g.FillRectangle(Brushes.White,body);
+                int y=top-offset;
+                for(int i=first;i<Order.Length&&y<body.Bottom;i++,y+=ItemHeight) {
+                    bool selected=Enabled&&Data.Marked(Order[i]);
+                    if(selected||i==hover)
+                        using(var brush=new SolidBrush(selected?Ocean:Ice))g.FillRectangle(brush,0,y,body.Width,ItemHeight);
+                    int x=-HorizontalScrollingOffset;
+                    foreach(DataGridViewColumn c in Columns){
+                        var cell=new Rectangle(x+6,y,c.Width-12,ItemHeight);
+                        if(cell.Right>0 && cell.Left<body.Right){
+                            var value=new DataGridViewCellValueEventArgs(c.Index,i);
+                            OnCellValueNeeded(value);
+                            WriteLine(g,(string)value.Value,c.DefaultCellStyle.Font??Font,
+                                selected?Snow:c.Index==0&&Enabled?Navy:Slate,cell,c.Index==2);
+                        }
+                        x+=c.Width;
+                    }
+                }
+                g.Restore(save);
+            }
             public PickList() {
+                motion=new WheelMotion(this,MovePixels);
+                VerticalScrollBar.Scroll+=delegate { motion.Stop(); offset=0; Invalidate(); };
                 DoubleBuffered=true; BorderStyle=BorderStyle.None; BackgroundColor=Snow;
                 CellBorderStyle=DataGridViewCellBorderStyle.None;
                 ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.Single;
@@ -57,6 +112,12 @@ namespace ComsolCli
                 return -1;
             }
             protected override void OnMouseDown(MouseEventArgs e) {
+                motion.Stop();
+                if(e.Y>=ColumnHeadersHeight && e.Button==MouseButtons.Left) {
+                    int row=RowAt(e.Y);
+                    if(row>=0&&e.Clicks==1)Choose(Order[row],(ModifierKeys&Keys.Control)!=0,(ModifierKeys&Keys.Shift)!=0);
+                    return;
+                }
                 int hit=Divider(e.Location);
                 if(hit<0 || e.Button!=MouseButtons.Left) { base.OnMouseDown(e); return; }
                 custom=true;
@@ -70,6 +131,8 @@ namespace ComsolCli
                     column.Width=Math.Min(65536,Math.Max(column.MinimumWidth,initial+e.X-origin));
                     Cursor=Cursors.VSplit; Invalidate(); return;
                 }
+                if(e.Y>=ColumnHeadersHeight){SetHover(RowAt(e.Y)); Cursor=Cursors.Default;return;}
+                SetHover(-1);
                 base.OnMouseMove(e);
                 if(Divider(e.Location)>=0) Cursor=Cursors.VSplit;
                 else if(Cursor==Cursors.VSplit) Cursor=Cursors.Default;
@@ -84,6 +147,7 @@ namespace ComsolCli
             }
             protected override void OnPaint(PaintEventArgs e) {
                 base.OnPaint(e);
+                DrawBody(e.Graphics);
                 if(drag>=0) {
                     int x=GetCellDisplayRectangle(drag,-1,false).Right;
                     using(var pen=new Pen(Ocean,Math.Max(2,unit/50))) e.Graphics.DrawLine(pen,x,0,x,Height);
@@ -91,6 +155,7 @@ namespace ComsolCli
             }
             public void Fit(int scale,Font body,Font meta) {
                 if(unit!=scale) {
+                    motion.Stop();offset=0;
                     unit=scale; custom=false;
                     Font=body; ColumnHeadersDefaultCellStyle.Font=meta;
                     Columns[1].DefaultCellStyle.Font=Columns[2].DefaultCellStyle.Font=meta;
@@ -131,6 +196,7 @@ namespace ComsolCli
             public void Bind(ChoiceList list) {
                 bool reset=Data!=list;
                 if(reset) {
+                    motion.Stop();offset=0;
                     Data=list; hover=-1; AnchorIndex=list.Index;
                     Order=new int[list.Items.Length];
                     for(int i=0;i<Order.Length;i++) Order[i]=i;
@@ -150,29 +216,12 @@ namespace ComsolCli
                 // Grid navigation must follow the sorted projection, including Enter and Tab.
                 return (Route!=null && Route(ref message,key)) || base.ProcessCmdKey(ref message,key);
             }
-            protected override void OnCellMouseDown(DataGridViewCellMouseEventArgs e) {
-                if(e.Button==MouseButtons.Left && e.Clicks==1 && e.RowIndex>=0 && e.RowIndex<Order.Length)
-                    Choose(Order[e.RowIndex],(ModifierKeys&Keys.Control)!=0,(ModifierKeys&Keys.Shift)!=0);
-                base.OnCellMouseDown(e);
-            }
-            protected override void OnCellMouseEnter(DataGridViewCellEventArgs e) {
-                SetHover(e.RowIndex); base.OnCellMouseEnter(e);
-            }
+
             protected override void OnMouseLeave(EventArgs e) { SetHover(-1); base.OnMouseLeave(e); }
             void SetHover(int row) {
                 if(hover==row) return;
-                if(hover>=0 && hover<RowCount) InvalidateRow(hover);
                 hover=row;
-                if(row>=0 && row<RowCount) InvalidateRow(row);
-            }
-            protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e) {
-                if(e.RowIndex>=0 && e.RowIndex<Order.Length) {
-                    bool selected=Enabled && Data.Marked(Order[e.RowIndex]);
-                    e.CellStyle.BackColor=selected?Ocean:hover==e.RowIndex?Ice:Snow;
-                    e.CellStyle.ForeColor=selected?Snow:e.ColumnIndex==0 && Enabled?Navy:Slate;
-                    e.Paint(e.ClipBounds,DataGridViewPaintParts.Background|DataGridViewPaintParts.ContentForeground);
-                    e.Handled=true;
-                } else base.OnCellPainting(e);
+                Invalidate();
             }
             protected override void OnCellValueNeeded(DataGridViewCellValueEventArgs e) {
                 if(e.RowIndex<0 || e.RowIndex>=Order.Length) return;
@@ -249,9 +298,9 @@ namespace ComsolCli
             if(rect.Width<=0 || rect.Height<=0) return;
             TextRenderer.DrawText(g,text??"",face,rect,ink,TextFormatFlags.SingleLine |
                 TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix |
-                TextFormatFlags.NoPadding | (right?TextFormatFlags.Right:TextFormatFlags.Left));
+                TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping | (right?TextFormatFlags.Right:TextFormatFlags.Left));
         }
-        sealed class StudioPanel : System.Windows.Forms.Panel {
+        sealed class StudioPanel : SmoothPanel {
             public StudioPanel() { DoubleBuffered=true; ResizeRedraw=true; }
         }
 

@@ -6,8 +6,8 @@
 
 官方服务使用 Render 的免费 Web Service，手动部署。令牌由关联环境组提供。服务自身的 HUB_MANAGED_TLS 保持为 1，令牌仅放在 HUB_ISSUE_TOKEN 或 GITHUB_TOKEN 中。以下步骤适用于另行部署。
 
-1. [创建细粒度令牌](https://github.com/settings/personal-access-tokens/new)。Resource owner 选 `meaning-infinite`，Only select repositories 只选 `COMSOL-Control-Hub`。Repository permissions 中只添加 [Issues → Read and write](https://docs.github.com/en/rest/issues/issues#create-an-issue)，保留必选的 Metadata 只读。设有效期，到期前轮换。
-2. [在 Render 部署](https://render.com/deploy?repo=https://github.com/meaning-infinite/COMSOL-Control-Hub)。检查来源为本仓库 master、服务名和套餐。仅在 Render 的 `HUB_ISSUE_TOKEN` 密钥输入框粘贴令牌。勿发到聊天、Issue、客户端、代码或日志。模板关闭自动部署，后续服务端更新请先审查变更。
+1. [创建细粒度令牌](https://github.com/settings/personal-access-tokens/new)。Resource owner 选 `meaning-infinite`，Only select repositories 只选 `COMSOL-Hub`。Repository permissions 中只添加 [Issues → Read and write](https://docs.github.com/en/rest/issues/issues#create-an-issue)，保留必选的 Metadata 只读。设有效期，到期前轮换。
+2. [在 Render 部署](https://render.com/deploy?repo=https://github.com/meaning-infinite/COMSOL-Hub)。检查来源为本仓库 master、服务名和套餐。仅在 Render 的 `HUB_ISSUE_TOKEN` 密钥输入框粘贴令牌。勿发到聊天、Issue、客户端、代码或日志。模板关闭自动部署，后续服务端更新请先审查变更。
 3. 部署成功后打开服务地址加 `/healthz`，应返回 `ok`。再访问 `/readyz`，已注入令牌时返回 `configured`，缺少令牌时返回 HTTP 503，禁止转发。这两个检查都不发帖，也无法验证 Issues 写权限。
 4. 在测试电脑的 PowerShell 中将下方地址换成实际域名，运行后重启中台。
 

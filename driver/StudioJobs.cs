@@ -15,45 +15,53 @@ namespace ComsolCli {
             int cursor=-1;
             int itemHeight=50;
             public int ItemHeight { get {return itemHeight;} set {itemHeight=value; SetRange(); Invalidate();} }
-            int Rows { get { return Math.Max(1,Height/ItemHeight); } }
+            readonly WheelMotion motion;
+            int First {get{return scroll.Value/ItemHeight;}}
+            int End {get{return Math.Min(stamps.Length,(scroll.Value+Height+ItemHeight-1)/ItemHeight);}}
             public JobViewport() {
                 BackColor=Color.White;
                 DoubleBuffered=ResizeRedraw=true;
+                motion=new WheelMotion(this,delegate(int dy){return WheelMotion.Shift(scroll,dy);});
+                scroll.Scroll+=delegate { motion.Stop(); };
                 scroll.ValueChanged+=delegate { Invalidate(); };
                 Controls.Add(scroll);
                 Cursor=Cursors.Hand;
                 Resize+=delegate { SetRange(); };
             }
             void SetRange() {
-                scroll.Maximum=Math.Max(0,stamps.Length-1);
-                scroll.LargeChange=Rows;
-                scroll.Visible=stamps.Length>Rows;
-                scroll.Value=Math.Min(scroll.Value,Math.Max(0,stamps.Length-Rows));
+                int total=stamps.Length*ItemHeight;
+                scroll.Maximum=Math.Max(0,total-1);
+                scroll.LargeChange=Math.Max(1,Height);
+                scroll.SmallChange=ItemHeight;
+                scroll.Visible=total>Height;
+                scroll.Value=Math.Min(scroll.Value,Math.Max(0,total-Height));
             }
             public void Bind(string[] next,int selected) {
                 bool reset=next.Length!=stamps.Length;
                 var before=stamps; stamps=next;
                 if(reset) SetRange();
                 if(cursor!=selected && selected>=0) {
-                    if(selected<scroll.Value) scroll.Value=selected;
-                    else if(selected>=scroll.Value+Rows) scroll.Value=selected-Rows+1;
+                    motion.Stop();
+                    int top=selected*ItemHeight;
+                    if(top<scroll.Value)scroll.Value=top;
+                    else if(top+ItemHeight>scroll.Value+Height)scroll.Value=Math.Max(0,top+ItemHeight-Height);
                 }
                 cursor=selected;
                 if(reset) { Invalidate(); return; }
-                for(int i=scroll.Value;i<Math.Min(stamps.Length,scroll.Value+Rows+1);i++)
-                    if(stamps[i]!=before[i]) Invalidate(new Rectangle(0,(i-scroll.Value)*ItemHeight,Width,ItemHeight));
+                for(int i=First;i<End;i++)
+                    if(stamps[i]!=before[i]) Invalidate(new Rectangle(0,i*ItemHeight-scroll.Value,Width,ItemHeight));
             }
             protected override void OnMouseWheel(MouseEventArgs e) {
-                scroll.Value=Math.Max(0,Math.Min(stamps.Length-Rows,scroll.Value+(e.Delta>0?-2:2)));
+                motion.Wheel(e.Delta,Math.Min(ItemHeight,Math.Max(24,Font.Height*2)),Height);
             }
             protected override void OnMouseDown(MouseEventArgs e) {
-                int index=scroll.Value+e.Y/ItemHeight;
+                motion.Stop(); int index=(scroll.Value+e.Y)/ItemHeight;
                 if(e.Button==MouseButtons.Left && index<stamps.Length && e.Clicks==1) SelectRow(index);
             }
             protected override void OnPaint(PaintEventArgs e) {
                 int right=Width-(scroll.Visible?scroll.Width:0);
-                for(int i=scroll.Value;i<Math.Min(stamps.Length,scroll.Value+Rows+1);i++) {
-                    var r=new Rectangle(0,(i-scroll.Value)*ItemHeight,right,ItemHeight);
+                for(int i=First;i<End;i++) {
+                    var r=new Rectangle(0,i*ItemHeight-scroll.Value,right,ItemHeight);
                     if(r.IntersectsWith(e.ClipRectangle))
                         DrawRow(this,new DrawItemEventArgs(e.Graphics,Font,r,i,DrawItemState.Default));
                 }

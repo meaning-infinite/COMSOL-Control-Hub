@@ -32,9 +32,17 @@ namespace ComsolCli
             readonly List<Project> projects=new List<Project>();
             readonly List<float> values=new List<float>();
             public Action<string,string> Open;
-            int first,visible,hover=-1;
+            int first,visible,hover=-1,pan;
+            readonly WheelMotion motion;
+            int StepWidth {get{return Math.Max(1,(Width+12)/Math.Max(1,visible));}}
+            int Pan(int delta) {
+                int step=StepWidth,old=first*step+pan;
+                int next=Math.Max(0,Math.Min((Count-visible)*step,old+delta));
+                first=next/step;pan=next%step;hover=-1;Invalidate();
+                return next-old;
+            }
             public int Capacity { get { return Math.Max(1,Math.Min(5,Width/Math.Max(1,Height*5/2))); } }
-            public ProjectStrip() { DoubleBuffered=true; ResizeRedraw=true; BackColor=Paper; }
+            public ProjectStrip() { motion=new WheelMotion(this,Pan); DoubleBuffered=true; ResizeRedraw=true; BackColor=Paper; }
             public int Count { get { return projects.Count; } }
             public void Bind(Terminal ui) {
                 var next=new List<Project>();
@@ -78,7 +86,7 @@ namespace ComsolCli
             }
             public void Animate() {
                 bool changed=false;
-                for(int i=first;i<Math.Min(first+visible,values.Count);i++) {
+                for(int i=first;i<Math.Min(first+visible+1,values.Count);i++) {
                     float delta=Math.Max(0,projects[i].Percent)-values[i];
                     if(delta==0) continue;
                     values[i]+=Math.Abs(delta)<.3f?delta:delta*.28f;
@@ -86,11 +94,9 @@ namespace ComsolCli
                 }
                 if(changed) Invalidate();
             }
-            public void ScrollBy(int step) {
-                first=Math.Max(0,Math.Min(first+step,projects.Count-visible)); Invalidate();
-            }
-            protected override void OnMouseWheel(MouseEventArgs e) { ScrollBy(e.Delta<0?1:-1); }
-            int Slot(int x) { return first+x/Math.Max(1,(Width+12)/Math.Max(1,visible)); }
+            public void ScrollBy(int step) {motion.Add(step*StepWidth);}
+            protected override void OnMouseWheel(MouseEventArgs e) {motion.Add(-e.Delta*StepWidth/120d);}
+            int Slot(int x) { return first+(x+pan)/StepWidth; }
             protected override void OnMouseMove(MouseEventArgs e) {
                 int index=Slot(e.X);
                 if(hover==index) return;
@@ -105,10 +111,11 @@ namespace ComsolCli
                 int h=Height, pad=Math.Max(8,h/7);
                 visible=Math.Max(1,Math.Min(Count,Capacity));
                 first=Math.Max(0,Math.Min(first,Count-visible));
-                int step=(Width+12)/visible;
-                for(int i=first;i<Math.Min(first+visible,Count);i++) {
+                int step=StepWidth;
+                if(first+visible>=Count || pan>=step)pan=0;
+                for(int i=first;i<Math.Min(first+visible+1,Count);i++) {
                     var p=projects[i];
-                    int x=(i-first)*step,w=step-12;
+                    int x=(i-first)*step-pan,w=step-12;
                     Color accent=p.Percent>=0?Ocean:p.Online?Jade:Slate;
                     DrawSurface(e.Graphics,Snow,x,0,w,h,11,hover==i?Ocean:Stroke);
                     using(var b=new SolidBrush(accent)) e.Graphics.FillEllipse(b,x+pad,h/4-4,8,8);
@@ -128,7 +135,14 @@ namespace ComsolCli
         sealed class CpuStrip : Control {
             public Action<int> Choose;
             int[] ids=new int[0], loads=new int[0], cores=new int[0];
-            int selected,first,hover=-1;
+            int selected,first,hover=-1,pan;
+            readonly WheelMotion motion;
+            int Pan(int delta) {
+                int old=first*Cell+pan;
+                int next=Math.Max(0,Math.Min((ids.Length-VisibleGroups)*Cell,old+delta));
+                first=next/Cell;pan=next%Cell;hover=-1;Invalidate();
+                return next-old;
+            }
             public int Selected {get{return selected;}}
             public int Capacity {get{return Math.Max(1,Width/Math.Max(1,Font.Height*5)-1);}}
             bool Paged {get{return ids.Length>Capacity;}}
@@ -136,11 +150,13 @@ namespace ComsolCli
             int Arrow {get{return Paged?Font.Height+6:0;}}
             int Cell {get{return Math.Max(1,(Width-2*Arrow)/(VisibleGroups+1));}}
             public CpuStrip() {
+                motion=new WheelMotion(this,Pan);
                 BackColor=Paper; DoubleBuffered=ResizeRedraw=true; Cursor=Cursors.Hand;
                 AccessibleName="CPU 处理器组"; AccessibleRole=AccessibleRole.Grouping;
                 Resize+=delegate { Reveal(); };
             }
             void Reveal() {
+                motion.Stop();pan=0;
                 if(selected>0) first=Math.Max(selected-VisibleGroups,Math.Min(first,selected-1));
                 first=Math.Max(0,Math.Min(first,ids.Length-VisibleGroups));
             }
@@ -167,18 +183,15 @@ namespace ComsolCli
             int Hit(int x) {
                 if(x<Arrow) return -2;
                 if(x>=Width-Arrow) return -3;
-                int slot=Math.Min(VisibleGroups,(x-Arrow)/Cell);
-                return slot==0?0:first+slot;
+                return x<Arrow+Cell?0:Math.Min(ids.Length,first+(x-Arrow+pan)/Cell);
             }
             protected override void OnMouseMove(MouseEventArgs e) {
                 int i=Hit(e.X);
                 if(i!=hover) {hover=i; Invalidate();}
             }
             protected override void OnMouseLeave(EventArgs e) {hover=-1; Invalidate();}
-            void Scroll(int direction) {
-                first=Math.Max(0,Math.Min(first+direction,ids.Length-VisibleGroups)); Invalidate();
-            }
-            protected override void OnMouseWheel(MouseEventArgs e) { Scroll(e.Delta<0?1:-1); }
+            void Scroll(int direction) {motion.Add(direction*Cell);}
+            protected override void OnMouseWheel(MouseEventArgs e) {motion.Add(-e.Delta*Cell/120d);}
             protected override void OnMouseClick(MouseEventArgs e) {
                 if(e.Button!=MouseButtons.Left) return;
                 int index=Hit(e.X);
@@ -192,8 +205,10 @@ namespace ComsolCli
                     WriteLine(g,"‹",Font,Ocean,new Rectangle(2,0,Arrow,Height));
                     WriteLine(g,"›",Font,Ocean,new Rectangle(Width-Arrow+4,0,Arrow-4,Height));
                 }
-                for(int i=0;i<=Math.Min(ids.Length,VisibleGroups);i++) {
-                    int k=i==0?0:first+i, x=Arrow+i*Cell;
+                var state=g.Save();
+                for(int i=0;i<=Math.Min(ids.Length-first,VisibleGroups+1);i++) {
+                    if(i==1)g.IntersectClip(new Rectangle(Arrow+Cell,0,Width-2*Arrow-Cell,Height));
+                    int k=i==0?0:first+i, x=Arrow+i*Cell-(i==0?0:pan);
                     int w=Cell-5, pad=Math.Max(6,Font.Height/3);
                     bool on=selected==k;
                     DrawSurface(g,on?Ocean:hover==k?Ice:Snow,x,0,w,Height,9,on?Ocean:Stroke);
@@ -210,6 +225,7 @@ namespace ComsolCli
                     WriteLine(g,k==0?"整机负载":cores[k-1]+" 逻辑核",Font,on?Snow:Slate,
                         new Rectangle(x+pad,y+track,w-2*pad,Height-y-track-1));
                 }
+                g.Restore(state);
             }
         }
 

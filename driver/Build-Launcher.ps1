@@ -10,7 +10,7 @@ $stage=Join-Path $root ('TEMP_launcher_'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($stage)
 $binary=Join-Path $stage 'ComsolHub.exe'
 try {
-    & $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll "/out:$binary" "/win32icon:$root\assets\waveguide.ico" "$PSScriptRoot\HubLauncher.cs"
+    & $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll "/out:$binary" "/win32icon:$root\assets\hub.ico" "$PSScriptRoot\HubLauncher.cs"
     if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($binary)) { throw '无法编译桌面启动器' }
     [IO.File]::Copy($binary,$destination,$true)
 } finally {

@@ -45,7 +45,7 @@ $groups = @(
 )
 $ui = [ComsolCli.Terminal]::new($version,$groups)
 try {
-    $ui.LoadIcon((Join-Path $repo 'assets/waveguide.ico'))
+    $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
     $ui.GetType().GetField('windowHint',[Reflection.BindingFlags]'Instance,NonPublic').SetValue($ui,'还原')
     $ui.SetDevices(@(
         [ComsolCli.DeviceInfo]@{Id='local';Name='本机工作站';Online=$true;Detail='3 个 CPU 组'}
@@ -111,7 +111,7 @@ try {
     $null = $ui.Next(0)
     $ui.SetArchive(@('光子晶体_参考结构.mph','薄膜_透射光谱.mph','微环_谐振频率.mph','介质光栅_周期扫描.mph'))
     Save-DesktopFrame archive
-    $ui.SetUpdates($true,$true,$true,'meaning-infinite/COMSOL-Control-Hub','','已是最新版本',$false,$false)
+    $ui.SetUpdates($true,$true,$true,'meaning-infinite/COMSOL-Hub','','已是最新版本',$false,$false)
     $popup=$type.GetField('popup','Instance,NonPublic').GetValue($form)
     $popup.Opacity=0
     $popup.FormBorderStyle='None'

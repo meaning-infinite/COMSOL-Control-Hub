@@ -52,7 +52,7 @@ namespace ComsolCli
             }
             readonly StudioPanel rail=new StudioPanel {BackColor=Navy};
             readonly RailButton[] nav=new RailButton[7];
-            readonly Label brand=Caption("COMSOL",Snow), version=Caption("",Stroke);
+            readonly Label brand=Caption("COMSOL Hub",Snow), version=Caption("",Stroke);
             readonly HostPicker targets=new HostPicker(true);
             sealed class SettingsWindow : Form {
                 protected override bool ProcessCmdKey(ref Message msg,Keys data) {
@@ -98,7 +98,7 @@ namespace ComsolCli
                 headingFont=Face(21,FontStyle.Bold);
                 sectionFont=Face(17,FontStyle.Bold);
                 metaFont=Face(13,FontStyle.Regular);
-                Font=bodyFont; brand.Font=headingFont;
+                Font=bodyFont;
                 foreach(var button in nav) if(button!=null) button.Font=sectionFont;
                 version.Font=status.Font=metaFont;
                 if(jobs!=null) { jobs.Typography(headingFont,sectionFont); ScalePanels(); }
@@ -146,7 +146,7 @@ namespace ComsolCli
                     nav[i]=new RailButton(n,names[i],delegate {Navigate(n);});
                     nav[i].Font=sectionFont; rail.Controls.Add(nav[i]);
                 }
-                version.Text="控制中台   "+ui.version;
+                version.Text=ui.version;
                 preferences=new SettingsPage(ui,RefreshPage);
                 preferences.Feedback=ShowFeedback;
                 preferences.Dock=DockStyle.Fill; popupStatus.Dock=DockStyle.Bottom; popupStatus.Height=U(33);
@@ -210,9 +210,12 @@ namespace ComsolCli
                 int side=U(w<U(1150)?218:244),pad=U(w<U(1100)?12:22),x=side+pad,body=w-x-pad;
                 int line=Math.Min(U(49),Math.Max(U(34),(h-U(280))/7));
                 rail.SetBounds(0,0,side,h);
-                logo.SetBounds(U(15),U(11),U(44),U(44));
-                brand.SetBounds(U(70),U(7),side-U(72),U(30));
-                version.SetBounds(U(71),U(34),side-U(73),U(22));
+                bool narrow=side<U(230);
+                int mark=U(narrow?38:42),label=U(narrow?62:71);
+                logo.SetBounds(U(narrow?14:17),U(34)-mark/2,mark,mark);
+                brand.Font=Face(narrow?18:20,FontStyle.Bold);
+                brand.SetBounds(label,U(8),side-label-U(5),U(29));
+                version.SetBounds(label+U(1),U(35),side-label-U(6),U(20));
                 int[] order={0,1,2,4,3};
                 for(int i=0;i<order.Length;i++) nav[order[i]].SetBounds(0,U(68)+i*line,side,line);
                 nav[5].SetBounds(0,h-line,side/2,line);

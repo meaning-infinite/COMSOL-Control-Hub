@@ -6,9 +6,9 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Reflection;
 
-[assembly: AssemblyTitle("COMSOL 控制中台")]
-[assembly: AssemblyProduct("COMSOL Control Hub")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyTitle("COMSOL Hub")]
+[assembly: AssemblyProduct("COMSOL Hub")]
+[assembly: AssemblyVersion("1.1.0.0")]
 internal static class HubLauncher {
     [STAThread]
     static int Main() {
@@ -36,7 +36,7 @@ internal static class HubLauncher {
             }
             return 0;
         } catch(Exception ex) {
-            MessageBox.Show(ex.Message,"COMSOL 控制中台",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message,"COMSOL Hub",MessageBoxButtons.OK,MessageBoxIcon.Error);
             return 1;
         }
     }

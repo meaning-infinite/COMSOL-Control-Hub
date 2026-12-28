@@ -29,7 +29,7 @@ namespace ComsolCli
             readonly StudioPanel devicesPage=new StudioPanel { BackColor=Paper };
             readonly HostPicker directory=new HostPicker(false);
             readonly StudioPanel inspector=new StudioPanel {BackColor=Snow};
-            readonly ListBox actions=new ListBox { IntegralHeight=false, BorderStyle=BorderStyle.None,
+            readonly ListBox actions=new SmoothBox { IntegralHeight=false, BorderStyle=BorderStyle.None,
                 DrawMode=DrawMode.OwnerDrawFixed, HorizontalScrollbar=true };
             readonly TextBox note=new TextBox { Multiline=true, ReadOnly=true, BorderStyle=BorderStyle.None,
                 ScrollBars=ScrollBars.Vertical, BackColor=Paper, ForeColor=Slate };
@@ -47,7 +47,7 @@ namespace ComsolCli
             readonly Label pairStatus=Caption("",Ocean);
             readonly Label[] pairLabels={
                 Caption("添加设备",Navy),Caption("0   连接准备",Ocean),
-                Caption("两端安装 COMSOL 和控制中台，接入同一局域网。",Navy),
+                Caption("两端安装 COMSOL 和 COMSOL Hub，接入同一局域网。",Navy),
                 Caption("1   在控制端生成邀请",Ocean),Caption("选择局域网网关，将复制的邀请私下发给计算端。",Navy),
                 Caption("2   在计算端接受邀请",Ocean),Caption("复制收到的邀请，在本机粘贴并授权。",Navy),
                 Caption("3   两端分别核对权限",Ocean),Caption("请仅连接可信设备。新配对默认开放全部权限，包括 Agent、远程更新和人工磁盘访问。配对后可按需关闭。",Navy),

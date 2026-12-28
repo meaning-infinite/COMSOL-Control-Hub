@@ -52,6 +52,7 @@ namespace ComsolCli
                 public MeterSample Cpu;
             }
             readonly List<Row> rows=new List<Row>();
+            readonly WheelMotion motion;
             readonly VScrollBar bar=new VScrollBar {Dock=DockStyle.Right,SmallChange=1};
             readonly ToolTip tip=new ToolTip {InitialDelay=680,ReshowDelay=560,AutoPopDelay=9000};
             readonly bool compact;
@@ -71,15 +72,18 @@ namespace ComsolCli
                 BackColor=compact?Navy:Snow;
                 DoubleBuffered=ResizeRedraw=true;
                 Cursor=Cursors.Hand;
+                motion=new WheelMotion(this,delegate(int delta){return WheelMotion.Shift(bar,delta);});
+                bar.Scroll+=delegate {motion.Stop();};
                 Controls.Add(bar);
                 bar.ValueChanged+=delegate { hot=-1; Invalidate(); };
             }
             protected override void Dispose(bool disposing) { if(disposing) tip.Dispose(); base.Dispose(disposing); }
-            void ScrollTo(int value) { bar.Value=Math.Max(0,Math.Min(value,Count-Capacity)); }
+            void ScrollTo(int value) { motion.Stop();bar.Value=Math.Max(0,Math.Min(value,(Count-Capacity)*RowHeight)); }
             public void Arrange() {
                 bar.Visible=!compact && Count>Capacity;
-                bar.Maximum=Math.Max(0,Count-1); bar.LargeChange=Capacity;
-                ScrollTo(bar.Value);
+                bar.Maximum=Math.Max(0,Count*RowHeight-1);
+                bar.LargeChange=Capacity*RowHeight;bar.SmallChange=RowHeight;
+                bar.Value=Math.Min(bar.Value,Math.Max(0,(Count-Capacity)*RowHeight));
             }
             public void Bind(Terminal ui) {
                 var key=new StringBuilder();
@@ -102,17 +106,19 @@ namespace ComsolCli
                 Arrange();
                 if(focused!=next) {
                     int index=rows.FindIndex(r=>r.Device.Id==next);
-                    if(index<bar.Value || index>=bar.Value+Capacity) ScrollTo(index-Capacity+1);
+                    if(index*RowHeight<bar.Value || (index+1)*RowHeight>bar.Value+Capacity*RowHeight)
+                        ScrollTo((index-Capacity+1)*RowHeight);
                 }
                 focused=next;
                 if(hot>=0) UpdateTip(hot);
                 Invalidate();
             }
-            int Hit(int y) {return y<0 || y>=Capacity*RowHeight?-1:bar.Value+y/RowHeight;}
+            int Hit(int y) {return y<0 || y>=Capacity*RowHeight?-1:(bar.Value+y)/RowHeight;}
             bool dragging;
             int Track {get{return compact && Count>Capacity?Math.Max(9,Meta.Height*2/3):0;}}
-            void Scrub(int y) { ScrollTo((int)Math.Round((double)y*Count/Height-Capacity/2.0)); }
+            void Scrub(int y) { ScrollTo((int)Math.Round(((double)y*Count/Height-Capacity/2.0)*RowHeight)); }
             protected override void OnMouseDown(MouseEventArgs e) {
+                motion.Stop();
                 if(!compact && e.Button==MouseButtons.Left && Reorder!=null) {
                     int index=Hit(e.Y);
                     if(index>=0 && index<rows.Count) {
@@ -137,11 +143,11 @@ namespace ComsolCli
                 if(drop>=0 || dragging || e.X>=Width-Track || e.Button!=MouseButtons.Left || i<0 || i>=Count) return;
                 Choose(i<rows.Count?rows[i].Device.Id:null);
             }
-            protected override void OnMouseWheel(MouseEventArgs e) { ScrollTo(bar.Value+(e.Delta<0?1:-1)); }
+            protected override void OnMouseWheel(MouseEventArgs e) { motion.Add(-e.Delta*RowHeight/120d); }
             protected override void OnMouseMove(MouseEventArgs e) {
                 if(pressed!=null && (drop>=0 || Math.Abs(e.Y-origin)>SystemInformation.DragSize.Height)) {
-                    if(e.Y<6) ScrollTo(bar.Value-1);
-                    if(e.Y>Height-6) ScrollTo(bar.Value+1);
+                    if(e.Y<6) ScrollTo(bar.Value-RowHeight);
+                    if(e.Y>Height-6) ScrollTo(bar.Value+RowHeight);
                     drop=Hit(Math.Max(0,Math.Min(e.Y,Capacity*RowHeight-1)));
                     tip.Hide(this); Invalidate(); return;
                 }
@@ -168,13 +174,14 @@ namespace ComsolCli
                 int width=Width-(bar.Visible?bar.Width:Track);
                 if(width<40 || Heading==null) return;
                 if(Track>0) {
-                    int pos=bar.Value*Height/Count;
+                    int pos=(int)((double)bar.Value*Height/(Count*RowHeight));
                     using(var thumb=new SolidBrush(Color.FromArgb(117,151,182)))
                         g.FillRectangle(thumb,Width-Track/2-2,pos,4,Height*Capacity/Count);
                 }
                 g.SmoothingMode=SmoothingMode.AntiAlias;
-                for(int i=bar.Value;i<Math.Min(Count,bar.Value+Capacity);i++) {
-                    int y=(i-bar.Value)*RowHeight,x=compact?2:6,w=width-2*x,h=RowHeight-5;
+                g.IntersectClip(new Rectangle(0,0,width,Capacity*RowHeight));
+                for(int i=bar.Value/RowHeight;i<Count && i*RowHeight<bar.Value+Capacity*RowHeight;i++) {
+                    int y=i*RowHeight-bar.Value,x=compact?2:6,w=width-2*x,h=RowHeight-5;
                     if(i==rows.Count) {
                         using(var p=new Pen(hot==i?Snow:Color.FromArgb(120,157,191),1.5f)) {
                             p.DashStyle=DashStyle.Dash; g.DrawRectangle(p,x+2,y+2,w-5,h-5);
