@@ -44,12 +44,18 @@ function Release-TerminalInstall($state) {
 # Freeze new transactions on every link or unwind all reservations. The network
 # threads continue polling. Existing job controllers run from their own cache.
 function Lock-TerminalInstall($state) {
-    if ($state.Agent.Waiting) { return $false }
+    $state.BlockReason=''
+    $state.Retryable=$false
+    if ($state.Agent.Waiting) { $state.BlockReason='Agent 请求尚未完成'; return $false }
     $locked=$false
     try {
         foreach ($device in $state.Devices.Values) {
             if ($device.Id -eq 'local') { continue }
-            if (!$device.Link.TryReserveUpdate()) { return $false }
+            if (!$device.Link.TryReserveUpdate()) {
+                $state.BlockReason=($device.Name+' · '+$device.Link.UpdateBlockReason).Trim(' ','·')
+                $state.Retryable=[bool]$device.Link.UpdateRetryable
+                return $false
+            }
             $state.Reserved+=$device.Link
         }
         if ($state.Folder) {
@@ -58,6 +64,7 @@ function Lock-TerminalInstall($state) {
         $locked=$true
         return $true
     } catch [IO.IOException] {
+        $state.BlockReason='无法取得安装锁，请检查其他窗口的更新及目录写入权限'
         return $false
     } finally {
         if (!$locked) { Release-TerminalInstall $state }
@@ -65,7 +72,8 @@ function Lock-TerminalInstall($state) {
 }
 
 function Start-IdleInstall($state,$ui) {
-    if (!$ui.CanInstall() -or !(Lock-TerminalInstall $state)) { return $false }
+    if (!$ui.CanInstall()) { $state.BlockReason='请完成当前操作并清空待提交的选择'; return $false }
+    if (!(Lock-TerminalInstall $state)) { return $false }
     if (!$ui.ReserveInstall()) { Release-TerminalInstall $state; return $false }
     Start-TerminalUpdate $state $ui -Install -Reserved
     return $true
@@ -90,9 +98,9 @@ function Step-RequestedUpdate($state,$ui) {
         return
     }
     if (!(Start-IdleInstall $state $ui)) {
-        if ($state.PublicStatus -ne '等待空闲') {
+        if ($state.PublicStatus -ne '等待空闲' -or $state.Message -ne ('等待空闲 · '+$state.BlockReason)) {
             $state.PublicStatus='等待空闲'
-            $state.Message='等待操作完成后更新，按 F6 可撤销授权'
+            $state.Message='等待空闲 · '+$state.BlockReason
             Show-TerminalUpdate $state $ui
         }
         return
@@ -104,8 +112,17 @@ function Start-TerminalUpdate($state, $ui, [switch]$Manual, [switch]$Install, [s
     if ($state.Worker) { return }
     $prefs = $state.Prefs
     $state.Next = [datetime]::UtcNow.AddMinutes(15)
-    if ($Install -and !$Reserved -and !(Lock-TerminalInstall $state)) {
-        throw '有设备正在传输、确认请求或安装更新，请稍后重试。'
+    if ($Install -and !$Reserved) {
+        # A directory response can overlap the click. Retry only the network
+        # thread's short reservation, never a confirmation or another installer.
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        while (!(Lock-TerminalInstall $state)) {
+            if (!$state.Retryable -or $clock.ElapsedMilliseconds -ge 400) {
+                Show-TerminalUpdate $state $ui
+                throw ('暂不能更新 · '+$state.BlockReason)
+            }
+            Start-Sleep -Milliseconds 40
+        }
     }
     $worker=$null
     try {

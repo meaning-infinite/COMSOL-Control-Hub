@@ -80,12 +80,28 @@ Wait-Folder
 $directory=(Field 'local').Items | Where-Object Text -eq 'driver'
 $directory.Selected=$true
 if(!(Field 'send').Enabled){throw 'folder selection'}
-$page.GetType().GetMethod('QueueFile',$flags).Invoke($page,@($directory.PSObject.BaseObject))
+$activeField=$page.GetType().GetField('active',$flags)
+$activeField.SetValue($page,$left)
+Invoke-Shortcut 'Control,C'
+$activeField.SetValue($page,$right)
+(Field 'selection').Paused=$true
+Invoke-Shortcut 'Control,V'
+(Field 'selection').Paused=$false
 $queued=(Field 'history').Items[0].Tag
 if($queued.Command.Policy -ne 'folder' -or $queued.Command.Name -ne $driver){throw 'folder queue'}
 $remove=$page.GetType().GetMethod('Remove',$flags)
 $remove.Invoke($page,[object[]]@($queued))
 $remove.Invoke($page,[object[]]@($queued))
+$activeField.SetValue($page,$left)
+Invoke-Shortcut 'Control,X'
+$activeField.SetValue($page,$right)
+(Field 'selection').Paused=$true
+Invoke-Shortcut 'Control,V'
+$queued=(Field 'history').Items[0].Tag
+if($queued.Command.Policy -ne 'cut' -or (Field 'clipboard').Count -ne 0){throw 'one-shot cut clipboard'}
+$remove.Invoke($page,[object[]]@($queued))
+$remove.Invoke($page,[object[]]@($queued))
+(Field 'selection').Paused=$false
 $left.Go($driver,0)
 Wait-Folder
 $right.Go('D:\missing',0)
@@ -108,8 +124,9 @@ if(!(Field 'send').Enabled){throw 'upload selection'}
 $cmd=$ui.Next(100)
 if($cmd.Kind -ne 'DiskPut' -or $cmd.JobDir -ne 'D:\' -or $cmd.Name -ne (Join-Path $driver 'StudioTransfer.cs')){throw 'upload'}
 $ui.Notify('')
-$ui.SetTransferState('legacy',7,'busy','sending',55,0,$false,'')
+$ui.SetTransferState('legacy',7,'busy','发送  示例.mph  ·  55 MB / 100 MB  ·  12.34 MB/s  ·  剩余 4 s',55,0,$false,'',12340000)
 $page.Sync()
+if((Field 'rate').Text -ne ((12.34).ToString('0.00')+' MB/s')){throw 'rate'}
 if(!(Field 'progress').Parent -or (Field 'progress').Value -ne 55){throw 'progress'}
 (Field 'results').Items[0].Selected=$true
 (Field 'pause').PerformClick()
@@ -205,10 +222,14 @@ if($lines -ge 1 -and $lines -le 6) {
         $wheel.Invoke($list,[object[]]@($message))
     }
     $step=$list.GetType().GetMethod('Step',$flags)
-    1..6 | ForEach-Object { $step.Invoke($list,@()) }
+    $step.Invoke($list,@())
+    if ($list.Top -ge 0 -or -$list.Top -ge $list.GetItemRect(0).Height) {throw 'wheel did not move a fraction of a row'}
+    1..25 | ForEach-Object { $step.Invoke($list,@()) }
     if ($list.TopItem.Index -ne $lines) { throw "wheel moved $($list.TopItem.Index) instead of $lines" }
     'PASS high-resolution wheel deltas use the system line count'
 }
+if($list.ContextMenuStrip.Items.Count -ne 6){throw 'file menu'}
+if((Field 'results').ContextMenuStrip.Items.Count -ne 6){throw 'peer menu'}
 'STUDIO TRANSFER PASS'
 } finally {
     if($page){$page.Dispose()}

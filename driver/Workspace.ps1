@@ -175,7 +175,7 @@ function Publish-Workspace($link,$state,$ui) {
     $cpu=$ui.ReadLocalSample([ref]$ageMs)
     if (!$cpu) { $cpu=[ComsolCli.CpuGroups]::Topology() }
     $groups=@(foreach ($g in $cpu) { @{Id=[int]$g.Id; Count=$g.Count; Idle=$g.Idle} })
-    $view=@{Protocol=28; FileTransfer=2; FolderTransfer=1; DiskMask=[int]$link.DiskMask; CpuAgeMs=$ageMs; AllowUpload=$link.Allows(2,$false); AgentMask=$link.AgentMask; RemoteMask=$link.RemoteMask; Groups=$groups; Models=$models; Recipes=$recipes; Jobs=$rows; Tick=[datetime]::UtcNow.Ticks}
+    $view=@{Protocol=28; FileTransfer=2; FolderTransfer=1; DiskEdit=[int]$link.DiskEdit; DiskMask=[int]$link.DiskMask; CpuAgeMs=$ageMs; AllowUpload=$link.Allows(2,$false); AgentMask=$link.AgentMask; RemoteMask=$link.RemoteMask; Groups=$groups; Models=$models; Recipes=$recipes; Jobs=$rows; Tick=[datetime]::UtcNow.Ticks}
     # Only size and UTC ticks leave the device. Keep the names array for older clients.
     $view.RecipeInfo=@(foreach ($entry in $entries) { Get-WorkspaceFileInfo $entry.Path })
     $view.TotalSubmitted=$state.TotalSubmitted
@@ -465,11 +465,23 @@ function Invoke-WorkspaceClient($link,$state,$cmd,$ui,$catalog) {
             $q.RemotePath=[string]$cmd.JobDir
             $q.Action=@{DiskList=7;DiskPut=8;DiskGet=9}[$cmd.Kind]
             if (!($state.Frame.DiskMask -band (1 -shl ($q.Action-7)))) {throw '计算端未授权人工文件访问'}
-            if ($q.Action -in 8,9 -and $cmd.Policy -eq 'folder') {
+            if ($q.Action -in 8,9 -and $cmd.Policy -in 'folder','cut') {
+                if ($cmd.Policy -eq 'cut') {
+                    if (!$state.Frame.DiskEdit) {throw '跨设备剪切需要两端升级至 v4.7.0'}
+                    if ($q.Action -eq 9 -and $state.Frame.DiskEdit -ne 2) {throw '请先在计算端开启人工文件整理'}
+                    $q.MoveAfter=$true
+                }
                 if ($state.Frame.FolderTransfer -ne 1) {throw '文件夹传输需要两端都更新至 v4.6.0 或更高版本'}
                 $q.FolderTransfer=$true
             }
-            if ($q.Action -eq 8) {$q.LocalFile=$cmd.Name}
+            if ($q.Action -eq 8) {
+                $q.LocalFile=$cmd.Name
+                if ($cmd.Policy -in 'mkdir','rename','copy','move') {
+                    if (!$state.Frame.DiskEdit) {throw '请更新计算端至 v4.7.0 或更高版本'}
+                    if ($cmd.Policy -in 'rename','move' -and $state.Frame.DiskEdit -ne 2) {throw '请在计算端的设备管理中开启人工文件整理'}
+                    $q.Edit=$cmd.Policy
+                } elseif ($cmd.Policy -and $cmd.Policy -notin 'folder','cut') {throw '未知的文件操作'}
+            }
             if ($q.Action -eq 9) {$q.LocalFolder=$cmd.Name}
         }
         'SendFile' {

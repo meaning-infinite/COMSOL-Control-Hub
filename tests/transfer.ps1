@@ -33,6 +33,11 @@ namespace ComsolCli {
         public static void SetPeerMask(TerminalLink link,int peer,int agent){
             lock(link.gate){link.peerMask=peer;link.agentMask=agent;}
         }
+        public static void ToggleMoveFixture(TerminalLink link){
+            lock(link.gate){
+                link.Permissions();link.ChangePermission(link.choices.Length-3);link.Home();
+            }
+        }
         public static void ToggleDiskFixture(TerminalLink link){
             lock(link.gate){
                 link.Permissions();link.ChangePermission(link.choices.Length-2);link.Home();
@@ -338,11 +343,15 @@ try {
     finally { $cleanup.Dispose() }
     $oldFolder=[ComsolCli.WorkspaceRequest]@{Action=8;FolderTransfer=$true;RemotePath=$compute;LocalFile=$control}
     Assert (!$a.Queue($oldFolder)) 'old peer never receives a folder opcode'
-    $b.Publish('{"DiskMask":7,"FolderTransfer":1}')
+    $edit=[ComsolCli.WorkspaceRequest]@{Action=8;Edit='mkdir';RemotePath=$compute;LocalFile='test'}
+    Assert (!$a.Queue($edit)) 'old peers never receive edit frames'
+    $b.Publish('{"DiskMask":7,"FolderTransfer":1,"DiskEdit":2}')
     for ($i=0;$i -lt 200;$i++) {
         if ($a.Snapshot() -like '*FolderTransfer*') {break}
         Start-Sleep -Milliseconds 20
     }
+    $edit.Agent=$true
+    Assert (!$a.Queue($edit)) 'Agent cannot edit disks'
     $oldFolder.Agent=$true
     Assert (!$a.Queue($oldFolder)) 'folder transfers are unavailable to Agent'
     foreach($action in 7,8,9){
@@ -384,6 +393,35 @@ try {
     Assert ((Invoke-FolderFixture DiskPut (Join-Path $tree '子目录\空目录') $folder).Accepted -and
         [IO.Directory]::Exists((Join-Path $folder '空目录'))) 'empty root folder'
     Assert (!(Invoke-FolderFixture DiskGet $control $dst).Accepted) 'wrong source kind rejected'
+    function Invoke-EditFixture($action,$path,$value) {
+        $cmd=@{Kind='DiskPut';Name=$value;JobDir=$path;Policy=$action}
+        Invoke-WorkspaceClient $a @{Frame=@{Protocol=28;DiskMask=7;RemoteMask=7;DiskEdit=2}} $cmd @{Remote=$true} $null
+        Finish-Request $a
+    }
+    $dest=Join-Path $folder '整理'
+    Assert ((Invoke-EditFixture mkdir $folder '整理').Accepted -and (Test-Path -LiteralPath $dest)) 'create directory'
+    Assert (!(Invoke-EditFixture mkdir $folder '..\out').Accepted) 'reject nested name'
+    Assert (!(Invoke-EditFixture rename $dst 'new').Accepted) 'legacy read/add permission cannot rename'
+    [ComsolCli.TerminalLink]::ToggleMoveFixture($b)
+    Assert ((Invoke-EditFixture copy $remoteTree $dest).Accepted -and (Test-Path -LiteralPath (Join-Path $dest '实验 01\子目录\空目录'))) 'copy remote tree'
+    Assert (!(Invoke-EditFixture move $folder $dest).Accepted) 'prevent recursive move'
+    Assert ((Invoke-EditFixture rename $dest '已整理').Accepted) 'rename directory'
+    $new=Join-Path $folder '已整理'
+    Assert ((Invoke-EditFixture move $copy $new).Accepted -and !(Test-Path -LiteralPath $copy)) 'move to sibling'
+    function Invoke-CutFixture($kind,$source,$target){
+        $cmd=@{Kind=$kind;Name=$source;JobDir=$target;Policy='cut'}
+        Invoke-WorkspaceClient $a @{Frame=@{Protocol=28;DiskMask=7;DiskEdit=2;FolderTransfer=1}} $cmd @{Remote=$true} $null
+        Finish-Request $a
+    }
+    $original=Join-Path $tree '空文件.txt'
+    Assert (!(Invoke-CutFixture DiskPut $original $dst).Accepted -and (Test-Path -LiteralPath $original)) 'invalid target keeps source'
+    Assert ((Invoke-CutFixture DiskPut $original $folder).Accepted -and !(Test-Path -LiteralPath $original) -and
+        (Test-Path -LiteralPath (Join-Path $tree '.hub-recovery\空文件.txt'))) 'cut to worker after receipt'
+    Assert ((Invoke-CutFixture DiskGet $control $new).Accepted -and !(Test-Path -LiteralPath $new) -and
+        (Test-Path -LiteralPath (Join-Path $control '已整理\实验 01\子目录\空目录'))) 'cut tree to controller after receipt'
+    $localEdit=[Delegate]::CreateDelegate([Func[string,string,string,string]],[ComsolCli.TerminalLink].GetMethod('EditLocal'))
+    Assert ($localEdit.Invoke('copy',$dst,$folder) -eq $copy) 'local copy uses free name'
+    Assert (!(Invoke-EditFixture rename $copy $name).Accepted -and [IO.File]::ReadAllText($dst) -eq 'original') 'rename never overwrites'
     foreach($bad in '\\host\share','C:relative','\\?\C:\',($folder+'\..'),($dst+':ads'),($folder+'\NUL.txt')){
         Assert (!(Invoke-DiskFixture 7 $bad).Accepted) 'reject network, device or ambiguous path'
     }

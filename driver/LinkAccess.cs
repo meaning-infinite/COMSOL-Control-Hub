@@ -97,7 +97,8 @@ namespace ComsolCli {
             throw new InvalidDataException();
         }
         int agentMask, peerMask=7;
-        bool shareWindow=true, manualDisk;
+        bool shareWindow=true, manualDisk, manualMove;
+        public int DiskEdit {get{lock(gate)return DiskMask==0?0:manualMove?2:1;}}
         public int DiskMask {get{lock(gate)return paired&&!personal&&manualDisk&&(peerMask&Inspect)!=0?peerMask:0;}}
         public bool UnscopedJobs {get{return modelScope==""&&resultScope==""&&Allows(0,false);}}
         public bool ShareWindow {get{return shareWindow&&modelScope==""&&resultScope==""&&Allows(0,false);}}
@@ -148,7 +149,7 @@ namespace ComsolCli {
             if(profile==null||paired&&workspace.Length==0)return;
             lock(gate){
                 if(permitKey==Identity)return;
-                permitKey=Identity;manualDisk=false;agentMask=0;peerMask=7;shareWindow=true;permittedOutput=modelScope=resultScope="";
+                permitKey=Identity;manualDisk=manualMove=false;agentMask=0;peerMask=7;shareWindow=true;permittedOutput=modelScope=resultScope="";
                 if(!File.Exists(PolicyFile))return;
                 try{
                     byte[] data=ProtectedData.Unprotect(File.ReadAllBytes(PolicyFile),Purpose,DataProtectionScope.CurrentUser);
@@ -158,6 +159,7 @@ namespace ComsolCli {
                         if(r.BaseStream.Position<r.BaseStream.Length){modelScope=r.ReadString();resultScope=r.ReadString();}
                         if(r.BaseStream.Position<r.BaseStream.Length)shareWindow=r.ReadBoolean();
                         if(r.BaseStream.Position<r.BaseStream.Length)manualDisk=r.ReadBoolean();
+                        if(r.BaseStream.Position<r.BaseStream.Length)manualMove=r.ReadBoolean();
                     }
                 }catch(Exception){agentMask=peerMask=0;permittedOutput=""; }
             }
@@ -179,7 +181,7 @@ namespace ComsolCli {
                 using(var data=new MemoryStream())
                 using(var w=new BinaryWriter(data)){
                     w.Write(Identity);w.Write(agentMask);w.Write(peerMask);w.Write(permittedOutput);w.Write(modelScope);w.Write(resultScope);w.Write(shareWindow);
-                    w.Write(manualDisk);
+                    w.Write(manualDisk);w.Write(manualMove);
                     File.WriteAllBytes(tmp,ProtectedData.Protect(data.ToArray(),Purpose,DataProtectionScope.CurrentUser));
                 }
                 ReplacePreference(tmp,PolicyFile);
@@ -240,6 +242,7 @@ namespace ComsolCli {
             if(worker)entries.Add("同步本窗口作业进度    "+Flag(ShareWindow));
             if(!worker)entries.Add("Agent    读取结果表格    "+Flag((agentMask&ReadResult)!=0));
             if(CanGrantUpdate)entries.Add("Agent    "+(worker?"允许对方更新本机中台":"更新此计算端中台")+"    "+Flag((agentMask&UpdateHub)!=0));
+            if(worker)entries.Add("人工文件整理 · 允许重命名与移动    "+Flag(manualMove));
             if(worker)entries.Add("人工文件访问 · 全部本地盘浏览、读取及新增    "+Flag(manualDisk));
             if(!worker&&!String.IsNullOrEmpty(McpEntry))entries.Add("复制 MCP 启动命令");
             entries.Add("返回");
@@ -254,8 +257,11 @@ namespace ComsolCli {
         void ChangePermission(int index){
             int offset=paired&&!personal?6:0;
             if(index==choices.Length-1){Home();return;}
+            if(offset>0&&index==choices.Length-3){
+                manualMove=!manualMove;SavePermissions();Permissions();return;
+            }
             if(offset>0&&index==choices.Length-2){
-                manualDisk=!manualDisk;SavePermissions();Permissions();return;
+                manualDisk=!manualDisk;if(!manualDisk)manualMove=false;SavePermissions();Permissions();return;
             }
             if(offset>0&&index==9){
                 if(modelScope!=""||resultScope!=""||!Allows(0,false)){

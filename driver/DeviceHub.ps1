@@ -269,7 +269,7 @@ function Sync-HubDisplay($hub,$ui) {
               elseif ($frame.Protocol -ge 28) { [int]$frame.RemoteMask } else { 7 }
         if ($ui.PSObject.Methods['SetDiskAccess']) { $ui.SetDiskAccess($active.Id,($mask -band [int]$frame.DiskMask)) }
         $ui.SetTransferState($active.Id,$mask,$active.Screen.Stage,$active.Screen.Note,[int]$active.Screen.Percent,
-            [long]$active.State.TransferSequence,[bool]$active.State.TransferSuccess,[string]$active.State.TransferResult)
+            [long]$active.State.TransferSequence,[bool]$active.State.TransferSuccess,[string]$active.State.TransferResult,[double]$active.Screen.BytesPerSecond)
     }
 }
 
@@ -314,9 +314,9 @@ function Invoke-HubCommand($hub,$cmd,$ui,$catalog) {
             $ids.Remove($device.Id)
             $ids.Insert($to,$device.Id)
             Write-TerminalJson (Join-Path $hub.Folder 'device-order.json') @{Ids=$ids.ToArray()}
-            $ordered=[ordered]@{}
-            foreach ($id in $ids) { $ordered[$id]=$hub.Devices[$id] }
-            $hub.Devices=$ordered
+            # The updater shares this dictionary for the lifetime of the hub.
+            $hub.Devices.Remove($device.Id)
+            $hub.Devices.Insert($to,$device.Id,$device)
             $hub.Dirty=$true
         }
         'DeleteDevice' {

@@ -367,6 +367,9 @@ function Start-Terminal {
         } catch { $ui.Notify($_.Exception.Message) }
         try {
             $hub=New-DeviceHub $Models $session.Folder $session.Hub
+            if ($ui.PSObject.Properties['EditLocal']) {
+                $ui.EditLocal=[Delegate]::CreateDelegate([Func[string,string,string,string]],[ComsolCli.TerminalLink].GetMethod('EditLocal'))
+            }
             $hub.Updater=$updates
             $updates.Devices=$hub.Devices
             Sync-HubDisplay $hub $ui

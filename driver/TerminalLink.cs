@@ -19,6 +19,7 @@ namespace ComsolCli {
         public string Status, Note, Stage;
         public string[] Choices, Items;
         public int Percent;
+        public double BytesPerSecond;
         public bool Active;
     }
 
@@ -33,13 +34,26 @@ namespace ComsolCli {
         volatile bool stopped, leaving;
         bool updateReserved,serving;
         // Admission, not the socket, is paused. Heartbeats and reconnection stay live.
+        public bool UpdateRetryable {get;private set;}
+        public string UpdateBlockReason {get;private set;}
+        string InstallConflict(){
+            if(updateReserved)return "已有更新正在进行";
+            if(stopped && (thread==null||!thread.IsAlive) && request==null && incoming==null && finished==null)return "";
+            if(serving)return "正在响应对端请求";
+            if(request!=null||incoming!=null||finished!=null||!String.IsNullOrEmpty(source))return "文件或作业请求尚未完成";
+            if(stopped)return "连接正在关闭";
+            switch(stage){
+                case "busy":case "closing":return "正在传输或切换连接";
+                case "review":case "receive":return "等待确认文件";
+                case "invite":case "grant":case "forget":return "请先完成或取消配对操作";
+            }
+            return "";
+        }
         public bool TryReserveUpdate(){
             lock(gate){
-                if(stopped||updateReserved||serving||request!=null||incoming!=null||finished!=null||source!="")return false;
-                switch(stage){
-                    case "busy":case "closing":case "review":case "receive":
-                    case "invite":case "grant":case "forget":return false;
-                }
+                UpdateRetryable=serving&&!updateReserved;
+                UpdateBlockReason=InstallConflict();
+                if(UpdateBlockReason.Length!=0)return false;
                 updateReserved=true;
                 return true;
             }
@@ -73,6 +87,7 @@ namespace ComsolCli {
         string invitation="", copied="", stage="", answer="", source="", destination="";
         string[] choices=new string[0], items=new string[0];
         string status="", note="";
+        double bytesPerSecond;
         int revision, percent=-1, focus=-1;
         public TerminalLink(string models) {
             folder=models;
@@ -93,13 +108,13 @@ namespace ComsolCli {
                 if(mode=="ready"||mode=="saved"||mode=="error")backgroundWait=null;
                 stage=mode;status=title;note=detail;choices=options;focus=-1;
                 if(mode!="review"&&mode!="receive") items=new string[0];
-                percent=-1;revision++;
+                percent=-1;bytesPerSecond=0;revision++;
             }
         }
         public LinkScreen Read(int old) {
             lock(gate) {
                 if(old==revision)return null;
-                return new LinkScreen{Stage=stage,Revision=revision,Focus=focus,Status=status,Note=note,Choices=choices,Items=items,Percent=percent,
+                return new LinkScreen{Stage=stage,Revision=revision,Focus=focus,Status=status,Note=note,Choices=choices,Items=items,Percent=percent,BytesPerSecond=bytesPerSecond,
                     Active=thread!=null&&stage!="error"&&stage!="closed"&&stage!="saved"&&stage!="forget"};
             }
         }

@@ -144,7 +144,9 @@ try {
     $null=$y.State.Session.Dirs.Add('jobY')
     $tracked=Get-HubTrackedJobs $hub $session
     Assert-Hub ($tracked.Dirs.Count -eq 2 -and $tracked.Owners['jobY'] -eq '控制台乙' -and !$session.Dirs.Count) 'host progress labels do not become mirrored window jobs'
+    $updateView=$hub.Devices
     Invoke-HubCommand $hub @{Kind='Reorder';DeviceId=$a.Id;Name='local'} $ui $catalog
+    Assert-Hub ([object]::ReferenceEquals($updateView,$hub.Devices)) 'reorder keeps updater in sync with future additions and removals'
     Assert-Hub (@($hub.Devices.Keys)[0] -eq $a.Id -and $ui.ActiveDeviceId -eq $a.Id) 'order follows identity'
     $ui.GetType().GetMethod('OpenDevices',[Reflection.BindingFlags]'NonPublic,Instance').Invoke($ui,@($b.Id))
     Invoke-HubCommand $hub @{Kind='DeleteDevice';DeviceId=$b.Id} $ui $catalog

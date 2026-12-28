@@ -165,6 +165,7 @@ try {
         [ComsolCli.DiskItem]@{Name='models';Directory=$true}
         [ComsolCli.DiskItem]@{Name='output';Directory=$true}
         [ComsolCli.DiskItem]@{Name='recipes';Directory=$true}
+        [ComsolCli.DiskItem]@{Name='波导模型.mph';Size=182657200;UtcTicks=([datetime]'2026-12-20').Ticks}
         [ComsolCli.DiskItem]@{Name='光谱数据.csv';Size=365647;UtcTicks=([datetime]'2026-12-20').Ticks}
     ),'')
     $page.Sync()
@@ -176,7 +177,7 @@ try {
     $page.GetType().GetField('send',$flags).GetValue($page).PerformClick()
     $null=$ui.Next(0)
     $ui.Notify('')
-    $ui.SetTransferState('lab1',7,'busy','',56,0,$false,'')
+    $ui.SetTransferState('lab1',7,'busy','发送  ·  56 MB / 100 MB  ·  15.28 MB/s  ·  剩余 3 s',56,0,$false,'',15280000)
     $page.Sync()
     Save-DesktopFrame files
     $page.GetType().GetField('expand',$flags).GetValue($page).PerformClick()

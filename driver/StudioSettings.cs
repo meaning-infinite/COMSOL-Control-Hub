@@ -109,8 +109,8 @@ namespace ComsolCli
                 list.VisibleChanged+=delegate {fit();};
                 list.ShowGroups=false;
                 foreach(string pair in new[]{
-                        "#导航与窗口","Ctrl + /    ·    F1|查看快捷键","Ctrl + ,    ·    F2|设置","N    /    P    /    G|工作区及刷新   /   作业进度   /   模型归档",
-                        "F11|最大化或还原","Ctrl + D|设备管理","#文件传输","Ctrl + T / Ctrl + W|传输页新建或关闭标签",
+                        "#导航与窗口","Ctrl + /    ·    F1|查看快捷键","Ctrl + ,|设置","N    /    P    /    G|工作区及刷新   /   作业进度   /   模型归档",
+                        "F11|最大化或还原","Ctrl + D|设备管理","#文件传输","Ctrl + C / X / V|复制、剪切、粘贴","F2 / Ctrl + Shift + N|重命名、新建文件夹","Ctrl + T / Ctrl + W|传输页新建或关闭标签",
                         "Ctrl + Tab|下一个标签","Ctrl + Shift + Tab|上一个标签","Alt + ← / → / ↑|后退、前进或上一级",
                         "Ctrl + L / Alt + D|编辑当前栏地址","Ctrl / Shift + 单击|切换单项或连续多选",
                         "#设备管理","F3|添加设备","F4|网络连接","F6|Agent 权限",

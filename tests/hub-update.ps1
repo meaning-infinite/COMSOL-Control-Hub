@@ -94,6 +94,12 @@ try {
     Sync-HubDisplay $workers $computeUi
     Assert-Update ($client.Info.Version -eq 'v1.0.0' -and $server.Info.Version -eq $current -and
         $clients.Devices.local.Info.Version -eq $current) 'device rows use the running version in each direction'
+    if (!$server.Link.TryReserveUpdate()) {throw 'lease fixture'}
+    try {
+        $blocked=''
+        try { Start-TerminalUpdate $updates $computeUi -Install } catch { $blocked=$_.Exception.Message }
+        Assert-Update ($blocked.Contains('已有更新') -and !$updates.Lease) 'manual install identifies actual conflict'
+    } finally { $server.Link.CancelUpdate() }
     # Failure before replacement must not leave a lease, a frozen UI or an offline peer.
     $updates.Candidate=@{Version='9.9.9';Offline=(Join-Path $box 'missing.zip')}
     Start-TerminalUpdate $updates $computeUi -Install
@@ -126,6 +132,10 @@ try {
     Assert-Update ($server.Link.TryReserveUpdate() -and $client.Link.Online -and !$updates.Install) 'busy peer defers installation without disconnecting or leaving earlier links locked'
     $server.Link.CancelUpdate()
     Wait-Pair { (Get-AgentDeviceSummary $client).update_status -eq '等待空闲' }
+    $other.Link.CancelUpdate()
+    $other.Link.Dispose()
+    $other.Link.WaitForClose()
+    Assert-Update ($other.Link.TryReserveUpdate()) 'terminated idle transport cannot permanently block an update'
     $other.Link.CancelUpdate()
     Wait-Pair { Step-TerminalUpdate $updates $computeUi; $updates.Restart }
     Assert-Update ($client.Link.Online -and (Get-FileHash -LiteralPath $cli).Hash -eq $expected) 'real offline install completes over an active link'

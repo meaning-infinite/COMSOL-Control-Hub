@@ -839,7 +839,9 @@ namespace ComsolCli
         }
         // Connected, idle devices may stay online until the updater restarts.
         // PowerShell additionally reserves every link before starting installation.
+        volatile bool localFileEdit=false;
         string InstallBlockReason() {
+            if(localFileEdit)return "正在整理本机文件，请稍后更新";
             if(installing) return "正在安装更新";
             if(restoringDevice || needsDeviceChoice) return "请先确认计算目标";
             if(checking) return "正在检查更新，请稍后重试";

@@ -215,6 +215,8 @@ namespace ComsolCli
                 inspector.Controls.AddRange(new Control[]{heading,subtitle,identity,options,pencil,note,actions,rename,confirmDevice,backDevice});
             }
             void DirectAction(string id,string stage,int mode,int index,string label) {
+                if(label.StartsWith("人工文件整理") && label.EndsWith("关") &&
+                    MessageBox.Show(this,"允许配对控制端在可访问的本地磁盘上重命名或移动文件和文件夹？仅对可信控制端开放。","允许人工整理文件",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                 if(label.StartsWith("人工文件访问") && label.EndsWith("关") &&
                     MessageBox.Show(this,"允许此配对控制端的人工操作浏览本机各磁盘？启用后，可按查看、提交和下载权限浏览、新增和读取文件。此权限独立于作业目录限制，不授予 Agent。","确认开放人工文件访问",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                 Modify(delegate {
@@ -268,7 +270,7 @@ namespace ComsolCli
                             string label=entries[i];
                             if(label=="返回" || label.StartsWith("手动发送范围") || label.Length==0) continue;
                             if(mode==3 && (label=="单独发送模型" || label=="发送结果文件夹" || label=="取消配对" || label.Contains("权限") || label=="网络线路" || label=="进入远程工作区")) continue;
-                            string title=mode==4 || mode==3?"网络连接":label.StartsWith("人工文件访问")?"人工文件传输":
+                            string title=mode==4 || mode==3?"网络连接":label.StartsWith("人工文件")?"人工文件传输":
                                 label.StartsWith("Agent") || label.Contains("MCP")?"Agent 权限":"作业权限";
                             if(title!=section) {
                                 section=title;
@@ -428,7 +430,7 @@ namespace ComsolCli
                     if(key!=Keys.Enter && key!=Keys.Escape) return base.ProcessCmdKey(ref msg,data);
                     Run((ConsoleKey)key); return true;
                 }
-                if((ctrl && key==Keys.Oemcomma) || key==Keys.F2) {
+                if((ctrl && key==Keys.Oemcomma) || (key==Keys.F2 && page!=transfers)) {
                     ShowSettings();
                     return true;
                 }
