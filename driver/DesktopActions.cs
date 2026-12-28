@@ -65,7 +65,8 @@ namespace ComsolCli
             }
             void BuildPairing() {
                 hostPair=Tool("生成并复制邀请",delegate {SendPair(ui.linkStage=="invite"?"pairCopy":"pairHost");},true);
-                joinPair=Tool("粘贴邀请并授权连接",delegate {SendPair("pairJoin");});
+                joinPair=Tool("粘贴并授权连接",delegate {SendPair("pairJoin");},true);
+                joinPair.AutoEllipsis=hostPair.AutoEllipsis=false;
                 cancelPair=Tool("返回设备管理",delegate {SendPair("pairCancel");});
                 gateway.FlatStyle=FlatStyle.Flat;
                 gateway.BackColor=Paper;
@@ -87,21 +88,47 @@ namespace ComsolCli
                 int w=pairing.ClientSize.Width-U(48);
                 if(w<U(240))return;
                 int x=U(24),y=pairing.AutoScrollPosition.Y+U(16);
-                int[] tops={0,55,85,140,170,272,302,402,437,521};
-                for(int i=0;i<pairLabels.Length;i++) {
-                    var label=pairLabels[i];
-                    label.Font=i==0?headingFont:i==1 || i==3 || i==5 || i==7?sectionFont:i==9?metaFont:bodyFont;
-                    label.AutoEllipsis=false;
-                    label.SetBounds(x,y+U(tops[i]),i==0?w-U(130):w,U(i==8?71:i==9?47:i==2 || i==4 || i==6?44:34));
-                }
-                int action=U(158);
-                if(gateway.ItemHeight!=U(30))gateway.ItemHeight=U(30);
-                gateway.SetBounds(x,y+U(215),w-action-U(14),U(36));
-                hostPair.SetBounds(x+w-action,y+U(214),action,U(38));
-                joinPair.SetBounds(x,y+U(346),U(187),U(38));
-                cancelPair.SetBounds(x+w-U(126),y,U(126),U(34));
-                pairStatus.Font=metaFont;
-                pairStatus.SetBounds(x+U(200),y+U(342),w-U(200),U(48));
+                hostPair.Font=joinPair.Font=bodyFont;
+                int action=Math.Max(U(162),TextRenderer.MeasureText("粘贴并授权连接",bodyFont).Width+U(32));
+                int buttonHeight=Math.Max(U(40),bodyFont.Height+U(16));
+                bool stack=w<action+U(205);
+                int right=x+w-action;
+                cancelPair.SetBounds(x+w-U(112),y,U(112),U(34));
+                pairing.SuspendLayout();
+                try {
+                    for(int i=0;i<pairLabels.Length;i++) {
+                        var label=pairLabels[i];
+                        label.Font=i==0?headingFont:i==1 || i==3 || i==5 || i==7?sectionFont:i==9?metaFont:bodyFont;
+                        label.AutoEllipsis=false;
+                        int width=i==0?w-U(120):w;
+                        int lines=TextRenderer.MeasureText(label.Text,label.Font,new Size(width-U(8),0),
+                            TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height;
+                        int height=Math.Max(i==0?U(36):U(28),lines+U(8));
+                        label.SetBounds(x,y,width,height);
+                        y+=height;
+                        if(i==4 || i==6) {
+                            y+=U(7);
+                            if(i==4) {
+                                if(gateway.ItemHeight!=U(30))gateway.ItemHeight=U(30);
+                                gateway.SetBounds(x,y+(buttonHeight-gateway.Height)/2,stack?w:w-action-U(14),buttonHeight);
+                                if(stack)y+=buttonHeight+U(6);
+                                hostPair.SetBounds(right,y,action,buttonHeight);
+                            } else {
+                                pairStatus.Font=metaFont;
+                                pairStatus.AutoEllipsis=false;
+                                int room=stack?w:w-action-U(14);
+                                int message=Math.Max(buttonHeight,TextRenderer.MeasureText(pairStatus.Text,metaFont,
+                                    new Size(room-U(8),0),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height+U(6));
+                                pairStatus.SetBounds(x,y,room,message);
+                                if(stack)y+=message+U(6);
+                                joinPair.SetBounds(right,y,action,buttonHeight);
+                                if(!stack)y+=message-buttonHeight;
+                            }
+                            y+=buttonHeight;
+                        }
+                        if(i%2==0)y+=U(18);
+                    }
+                } finally { pairing.ResumeLayout(true); }
             }
             void BindPairing() {
                 displayedRevision=ui.linkRevision;
@@ -117,6 +144,10 @@ namespace ComsolCli
                 hostPair.Text=invite?"再次复制邀请":"生成并复制邀请";
                 hostPair.Enabled=!ui.busy && (invite || choose && gateway.SelectedIndex>=0);
                 joinPair.Enabled=!ui.busy && (choose || ui.linkStage=="start");
+                foreach(var button in new[]{hostPair,joinPair}) {
+                    button.BackColor=button.Enabled?Ocean:Ice;
+                    button.FlatAppearance.BorderColor=button.Enabled?Ocean:Stroke;
+                }
                 cancelPair.Enabled=!ui.busy && !String.IsNullOrEmpty(displayedId);
                 cancelPair.Text=invite || ui.linkStage=="busy"?"取消邀请":"关闭";
                 pairStatus.Text=ui.linkNote;

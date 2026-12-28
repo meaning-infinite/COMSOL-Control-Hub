@@ -11,6 +11,7 @@ namespace ComsolCli {
         sealed class Guide : System.Windows.Forms.Panel {
             readonly List<Bitmap> pictures=new List<Bitmap>();
             readonly List<Control> blocks=new List<Control>();
+            readonly Dictionary<Control,Label> bullets=new Dictionary<Control,Label>();
             Font heading,subheading;
             public void SetZoom(float value) {
                 var before=Font; var oldTitle=heading;var oldSection=subheading;
@@ -42,7 +43,6 @@ namespace ComsolCli {
                         }
                         string clean=Regex.Replace(line,@"\[(.*?)\]\([^)]+\)","$1").Trim('#',' ','|')
                             .Replace("**","").Replace("`","").Replace(" | ","    ·    ");
-                        if(clean.StartsWith("- "))clean="•   "+clean.Substring(2);
                         if(clean!="") Add(clean,line.StartsWith("#"),line.StartsWith("###"));
                     }
                 } catch(IOException) { Add("无法读取安装目录中的 README.md。",false); }
@@ -55,7 +55,15 @@ namespace ComsolCli {
                 Arrange();
             }
             void Add(string value,bool title,bool minor=false) {
-                var label=Caption(value,minor?Navy:title?Ocean:Color.FromArgb(48,66,87));
+                bool bullet=value.StartsWith("- ");
+                var label=Caption(bullet?value.Substring(2):value,minor?Navy:title?Ocean:Color.FromArgb(48,66,87));
+                if(bullet) {
+                    var dot=Caption("•",Ocean);
+                    dot.TextAlign=ContentAlignment.TopCenter;
+                    dot.AutoEllipsis=false;
+                    Controls.Add(dot); bullets.Add(label,dot);
+                    label.TextAlign=ContentAlignment.TopLeft;
+                }
                 if(minor)label.Tag="section";
                 label.Font=minor?subheading:title?heading:Font;label.AutoEllipsis=false;
                 Controls.Add(label); blocks.Add(label);
@@ -67,11 +75,15 @@ namespace ComsolCli {
                 try {
                     foreach(Control block in blocks) {
                         var pic=block as PictureBox;
+                        Label dot;
+                        int indent=bullets.TryGetValue(block,out dot)?Font.Height:0;
+                        int left=(ClientSize.Width-width)/2;
+                        if(dot!=null)dot.SetBounds(left,y+AutoScrollPosition.Y,indent,Font.Height+4);
                         int height=pic!=null?width*pic.Image.Height/pic.Image.Width:block is Button?40:
-                            TextRenderer.MeasureText(block.Text,block.Font,new Size(width-5,0),
+                            TextRenderer.MeasureText(block.Text,block.Font,new Size(width-indent-5,0),
                             TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height+10;
                         if(block.Font.Bold)y+=block.Tag==null?12:9;
-                        block.SetBounds((ClientSize.Width-width)/2,y+AutoScrollPosition.Y,block is Button?250:width,height);
+                        block.SetBounds(left+indent,y+AutoScrollPosition.Y,block is Button?250:width-indent,height);
                         y+=height+(block.Tag==null?5:0);
                     }
                     AutoScrollMinSize=new Size(0,y+20);

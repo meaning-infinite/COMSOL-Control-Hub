@@ -1,11 +1,11 @@
 <h1 align="center">COMSOL 控制中台</h1>
 
 <p align="center">
-  一台电脑管理多台计算端，也能接收多台控制端的作业。在左下角选择计算端。
+  一台电脑管理多台计算端，也能接收多台控制端的作业。
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.5.0" src="https://img.shields.io/badge/version-v4.5.0-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.5.1" src="https://img.shields.io/badge/version-v4.5.1-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -20,21 +20,10 @@
 
 ## 本软件解决的痛点
 
-### 几个人用一台服务器，谁来动鼠标？
-
-第三方远控软件收费昂贵，操作还卡。课题组几个人同时连上去，连鼠标都得抢。现在大家可以在自己的电脑上提交作业、看进度、取结果，谁也不用等谁让出桌面。
-
-### 明明还有空闲核，COMSOL 怎么又挤在一起了？
-
-Windows 的 CPU 处理器组分配逻辑稀烂，COMSOL 经常往最忙的组里挤。提交前可以先看各组负载，让中台自动选组，也可以自己指定。
-
-### 每次都导出同一批图表，还得守着进度条？
-
-计算、导出、查看，本来一气呵成的三步，总被进度条打断。把常用图表存成配方，求解结束后就会自动导出并取回结果，回来直接看。
-
-### 想让 Agent 跑流程，又不放心把公共电脑交给它？
-
-把 Agent 留在自己的电脑上，按设备和操作分别授权。现在可以基于中台编写调度脚本，后续计划内置自动化工作流。
+- 第三方远控软件收费贵，操作还卡。课题组几个人连同一台服务器，连鼠标都得抢。现在各自在自己的电脑上交作业、看进度、取结果。
+- Windows 的 CPU 处理器组分配逻辑稀烂，明明还有空闲核，COMSOL 偏往最忙的组里挤。中台能自动选组，也能看着负载自己指定。
+- 每次都导出同一批图表，何必反复点？把图表存成配方，求解结束就自动导出、取回结果，省得守着进度条。
+- 想让 Agent 跑仿真，又不放心把公共电脑交给它。把 Agent 留在自己电脑上，按设备和操作授权。现在就能用脚本串起流程，后续会内置自动化工作流。
 
 ### 可参考的 Agent 自动化工作流
 

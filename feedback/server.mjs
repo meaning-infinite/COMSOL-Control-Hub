@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 export function handler(token, send=fetch, now=Date.now) {
-  if (!token) throw new Error('Missing HUB_ISSUE_TOKEN');
+  const configured=typeof token==='string' && token.trim().length>0;
   const used = new Map();
   let reset=now()+3600000, remaining=30;
   return async (req,res)=>{
@@ -14,9 +14,13 @@ export function handler(token, send=fetch, now=Date.now) {
       res.end(value);
     };
     if (req.method==='GET' && req.url==='/healthz') return finish(200,'ok');
+    // Liveness lets a new instance start before the maintainer adds its secret.
+    // Readiness reports configuration only and never writes a public issue.
+    if (req.method==='GET' && req.url==='/readyz') return finish(configured?200:503,configured?'configured':'unavailable');
     if (req.method!=='POST' || req.url!=='/issues') return finish(404);
     if (req.headers.origin || req.headers['x-hub-feedback']!=='1' ||
         !/^text\/plain(;|$)/i.test(req.headers['content-type']||'')) return finish(403);
+    if (!configured) return finish(503);
     if (Number(req.headers['content-length'])>65536) return finish(413);
     try {
       const chunks=[];
@@ -45,6 +49,8 @@ export function handler(token, send=fetch, now=Date.now) {
           Accept:'application/vnd.github+json','Content-Type':'application/json'},
         body:JSON.stringify({title,body})
       });
+      if(response.status===401 || response.status===403 || response.status===404) return finish(503);
+      if(response.status===429) return finish(429);
       if(response.status!==201) return finish(502);
       const {number}=await response.json();
       if(!Number.isSafeInteger(number) || number<1) return finish(502);

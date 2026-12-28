@@ -13,7 +13,8 @@ namespace ComsolCli {
             // Public HTTPS URL only. Never store a GitHub credential in the client.
             const string PublishedEndpoint="";
             const string SetupGuide="https://github.com/meaning-infinite/COMSOL-Control-Hub/tree/master/feedback";
-            const string Issues="https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/new";
+            const string IssueBase="https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/";
+            const string Issues=IssueBase+"new";
             static readonly string[] Categories={"产品建议","界面设计","Bug 反馈","网络连接","文件传输","其他"};
             static readonly string[] Impact={"轻微","影响使用","阻断工作"};
             readonly string version;
@@ -22,6 +23,7 @@ namespace ComsolCli {
                 MaxLength=16000,BorderStyle=BorderStyle.FixedSingle,AccessibleName="反馈内容"};
             readonly Button submit;
             bool posting,submitted;
+            int issueNumber;
             readonly ListBox files=new ListBox {BorderStyle=BorderStyle.None,IntegralHeight=false,HorizontalScrollbar=true};
             readonly Label impactLabel=Caption("影响程度",Slate), hint=Caption("",Slate);
             readonly Button[] tags=new Button[Categories.Length],levels=new Button[Impact.Length];
@@ -82,7 +84,7 @@ namespace ComsolCli {
             void CheckInput() {
                 bool ready=!posting && description.Text.Trim().Length>0 && (category!=2 || severity>=0);
                 launch.Enabled=copyText.Enabled=ready;
-                submit.Enabled=Endpoint()==null || (ready && !submitted && files.Items.Count==0);
+                submit.Enabled=submitted || Endpoint()==null || (ready && files.Items.Count==0);
                 submit.BackColor=submit.Enabled?Ocean:Ice;
             }
             static void Mark(Button b,bool selected) {
@@ -162,8 +164,21 @@ namespace ComsolCli {
                    target.UserInfo!="" || target.Query!="" || target.Fragment!="") return null;
                 return target;
             }
+            static string FailureMessage(int code) {
+                switch(code) {
+                    case 400: case 413: return "反馈格式或长度不符合要求，请检查内容后重试。";
+                    case 429: return "提交次数已达上限，请稍后再试或使用自己的 GitHub 账号。";
+                    case 503: return "免登录服务暂不可用。正文已保留，可使用自己的 GitHub 账号提交。";
+                    default: return "未确认提交结果，请先查看 GitHub 议题列表，避免重复提交。";
+                }
+            }
             void Submit() {
                 if(!submit.Enabled) return;
+                if(submitted) {
+                    try {Process.Start(IssueBase+issueNumber);}
+                    catch(Exception) {hint.Text="请在 GitHub 查看 Issue #"+issueNumber;}
+                    return;
+                }
                 var uri=Endpoint();
                 if(uri==null) {
                     hint.Text="免登录通道尚未配置，内容已保留。可使用自己的 GitHub 账号或复制正文。";
@@ -178,7 +193,7 @@ namespace ComsolCli {
                 foreach(Control c in Controls) if(c!=hint) c.Enabled=false;
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate {
                     string result;
-                    bool success=false;
+                    int created=0;
                     try {
                         var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(uri);
                         request.Method="POST";request.ContentType="text/plain; charset=utf-8";
@@ -193,14 +208,20 @@ namespace ComsolCli {
                             int count=reader.ReadBlock(buf,0,buf.Length),id;
                             if(response.StatusCode!=System.Net.HttpStatusCode.Created ||
                                !int.TryParse(new string(buf,0,count),out id) || id<1) throw new IOException();
-                            result="已公开提交到 GitHub Issue #"+id;success=true;
+                            result="已公开提交到 GitHub Issue #"+id;created=id;
                         }
-                    } catch(Exception) {result="未确认提交结果，请先查看 GitHub 议题列表，避免重复提交。";}
+                    } catch(System.Net.WebException ex) {
+                        using(var reply=ex.Response as System.Net.HttpWebResponse)
+                            result=FailureMessage(reply==null?0:(int)reply.StatusCode);
+                    } catch(Exception) {result=FailureMessage(0);}
                     try {
                         BeginInvoke(new Action(delegate {
-                            posting=false;submitted=success;
+                            posting=false;issueNumber=created;submitted=created>0;
                             foreach(Control c in Controls)c.Enabled=true;
-                            submit.Text=success?"已提交":"免登录提交"; Arrange();hint.Text=result;
+                            submit.Text=submitted?"查看议题":"免登录提交"; Arrange();hint.Text=result;
+                            if(submitted) {
+                                foreach(Control c in Controls) if(c!=submit && c!=hint && !(c is Label)) c.Enabled=false;
+                            }
                         }));
                     } catch(InvalidOperationException) {}
                 });

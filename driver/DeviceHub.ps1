@@ -206,7 +206,9 @@ function Sync-HubDisplay($hub,$ui) {
             if ($sample.status -in 'ok','legacy') {
                 $ui.SetHostSample($entry.Id,[int[]]@($sample.groups | ForEach-Object { $_.id }),
                     [int[]]@($sample.groups | ForEach-Object { $_.usage_percent }),[int]$sample.age_ms)
-            } else { $ui.SetHostSample($entry.Id,$null,$null,-1) }
+            } elseif ($frame -and $frame.Restricted) {
+                $ui.ClearHostSample($entry.Id)
+            }
             $entry.DashboardFrame=$frame
             $entry.DashboardOnline=$online
         }

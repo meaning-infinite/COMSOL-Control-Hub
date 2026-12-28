@@ -128,6 +128,8 @@ try {
             $feedback.GetField('description',$flags).GetValue($dialog).Text='中文 & a+b #问题'
             if($feedback.GetField('launch',$flags).GetValue($dialog).Enabled){throw 'Missing severity'}
             $feedback.GetField('levels',$flags).GetValue($dialog)[1].PerformClick()
+            $failure=$feedback.GetMethod('FailureMessage',[Reflection.BindingFlags]'Static,NonPublic')
+            if ($failure.Invoke($null,@(503)) -notmatch '暂不可用' -or $failure.Invoke($null,@(429)) -notmatch '上限') {throw 'Relay failure feedback'}
             $feedback.GetMethod('Append',$flags).Invoke($dialog,@(,[string[]]@((Join-Path $repo 'assets/banner.png'),$ico)))
             $url=$feedback.GetMethod('Draft',$flags).Invoke($dialog,@())
             $plain=[Uri]::UnescapeDataString($url)
@@ -145,6 +147,15 @@ try {
         $form.Render()
         if((Field actions).Visible -or (Field heading).Visible -or !(Field directory).Visible -or !(Field pairing).Visible -or (Field pairing).Parent -ne (Field inspector) -or
             (Field inspector).Left -le (Field directory).Right){ throw 'Pairing displaced the device list' }
+        $join=Field joinPair
+        if (!$join.Enabled -or $join.Left -ne (Field hostPair).Left -or
+            $join.Bounds.IntersectsWith((Field pairStatus).Bounds) -or
+            $join.Width -lt [Windows.Forms.TextRenderer]::MeasureText($join.Text,$join.Font).Width+12 -or
+            $join.Bottom -gt (Field pairLabels)[7].Top) {throw 'Clipped or overlapping join button'}
+        $ui.SetLink(2,'邀请','已复制邀请，请在另一台电脑上粘贴。'*5,@(),@(),-1,$false,'invite')
+        $form.Render()
+        if ($join.Enabled -or $join.Bounds.IntersectsWith((Field pairStatus).Bounds) -or
+            (Field pairStatus).Bottom -gt (Field pairLabels)[7].Top) {throw 'Invitation status layout'}
         (Field directory).Choose.Invoke('local')
         $form.Render()
         if((Field pairing).Visible -or !(Field heading).Visible -or !(Field directory).Visible) {throw 'Device selection while pairing'}
@@ -225,6 +236,22 @@ try {
             [ComsolCli.DeviceInfo]@{Id='fourth';Name='计算端 03';Online=$true;Paired=$true;Controller=$true}))
         $ui.SetHostSample('peer',@(0,2),@(5,77),0)
         $form.Render()
+        $meters=$ui.GetType().GetField('meterSamples',$flags).GetValue($ui)
+        $clock=[Diagnostics.Stopwatch]
+        $meters['peer'].Tick=$clock::GetTimestamp()-6*$clock::Frequency
+        $ui.SetHostSample('peer',$null,$null,-1)
+        $ui.SetHostSample('peer',@(0),@(99),4500)
+        $ui.SetHostSample('other',@(1),@(100),0)
+        $form.Render()
+        if (!$meters['peer'].Stale -or $meters['peer'].Percent[1] -ne 77 -or $meters['other'].Stale) {throw 'Lost last good CPU or shared stale state'}
+        $ui.SetHostSample('peer',@(0),@(12),0)
+        $form.Render()
+        if ($meters['peer'].Stale -or $meters['peer'].Percent[0] -ne 12) {throw 'CPU did not recover'}
+        $meters['peer'].Tick=$clock::GetTimestamp()-31*$clock::Frequency
+        $ui.ClearHostSample('other')
+        $form.Render()
+        if ($meters.ContainsKey('peer') -or $meters.ContainsKey('other')) {throw 'Expired/restricted meter retained'}
+        Write-Output 'PASS sidebar sample drop, expiry, isolation, recovery and permission revocation'
         if ((Field targets).Capacity -ne 3) {throw 'Three visible hosts'}
         (Field targets).Choose.Invoke('local')
         $cmd=$ui.Next(0)
@@ -232,6 +259,11 @@ try {
         $null=$ui.SwitchDevice('local')
         $form.Render()
         if ((Field page) -ne (Field jobs)) {throw 'Progress lost on switch'}
+        $ui.SetSample($groups)
+        $form.Render()
+        $ui.SetSample($null)
+        $form.Render()
+        if ($null -ne $ui.LocalSample -or $meters['local'].Groups.Length -ne 3) {throw 'Local UI retention must not supply agent data'}
         (Field nav)[2].PerformClick()
         Press 'Control,T'
         Press 'Alt,Up'

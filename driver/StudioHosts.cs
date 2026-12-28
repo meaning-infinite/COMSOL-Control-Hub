@@ -7,31 +7,42 @@ namespace ComsolCli
 
     public sealed partial class Terminal
     {
-        // A snapshot belongs to one pairing. A missing or expired sample is never zero load.
+        // Presentation only. Scheduling and agent calls still require fresh samples.
         sealed class MeterSample {
             public int[] Groups,Percent;
-            public long Expires;
+            public long Tick;
+            public bool Stale;
         }
         readonly Dictionary<string,MeterSample> meterSamples=new Dictionary<string,MeterSample>();
+        public void ClearHostSample(string id) {
+            lock(sync) { if(meterSamples.Remove(id)) dirty=true; }
+        }
         public void SetHostSample(string id,int[] groups,int[] percent,int ageMs) {
+            if(groups==null || percent==null || groups.Length!=percent.Length || groups.Length==0 ||
+                groups.Length>64 || ageMs<0 || ageMs>=4000 || Array.Exists(percent,p=>p<0 || p>100)) return;
             lock(sync) {
-                if(groups==null || percent==null || groups.Length!=percent.Length || groups.Length>64 || ageMs<0 || ageMs>=4000)
-                    meterSamples.Remove(id);
-                else meterSamples[id]=new MeterSample {Groups=groups,Percent=percent,
-                    Expires=Stopwatch.GetTimestamp()+(4000-ageMs)*Stopwatch.Frequency/1000};
+                meterSamples[id]=new MeterSample {Groups=(int[])groups.Clone(),Percent=(int[])percent.Clone(),
+                    Tick=Stopwatch.GetTimestamp()-ageMs*Stopwatch.Frequency/1000};
                 dirty=true;
             }
         }
         MeterSample MeterFor(DeviceInfo d) {
-            if(!d.Online) return null;
-            if(d.Local) {
-                int age; var local=ReadLocalSample(out age);
-                if(local==null) return null;
-                return new MeterSample {Groups=Array.ConvertAll(local,g=>(int)g.Id),
-                    Percent=Array.ConvertAll(local,g=>g.Count==0?-1:(int)Math.Round(100*(1-g.Idle/g.Count),MidpointRounding.AwayFromZero))};
-            }
             MeterSample sample;
-            return meterSamples.TryGetValue(d.Id,out sample) && Stopwatch.GetTimestamp()<sample.Expires?sample:null;
+            meterSamples.TryGetValue(d.Id,out sample);
+            if(d.Local) {
+                var local=workspaces["local"];
+                if(local.sample!=null && (sample==null || sample.Tick!=local.sampleTick) &&
+                    local.sample.Length>0 && Array.TrueForAll(local.sample,g=>g.Count>0 && g.Idle>=0 && g.Idle<=g.Count)) {
+                    meterSamples[d.Id]=sample=new MeterSample {Tick=local.sampleTick,
+                        Groups=Array.ConvertAll(local.sample,g=>(int)g.Id),
+                        Percent=Array.ConvertAll(local.sample,g=>(int)Math.Round(100*(1-g.Idle/g.Count),MidpointRounding.AwayFromZero))};
+                }
+            }
+            if(sample==null) return null;
+            long elapsed=Stopwatch.GetTimestamp()-sample.Tick;
+            if(elapsed>=30*Stopwatch.Frequency) { meterSamples.Remove(d.Id); return null; }
+            sample.Stale=!d.Online || elapsed>=4*Stopwatch.Frequency;
+            return sample;
         }
 
         // The two selectors share device identity and scrolling, but have different selection semantics.
@@ -72,6 +83,9 @@ namespace ComsolCli
             }
             public void Bind(Terminal ui) {
                 var key=new StringBuilder();
+                foreach(var id in new List<string>(ui.meterSamples.Keys))
+                    if(!Array.Exists(ui.devices,d=>d.Id==id && (d.Local || d.Paired && d.Controller)))
+                        ui.meterSamples.Remove(id);
                 rows.Clear();
                 foreach(var d in ui.devices) {
                     if(!d.Local && (!d.Paired || compact && !d.Controller)) continue;
@@ -79,7 +93,7 @@ namespace ComsolCli
                     rows.Add(new Row { Device=d,Cpu=data });
                     key.Append(d.Id).Append('|').Append(d.Name).Append('|').Append(d.Status).Append('|').Append(d.Latency);
                     if(!compact) key.Append(d.Detail).Append(d.Version).Append(d.Role);
-                    if(data!=null) key.Append(String.Join(",",data.Groups)).Append(':').Append(String.Join(",",data.Percent));
+                    if(data!=null) key.Append(data.Stale).Append(String.Join(",",data.Groups)).Append(':').Append(String.Join(",",data.Percent));
                 }
                 string next=compact?ui.activeId:ui.linkPage?"":ui.Focused.Id;
                 string code=key.ToString();
@@ -91,6 +105,7 @@ namespace ComsolCli
                     if(index<bar.Value || index>=bar.Value+Capacity) ScrollTo(index-Capacity+1);
                 }
                 focused=next;
+                if(hot>=0) UpdateTip(hot);
                 Invalidate();
             }
             int Hit(int y) {return y<0 || y>=Capacity*RowHeight?-1:bar.Value+y/RowHeight;}
@@ -134,14 +149,18 @@ namespace ComsolCli
                 int i=e.X>=Width-Track?-1:Hit(e.Y);
                 if(hot==i) return;
                 hot=i; Invalidate();
+                UpdateTip(i);
+            }
+            void UpdateTip(int i) {
                 string text="";
                 if(i>=0 && i<rows.Count) {
                     var row=rows[i]; text=row.Device.Status;
+                    if(row.Cpu!=null && row.Cpu.Stale) text+="    上次有效采样";
                     if(row.Cpu!=null) for(int k=0;k<row.Cpu.Percent.Length;k++)
                         text+="    G"+row.Cpu.Groups[k]+"  "+row.Cpu.Percent[k]+"%";
                     if(row.Cpu==null && row.Device.Online && compact) text+="    暂无 CPU 采样";
                 } else if(i==rows.Count && rows.Count==1 && compact) text="添加计算端";
-                tip.SetToolTip(this,text);
+                if(tip.GetToolTip(this)!=text) tip.SetToolTip(this,text);
             }
             protected override void OnMouseLeave(EventArgs e) { hot=-1; Invalidate(); }
             protected override void OnPaint(PaintEventArgs e) {
@@ -204,8 +223,8 @@ namespace ComsolCli
                         using(var b=new SolidBrush(Color.FromArgb(76,103,135))) g.FillRectangle(b,left,bottom,length,thick);
                         if(!sampled) continue;
                         int pct=Math.Max(0,Math.Min(100,meter.Percent[k]));
-                        using(var b=new SolidBrush(pct>89?Color.Orange:Color.FromArgb(80,211,200)))
-                            g.FillRectangle(b,left,bottom,length*pct/100,thick);
+                        using(var b=new SolidBrush(meter.Stale?Color.FromArgb(153,178,203):pct>89?Color.Orange:Color.FromArgb(80,211,200)))
+                            g.FillRectangle(b,left,bottom,Math.Max(1,length*pct/100),thick);
                     }
                 }
             }
