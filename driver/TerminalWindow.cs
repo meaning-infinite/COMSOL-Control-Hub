@@ -40,9 +40,10 @@ namespace ComsolCli
             int destination,band=-1;
             void MoveIndicator() {
                 int delta=destination-band;
+                timer.Interval=delta==0?25:15;
                 if(delta==0) return;
-                band=band<0 || !SystemInformation.IsMenuAnimationEnabled || Math.Abs(delta)<3 ?
-                    destination : band+(int)(delta*.32);
+                band=band<0 || Math.Abs(delta)<=4 ?
+                    destination : band+(int)Math.Round(delta*.32);
                 for(int i=0;i<5;i++) {
                     var b=nav[i]; int old=b.Band; b.Band=band;
                     if((old<b.Bottom && old+b.Height>b.Top) || (band<b.Bottom && band+b.Height>b.Top))
@@ -54,7 +55,7 @@ namespace ComsolCli
             readonly Label brand=Caption("COMSOL",Snow), version=Caption("",Stroke);
             readonly HostPicker targets=new HostPicker(true);
             readonly Form popup=new Form {Text="设置",ShowInTaskbar=false,MinimizeBox=false,MaximizeBox=false,
-                StartPosition=FormStartPosition.CenterParent,KeyPreview=true,BackColor=Snow};
+                StartPosition=FormStartPosition.Manual,KeyPreview=true,BackColor=Snow};
             readonly Label popupStatus=Caption("",Slate);
             int returnPage=-1, lastIndex=-1;
             long lastMeterCheck;
@@ -208,8 +209,7 @@ namespace ComsolCli
                 for(int i=0;i<order.Length;i++) nav[order[i]].SetBounds(0,U(68)+i*line,side,line);
                 nav[5].SetBounds(0,h-line,side/2,line);
                 nav[6].SetBounds(side/2,h-line,side-side/2,line);
-                if(lastIndex>=0 && destination!=nav[lastIndex].Top) band=-1;
-                foreach(var item in nav) if(item.Selected) destination=item.Top;
+                if(lastIndex>=0) destination=nav[lastIndex].Top;
                 int top=U(74)+5*line,available=h-line-top-U(14);
                 targets.RowHeight=Math.Max(36,Math.Min(U(62),available/3));
                 int zone=targets.RowHeight*targets.Slots;
@@ -268,7 +268,11 @@ namespace ComsolCli
                 if(!popup.Visible) preferences.OpenIntro();
                 preferences.Sync();
                 popupStatus.Text="";
-                if(!popup.Visible) popup.Show(this); else popup.Activate();
+                if(!popup.Visible) {
+                    var area=Screen.FromControl(this).WorkingArea;
+                    popup.Location=new Point(area.Left+(area.Width-popup.Width)/2,area.Top+(area.Height-popup.Height)/2);
+                    popup.Show(this);
+                } else popup.Activate();
             }
             void Navigate(int index) {
                 if(index==5) { ShowSettings(); return; }
@@ -310,8 +314,7 @@ namespace ComsolCli
                         int index=ui.deviceMenu||ui.linkPage?3:transfer?2:ui.inArchive?4:ui.monitor?1:0;
                         Control nextPage=index==3?(Control)devicesPage:
                             index==2?(Control)transfers:index==0?(Control)home:jobs;
-                        destination=nav[index].Top;
-                        if(band<0) MoveIndicator();
+
                         bool confirm=ui.pendingConfirmation!=null;
                         bool layout=page!=nextPage || accept.Visible!=confirm;
                         if(page!=nextPage) {
@@ -322,6 +325,8 @@ namespace ComsolCli
                             page.Visible=true;
                             ResumeLayout(false);
                         }
+                        destination=nav[index].Top;
+                        if(band<0) MoveIndicator();
                         if(lastIndex!=index) {
                             for(int i=0;i<nav.Length;i++) if(nav[i].Selected!=(i==index)) {
                                 nav[i].Selected=i==index; nav[i].Invalidate();

@@ -10,6 +10,9 @@ namespace ComsolCli {
     public sealed partial class Terminal {
         // Publishing credentials stay on the maintainer-hosted relay.
         sealed class FeedbackDialog : Form {
+            // Public HTTPS URL only. Never store a GitHub credential in the client.
+            const string PublishedEndpoint="";
+            const string SetupGuide="https://github.com/meaning-infinite/COMSOL-Control-Hub/tree/master/feedback";
             const string Issues="https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/new";
             static readonly string[] Categories={"产品建议","界面设计","Bug 反馈","网络连接","文件传输","其他"};
             static readonly string[] Impact={"轻微","影响使用","阻断工作"};
@@ -69,7 +72,7 @@ namespace ComsolCli {
                 remove=Tool("移除",delegate {if(files.SelectedIndex>=0) files.Items.RemoveAt(files.SelectedIndex); Arrange();});
                 copyFiles=Tool("复制附件",CopyFiles); copyText=Tool("复制正文",delegate {CopyBody();});
                 launch=Tool("使用我的 GitHub",Launch);
-                submit=Tool(Endpoint()==null?"免登录 · 未配置":"免登录提交",Submit,true);
+                submit=Tool(Endpoint()==null?"免登录配置指南":"免登录提交",Submit,true);
                 Controls.AddRange(new Control[]{impactLabel,desc,description,submit,files,drop,attach,remove,copyFiles,copyText,launch,hint});
                 files.SelectedIndexChanged+=delegate {remove.Enabled=files.SelectedIndex>=0;};
                 description.TextChanged+=delegate {CheckInput();};
@@ -79,7 +82,7 @@ namespace ComsolCli {
             void CheckInput() {
                 bool ready=!posting && description.Text.Trim().Length>0 && (category!=2 || severity>=0);
                 launch.Enabled=copyText.Enabled=ready;
-                submit.Enabled=ready && !submitted && files.Items.Count==0;
+                submit.Enabled=Endpoint()==null || (ready && !submitted && files.Items.Count==0);
                 submit.BackColor=submit.Enabled?Ocean:Ice;
             }
             static void Mark(Button b,bool selected) {
@@ -153,6 +156,7 @@ namespace ComsolCli {
             }
             static Uri Endpoint() {
                 string url=Environment.GetEnvironmentVariable("COMSOL_HUB_FEEDBACK_URL");
+                if(String.IsNullOrWhiteSpace(url)) url=PublishedEndpoint;
                 Uri target;
                 if(!Uri.TryCreate(url,UriKind.Absolute,out target) || target.Scheme!="https" ||
                    target.UserInfo!="" || target.Query!="" || target.Fragment!="") return null;
@@ -163,6 +167,8 @@ namespace ComsolCli {
                 var uri=Endpoint();
                 if(uri==null) {
                     hint.Text="免登录通道尚未配置，内容已保留。可使用自己的 GitHub 账号或复制正文。";
+                    try {Process.Start(SetupGuide);}
+                    catch(Exception) {hint.Text=SetupGuide;}
                     return;
                 }
                 if(MessageBox.Show(this,"将反馈发送至 "+uri.Host+"，由维护者账号公开发布到 GitHub。确定提交？",
@@ -176,7 +182,7 @@ namespace ComsolCli {
                     try {
                         var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(uri);
                         request.Method="POST";request.ContentType="text/plain; charset=utf-8";
-                        request.Timeout=request.ReadWriteTimeout=15000; request.AllowAutoRedirect=false;
+                        request.Timeout=request.ReadWriteTimeout=90000; request.AllowAutoRedirect=false;
                         request.Headers.Add("X-Hub-Feedback","1");
                         byte[] data=System.Text.Encoding.UTF8.GetBytes(body);
                         request.ContentLength=data.Length;

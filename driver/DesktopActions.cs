@@ -42,7 +42,77 @@ namespace ComsolCli
             bool bindingDevices;
             int displayedRevision;
             string displayedId;
+            readonly StudioPanel pairing=new StudioPanel {Dock=DockStyle.Fill,BackColor=Snow,AutoScroll=true,Visible=false};
+            readonly ComboBox gateway=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="局域网网关"};
+            readonly Label pairStatus=Caption("",Ocean);
+            readonly Label[] pairLabels={
+                Caption("添加设备",Navy),Caption("0    准备工作",Ocean),
+                Caption("两端安装 COMSOL 和控制中台，并接入同一局域网。",Navy),
+                Caption("1    控制端",Ocean),Caption("选择网关（网卡地址），将邀请发给计算端。",Navy),
+                Caption("2    计算端",Ocean),Caption("复制收到的邀请，在这里粘贴并授权。",Navy),
+                Caption("3    核对权限",Ocean),Caption("两端需独立配置权限。新配对默认全开，包括 Agent、远程更新及人工磁盘访问。请仅连接可信设备。",Navy),
+                Caption("当前仅支持局域网连接（如校园网）。跨网连接调试中，系统代理通常无需调整，请允许局域网直连。",Slate)
+            };
+            Button hostPair,joinPair,cancelPair;
+            void SendPair(string policy) {
+                Modify(delegate {
+                    if(!pairing.Visible || ui.busy || ui.linkRevision!=displayedRevision ||
+                        displayedId!=ui.managedId || String.IsNullOrEmpty(displayedId)) return;
+                    ui.returnToDevices=true;
+                    ui.Send(new UiCommand {Kind="Link",DeviceId=displayedId,Policy=policy,Mode=displayedRevision,
+                        Groups=new[]{gateway.SelectedIndex}});
+                });
+            }
+            void BuildPairing() {
+                hostPair=Tool("生成并复制邀请",delegate {SendPair(ui.linkStage=="invite"?"pairCopy":"pairHost");},true);
+                joinPair=Tool("粘贴邀请并授权连接",delegate {SendPair("pairJoin");},true);
+                cancelPair=Tool("返回设备管理",delegate {SendPair("pairCancel");});
+                gateway.SelectedIndexChanged+=delegate {hostPair.Enabled=gateway.SelectedIndex>=0;};
+                pairing.Controls.AddRange(pairLabels);
+                pairing.Controls.AddRange(new Control[]{gateway,hostPair,joinPair,cancelPair,pairStatus});
+                devicesPage.Controls.Add(pairing);
+                pairing.Resize+=delegate {LayoutPairing();};
+            }
+            void LayoutPairing() {
+                int w=Math.Min(U(920),pairing.ClientSize.Width-U(60));
+                if(w<U(300))return;
+                int x=(pairing.ClientSize.Width-w)/2, c=(w-U(44))/2, b=x+w-c;
+                int y=pairing.AutoScrollPosition.Y+U(20);
+                int[] tops={0,66,99,158,192,158,192,356,391,457};
+                for(int i=0;i<pairLabels.Length;i++) {
+                    var label=pairLabels[i];
+                    label.Font=i==0?headingFont:i==1 || i==3 || i==5 || i==7?sectionFont:bodyFont;
+                    bool half=i>=3 && i<=6;
+                    label.SetBounds(i==5 || i==6?b:x,y+U(tops[i]),half?c:w,U(i>=8?60:i==4 || i==6?42:34));
+                }
+                gateway.SetBounds(x,y+U(237),c,U(36));
+                hostPair.SetBounds(x,y+U(279),c,U(44));
+                joinPair.SetBounds(b,y+U(279),c,U(44));
+                cancelPair.SetBounds(x+w-U(154),y,U(154),U(38));
+                pairStatus.Font=bodyFont;
+                pairStatus.SetBounds(b,y+U(232),c,U(44));
+            }
+            void BindPairing() {
+                displayedRevision=ui.linkRevision;
+                bool choose=ui.linkStage=="address", invite=ui.linkStage=="invite";
+                if(choose && gateway.Tag!=ui.linkActions) {
+                    string previous=gateway.Text;
+                    gateway.Items.Clear();
+                    gateway.Items.AddRange(ui.linkActions);
+                    gateway.Tag=ui.linkActions;
+                    if(gateway.Items.Count>0)gateway.SelectedIndex=Math.Max(0,gateway.Items.IndexOf(previous));
+                }
+                gateway.Enabled=choose;
+                hostPair.Text=invite?"再次复制邀请":"生成并复制邀请";
+                hostPair.Enabled=!ui.busy && (invite || choose && gateway.SelectedIndex>=0);
+                joinPair.Enabled=!ui.busy && (choose || ui.linkStage=="start");
+                cancelPair.Enabled=!ui.busy && !String.IsNullOrEmpty(displayedId);
+                cancelPair.Text=invite || ui.linkStage=="busy"?"取消配对请求":"返回设备管理";
+                pairStatus.Text=ui.linkNote;
+                LayoutPairing();
+            }
             void BuildDevices() {
+                BuildPairing();
                 directory.Choose=delegate(string id) { Modify(delegate {ui.FocusDevice(id);}); };
                 directory.Reorder=delegate(string id,string target) {
                     Modify(delegate {ui.Send(new UiCommand {Kind="Reorder",DeviceId=id,Name=target});});
@@ -134,11 +204,11 @@ namespace ComsolCli
                         var pending=Caption("正在读取设备配置…",Slate);
                         pending.SetBounds(0,0,w,U(44));options.Controls.Add(pending);return;
                     }
+                    string section="";
                     foreach(int mode in new[]{3,4,5}) {
                         string[] entries=mode==3?ui.connectionRows:mode==4?ui.routeRows:ui.accessRows;
                         if(mode==3 && (d.Local || stage=="policy" || stage=="routes")) continue;
                         if(mode!=3 && !d.Paired && !d.Local) continue;
-                        string section="";
                         var order=new System.Collections.Generic.List<int>();
                         for(int i=0;i<entries.Length;i++) {
                             if(mode==5 && entries[i].StartsWith("同步本窗口")) {
@@ -149,9 +219,9 @@ namespace ComsolCli
                         }
                         foreach(int i in order) {
                             string label=entries[i];
-                            if(label=="返回" || label.Length==0) continue;
-                            if(mode==3 && (label=="取消配对" || label.Contains("权限") || label=="网络线路" || label=="进入远程工作区")) continue;
-                            string title=mode==4?"网络线路":mode==3?(stage=="address" || stage=="routeAddress"?"选择网卡":"连接"):label.StartsWith("人工文件访问")?"人工文件传输":
+                            if(label=="返回" || label.StartsWith("手动发送范围") || label.Length==0) continue;
+                            if(mode==3 && (label=="单独发送模型" || label=="发送结果文件夹" || label=="取消配对" || label.Contains("权限") || label=="网络线路" || label=="进入远程工作区")) continue;
+                            string title=mode==4 || mode==3?"网络连接":label.StartsWith("人工文件访问")?"人工文件传输":
                                 label.StartsWith("Agent") || label.Contains("MCP")?"Agent 权限":"作业权限";
                             if(title!=section) {
                                 section=title;
@@ -237,6 +307,15 @@ namespace ComsolCli
                     bool link=ui.linkPage,edit=ui.renaming;
                     DeviceInfo d=ui.Focused;
                     displayedId=link?ui.managedId:d.Id;
+                    bool adding=link && !ui.remembered && displayedId!="local" &&
+                        (ui.linkStage=="" || ui.linkStage=="start" || ui.linkStage=="address" ||
+                        ui.linkStage=="busy" || ui.linkStage=="invite" || ui.linkStage=="error" || ui.linkStage=="closed");
+                    pairing.Visible=adding;
+                    inspector.Visible=!adding;
+                    if(adding) {
+                        countLine.Visible=directory.Visible=addDevice.Visible=false;
+                        pairing.BringToFront(); BindPairing(); return;
+                    }
                     directory.Heading=sectionFont; directory.Meta=metaFont;
                     directory.Bind(ui);
                     countLine.Font=sectionFont;
@@ -301,6 +380,10 @@ namespace ComsolCli
                     ShowSettings();
                     return true;
                 }
+                if(pairing.Visible) {
+                    if(key==Keys.Escape) { SendPair("pairCancel"); return true; }
+                    return base.ProcessCmdKey(ref msg,data);
+                }
                 if(ctrl && key==Keys.D) { Run(ConsoleKey.D,true); return true; }
                 if(page==home && HomeKey(data)) return true;
                 if(page==transfers) {
@@ -317,7 +400,7 @@ namespace ComsolCli
                 if(!ui.linkPage && (key==Keys.F4 || key==Keys.F6 || ui.deviceMenu && key==Keys.M)) {
                     Modify(delegate {
                         if(!ui.deviceMenu) ui.OpenDevices(ui.activeId);
-                        revealSection=key==Keys.F4?"网络线路":key==Keys.F6?"Agent 权限":"连接";
+                        revealSection=key==Keys.F6?"Agent 权限":"网络连接";
                     });
                     return true;
                 }

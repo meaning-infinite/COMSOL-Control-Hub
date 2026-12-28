@@ -10,6 +10,7 @@ function ConvertTo-DeviceName([string]$value) {
 
 function Add-HubDevice($hub,[string]$id,[string]$file,[bool]$resume) {
     $link=New-WorkspaceLink $hub.Models $file $resume
+    if ($id -eq 'local') { $link.InitializeLocalAccess() }
     $labelFile=if ($id -eq 'local') { Join-Path $hub.Folder 'local.name.json' } else { $file+'.name.json' }
     $label=''
     if ([IO.File]::Exists($labelFile)) {
@@ -19,7 +20,7 @@ function Add-HubDevice($hub,[string]$id,[string]$file,[bool]$resume) {
         } catch { Write-Verbose '已忽略无效的设备别名' }
     }
     $entry=@{ Id=$id; File=$file; NameFile=$labelFile; Name=''; Alias=$label; Link=$link; State=(New-WorkspaceState)
-              Screen=$null; Revision=-1; Info=$null }
+              Screen=$null; Revision=-1; Info=$null; AutoCopy=$false }
     $hub.Devices[$id]=$entry
     $entry
 }
@@ -169,6 +170,13 @@ function Sync-HubDisplay($hub,$ui) {
     foreach ($entry in $hub.Devices.Values) {
         $link=$entry.Link
         $screen=$link.Read($entry.Revision)
+        if ($entry.AutoCopy -and $screen -and $screen.Stage -ne 'busy') {
+            $entry.AutoCopy=$false
+            if ($screen.Stage -eq 'invite') {
+                $link.Navigate($screen.Revision,0,0)
+                $screen=$link.Read(-1)
+            }
+        }
         if ($screen) {
             $entry.Screen=$screen
             $entry.Revision=$screen.Revision
@@ -316,6 +324,10 @@ function Invoke-HubCommand($hub,$cmd,$ui,$catalog) {
         }
         'Rename' { Rename-HubDevice $hub $device $cmd.Name }
         'Add' {
+            if ($script:DesktopTicket) {
+                $snapshot=$link.Read(-1)
+                if ($snapshot.Stage -eq 'start') { $link.Navigate($snapshot.Revision,0,0) }
+            }
             Sync-HubDisplay $hub $ui
             $ui.SetManagedDevice($device.Id)
             $hub.ScreenKey=''
@@ -364,7 +376,12 @@ function Invoke-HubCommand($hub,$cmd,$ui,$catalog) {
             if ($device.Id -ne $ui.ManagedDeviceId) { throw '当前管理设备已变更' }
             $nav=if ($cmd.Groups.Length -gt 1) { $cmd.Groups[1] } else { 0 }
             if ($device.Id -eq 'local' -and $device.Screen.Stage -ne 'policy') { throw '请按 F3 添加设备' }
-            $link.Navigate($cmd.Mode,$cmd.Groups[0],$nav)
+            if ($cmd.Policy -in 'pairHost','pairJoin','pairCancel','pairCopy') {
+                if (!$script:DesktopTicket -or $device.Id -eq 'local') { throw '请从设备管理添加设备' }
+                $device.AutoCopy=$link.DesktopPair($cmd.Mode,$cmd.Policy,$cmd.Groups[0])
+            } else {
+                $link.Navigate($cmd.Mode,$cmd.Groups[0],$nav)
+            }
             if ($device.Id -eq 'local' -and $link.Read(-1).Stage -ne 'policy') { $ui.SetManagedDevice('') }
             elseif ($link.Stopped) { Reset-HubConnection $hub $device $ui }
         }

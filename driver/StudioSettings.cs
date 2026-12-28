@@ -22,6 +22,7 @@ namespace ComsolCli
                 Ink=Color.FromArgb(32,52,76), Grey=Color.FromArgb(83,105,130);
             readonly Terminal ui;
             readonly Action refresh;
+            readonly Control marker=new Control {BackColor=Blue};
             readonly Button[] tabs=new Button[5], toggles=new Button[5];
             readonly TextBox[] fields=new TextBox[4];
             readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[5];
@@ -53,26 +54,50 @@ namespace ComsolCli
                     content.Controls.Add(pages[i]);
                 }
 
-                var list=new ListView {Dock=DockStyle.Fill,View=System.Windows.Forms.View.Details,FullRowSelect=true,
-                    HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None,ForeColor=Ink};
-                list.Columns.Add("按键",240); list.Columns.Add("功能",500);
-                list.Resize+=delegate {
-                    if(list.Width<120) return;
-                    list.Columns[0].Width=list.Width/3;
-                    list.Columns[1].Width=list.Width-list.Columns[0].Width-SystemInformation.VerticalScrollBarWidth-4;
+                menu.Controls.Add(marker);
+                marker.BringToFront();
+                menu.Paint+=delegate(object sender,PaintEventArgs e){
+                    e.Graphics.DrawLine(Pens.Gainsboro,0,menu.Height-1,menu.Width,menu.Height-1);
                 };
+                var list=new ListView {Dock=DockStyle.Fill,View=System.Windows.Forms.View.Details,FullRowSelect=true,
+                    HeaderStyle=ColumnHeaderStyle.None,BorderStyle=BorderStyle.None,ForeColor=Ink,HideSelection=false};
+                list.Columns.Add("按键"); list.Columns.Add("功能");
+                var heights=new ImageList();
+                list.SmallImageList=heights;
+                list.Disposed+=delegate {heights.Dispose();};
+                Action fit=delegate {
+                    if(list.Width<120) return;
+                    foreach(ListViewItem item in list.Items)
+                        if(item.Tag!=null) item.Font=tabs[0].Font;
+                    int height=Math.Min(250,(int)(40*zoom));
+                    if(heights.ImageSize.Height!=height) heights.ImageSize=new Size(1,height);
+                    list.Columns[0].Width=(int)(list.Width*.39);
+                    list.Columns[1].Width=list.Width-list.Columns[0].Width-SystemInformation.VerticalScrollBarWidth-6;
+                };
+                list.Resize+=delegate {fit();};
+                list.VisibleChanged+=delegate {fit();};
+                list.ShowGroups=false;
                 foreach(string pair in new[]{
-                        "Ctrl + /    ·    F1|查看快捷键","Ctrl + ,    ·    F2|设置","N    /    P    /    G|工作区及刷新   /   作业进度   /   模型归档",
-                        "Ctrl + D|设备管理","Ctrl + T / Ctrl + W|传输页新建或关闭标签",
-                        "Ctrl + Tab / Ctrl + Shift + Tab|下一个或上一个标签","Alt + ← / → / ↑|后退、前进或上一级",
+                        "#导航与窗口","Ctrl + /    ·    F1|查看快捷键","Ctrl + ,    ·    F2|设置","N    /    P    /    G|工作区及刷新   /   作业进度   /   模型归档",
+                        "F11|最大化或还原","Ctrl + D|设备管理","#文件传输","Ctrl + T / Ctrl + W|传输页新建或关闭标签",
+                        "Ctrl + Tab|下一个标签","Ctrl + Shift + Tab|上一个标签","Alt + ← / → / ↑|后退、前进或上一级",
                         "Ctrl + L / Alt + D|编辑当前栏地址","Ctrl / Shift + 单击|切换单项或连续多选",
-                        "F3    /    F4    /    F6|添加设备   /   线路   /   权限","F11|最大化或还原",
-                        "M    /    Shift + M|切换模式","Tab    /    Shift + Tab|切换分区","方向键    /    W、S|移动光标",
+                        "#设备管理","F3|添加设备","F4|网络连接","F6|Agent 权限",
+                        "#工作区","M    /    Shift + M|切换模式","Tab    /    Shift + Tab|切换分区","方向键    /    W、S|移动光标",
                         "Home、End    /    PgUp、PgDn|首尾   /   翻页","空格    /    A|多选   /   全选","数字、逗号、退格|输入编号、分隔、修正",
-                        "Enter    /    Ctrl + Enter|提交并查看进度   /   连续提交","F5|重新读取列表","H|切换作业历史",
+                        "Enter    /    Ctrl + Enter|提交并查看进度   /   连续提交","F5|重新读取列表","#作业与归档","H|切换作业历史",
                         "D    /    O|下载远程结果   /   打开目录","Del    /    U|移除记录   /   撤销移除","K|终止选中作业",
                         "R|归档、恢复或设备改名","Y    /    Esc|确认   /   取消或返回","Q|退出窗口，后台继续计算"})
-                        list.Items.Add(new ListViewItem(pair.Split('|')));
+                {
+                    if(pair.StartsWith("#")) {
+                        var heading=new ListViewItem(new[]{"    "+pair.Substring(1),""}) {BackColor=Color.FromArgb(224,235,249),ForeColor=Ink};
+                        heading.Tag="group"; list.Items.Add(heading); continue;
+                    }
+                    var row=new ListViewItem(("    "+pair).Split('|')) {UseItemStyleForSubItems=false,ForeColor=Blue};
+                    row.SubItems[1].ForeColor=Ink;
+                    row.BackColor=row.SubItems[1].BackColor=list.Items.Count%2==0?Color.White:Color.FromArgb(245,248,252);
+                    list.Items.Add(row);
+                }
                 pages[3].Controls.Add(list);
                 var folders=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Size=new Size(816,452)};
                 var footer=new System.Windows.Forms.Panel {Dock=DockStyle.Bottom,Size=new Size(816,50)};
@@ -152,6 +177,7 @@ namespace ComsolCli
             }
             static void ScaleHeadings(Control root,float value) {
                 foreach(Control child in root.Controls) {
+                    if(child is Guide) { ((Guide)child).SetZoom(value); continue; }
                     if(child is Label && child.Font.Bold)
                         child.Font=new Font("Microsoft YaHei UI",(int)Math.Round(17*value),FontStyle.Bold,GraphicsUnit.Pixel);
                     var tree=child as TreeView;
@@ -170,12 +196,17 @@ namespace ComsolCli
                 toggles[id]=RightButton(card,"",y,124,delegate { SetOption(id); });
             }
             void SelectSection(int index) {
-                if(index==0 && pages[0].Controls.Count==0) pages[0].Controls.Add(new Guide(ui.installation));
+                if(index==0 && pages[0].Controls.Count==0) pages[0].Controls.Add(new Guide(ui.installation,zoom));
                 for(int i=0;i<pages.Length;i++) {
                     pages[i].Visible=i==index;
-                    tabs[i].BackColor=i==index?Blue:Color.Transparent;
-                    tabs[i].ForeColor=i==index?Color.White:Ink;
-                    tabs[i].FlatAppearance.MouseOverBackColor=i==index?Blue:Pale;
+                    tabs[i].BackColor=Color.White;
+                    tabs[i].ForeColor=i==index?Blue:Grey;
+                    tabs[i].FlatAppearance.MouseOverBackColor=i==index?Color.White:Pale;
+                    if(i==index) {
+                        var tab=tabs[i];
+                        int width=TextRenderer.MeasureText(tab.Text,tab.Font).Width+(int)(14*zoom);
+                        marker.SetBounds(tab.Left+(tab.Width-width)/2,tab.Bottom+(int)(10*zoom),width,(int)(3*zoom));
+                    }
                 }
             }
             static Label Caption(Control parent,string text,int y,bool title) {

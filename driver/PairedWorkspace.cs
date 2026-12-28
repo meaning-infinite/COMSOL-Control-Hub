@@ -88,7 +88,7 @@ namespace ComsolCli {
                     File.WriteAllBytes(temp,encrypted);
                     File.Move(temp,profile);
                 }finally{if(File.Exists(temp))File.Delete(temp);}
-                workspace=id.ToString("N");paired=true;LoadPermissions();
+                workspace=id.ToString("N");paired=true;InitializePairAccess();
             }
         }
         void ConnectSaved(){

@@ -64,6 +64,8 @@ try {
     Send-HubKey Escape
     Invoke-HubKey Link
     Assert-Hub (!$ui.ManagedDeviceId -and $hub.Devices.Count -eq 1) 'leaving local policy cannot start a pairing in the local slot'
+    Assert-Hub ($before -eq 15) 'fresh local Agent defaults'
+    $script:DesktopTicket=$null
     Send-HubKey F3
     Invoke-HubKey Add
     $draft=Get-HubInvitation $hub
@@ -72,7 +74,15 @@ try {
     Assert-Hub ($draft.Screen.Status -eq '本机在这次连接中做什么？' -and
         $draft.Screen.Choices[0].StartsWith('本机作为控制端') -and $draft.Screen.Choices[1].StartsWith('本机作为计算端') -and
         $page.Contains('本机作为控制端') -and $page.Contains('本机作为计算端') -and !$page.Contains('新设备')) 'F3 names this computer and preserves host/join order'
-    $ui.SetManagedDevice('')
+    $script:DesktopTicket="fixture"
+    Send-HubKey F3
+    Invoke-HubKey Add
+    Assert-Hub ($draft.Screen.Stage -in 'address','start') 'desktop opens directly on adapter selection'
+    $rev=$draft.Screen.Revision
+    $null=$draft.Link.DesktopPair($rev-1,'pairCancel',0)
+    Assert-Hub (!$draft.Link.Stopped) 'stale pairing actions are ignored'
+    Invoke-HubCommand $hub ([ComsolCli.UiCommand]@{Kind='Link';DeviceId=$draft.Id;Mode=$rev;Policy='pairCancel';Groups=@(0)}) $ui $catalog
+    Assert-Hub (!$hub.Devices.Contains($draft.Id)) 'cancel frees unfinished pairing'
     Rename-HubDevice $hub $hub.Devices.local '笔记本'
     $a=New-PeerFixture '实验室 A' $true
     $b=New-PeerFixture '实验室 B' $true

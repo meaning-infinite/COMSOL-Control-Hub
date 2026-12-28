@@ -168,6 +168,20 @@ foreach($i in 0,17,3,18,0) {
     Wait-Folder
     if(!$menu.IsDisposed -or $left.Group.Index -ne $i){throw "menu selection $i"}
 }
+$list=Field 'local'
+$lines=[Windows.Forms.SystemInformation]::MouseWheelScrollLines
+if($lines -ge 1 -and $lines -le 6) {
+    $list.TopItem=$list.Items[0]
+    $wheel=$list.GetType().GetMethod('WndProc',$flags)
+    foreach($delta in -30,-30,-30,-30) {
+        $message=[Windows.Forms.Message]::Create($list.Handle,0x20a,[IntPtr]($delta * 65536),[IntPtr]::Zero)
+        $wheel.Invoke($list,[object[]]@($message))
+    }
+    $step=$list.GetType().GetMethod('Step',$flags)
+    1..6 | ForEach-Object { $step.Invoke($list,@()) }
+    if ($list.TopItem.Index -ne $lines) { throw "wheel moved $($list.TopItem.Index) instead of $lines" }
+    'PASS high-resolution wheel deltas use the system line count'
+}
 'STUDIO TRANSFER PASS'
 } finally {
     if($page){$page.Dispose()}

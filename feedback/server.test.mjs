@@ -9,6 +9,10 @@ const relay=handler('fixture',async(url,options)=>{
   calls++;
   return {status:201,json:async()=>({number:83})};
 });
+await relay({method:'GET',url:'/healthz'},{
+  writeHead:status=>assert.equal(status,200),end:value=>assert.equal(value,'ok')
+});
+assert.equal(calls,0);
 async function post(text) {
   const req=Object.assign(Readable.from([Buffer.from(text)]),{method:'POST',url:'/issues',
     headers:{'x-hub-feedback':'1','content-type':'text/plain; charset=utf-8'},socket:{remoteAddress:'127.0.0.1'}});

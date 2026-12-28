@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: comsol-hub-feedback
+    runtime: node
+    plan: free
+    buildCommand: node feedback/server.test.mjs
+    startCommand: node feedback/server.mjs
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HUB_MANAGED_TLS
+        value: "1"
+      - key: HUB_ISSUE_TOKEN
+        sync: false

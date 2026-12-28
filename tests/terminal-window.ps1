@@ -78,10 +78,15 @@ try {
             }
             Write-Output "PASS native layout at $case"
         }
-        $donation=$ui.GetType().GetMethod('Donation',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,@([string]$repo))
+        (Field popup).Opacity=0
+        Press 'Control,Oemcomma'
+        $bounds=[Windows.Forms.Screen]::FromControl($form).WorkingArea
+        if([math]::Abs((Field popup).Left-$bounds.Left-($bounds.Width-(Field popup).Width)/2) -gt 2 -or
+           [math]::Abs((Field popup).Top-$bounds.Top-($bounds.Height-(Field popup).Height)/2) -gt 2){throw 'Popup center'}
+        $settings=Field preferences
+        $settings.GetType().GetMethod('SelectSection',$flags).Invoke($settings,@(4))
+        $donation=$settings.GetType().GetField('pages',$flags).GetValue($settings)[4].Controls[0]
         try {
-            $donation.Opacity=0
-            $donation.Show()
             $images=@()
             foreach($amount in '￥5.00','￥9.90','￥19.90','￥50.00','自定义') {
                 ($donation.Controls | Where-Object Text -eq $amount).PerformClick()
@@ -90,7 +95,7 @@ try {
                 $images+=$view.Image
             }
             Write-Output 'PASS four fixed amounts and custom select distinct payment images'
-        } finally { $donation.Dispose() }
+        } finally { (Field popup).Close() }
         Press F11
         if ($form.WindowState -ne 'Maximized') {throw 'Native maximize'}
         Press F11
@@ -130,7 +135,14 @@ try {
         if($event.Kind -ne 'Rename' -or $event.Name -ne '实验室甲' -or $event.DeviceId -ne 'peer'){throw 'Wrong device rename'}
         $ui.Notify('')
         Press Escape
+        $move=$type.GetMethod('MoveIndicator',$flags)
+        1..25 | ForEach-Object {$move.Invoke($form,@())}
+        $origin=Field band
         Press P
+        $move.Invoke($form,@())
+        if((Field band) -eq $origin -or (Field band) -eq (Field destination)){throw 'Navigation did not animate'}
+        1..25 | ForEach-Object {$move.Invoke($form,@())}
+        if((Field band) -ne (Field nav)[1].Top){throw 'Navigation target'}
         if((Field page) -ne (Field jobs)){throw 'Progress'}
         Press K
         if(!(Field cancel).Visible){throw 'Missing confirmation'}

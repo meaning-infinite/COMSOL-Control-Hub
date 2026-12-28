@@ -19,7 +19,7 @@ function Save-DesktopFrame([string]$Page) {
     [Windows.Forms.Application]::DoEvents()
     for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
     $path = Join-Path $destination "studio-$Page.png"
-    $surface = if($Page -in 'settings','thanks'){$popup}elseif($Page -eq 'feedback' -or $Page -like 'donation-*'){$dialog}else{$form}
+    $surface = if($Page -in 'settings','thanks','keys' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
     $image = [Drawing.Bitmap]::new($surface.ClientSize.Width,$surface.ClientSize.Height)
     $origin=[Drawing.Point]::Empty
     $surface.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$surface.Size))
@@ -120,18 +120,16 @@ try {
     $preferences=$type.GetField('preferences','Instance,NonPublic').GetValue($form)
     $preferences.GetType().GetMethod('SelectSection',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($preferences,@(4))
     Save-DesktopFrame thanks
-    $popup.Close()
-    $dialog=$ui.GetType().GetMethod('Donation',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,@([string]$repo))
-    $dialog.Opacity=0
-    $dialog.FormBorderStyle='None'
-    $dialog.Show()
+    $dialog=$preferences.GetType().GetField('pages','Instance,NonPublic').GetValue($preferences)[4].Controls[0]
     foreach($amount in '￥5.00','￥9.90','￥19.90','￥50.00','自定义') {
         ($dialog.Controls | Where-Object Text -eq $amount).PerformClick()
         $code=$dialog.Controls | Where-Object {$_ -is [Windows.Forms.PictureBox]}
         if ($code.AccessibleName -ne ($amount+' 支付宝收款码')) { throw 'Donation selection' }
         Save-DesktopFrame ('donation-'+$amount)
     }
-    $dialog.Dispose()
+    $preferences.OpenKeys()
+    Save-DesktopFrame keys
+    $popup.Close()
     $feedback=$ui.GetType().GetNestedType('FeedbackDialog','NonPublic')
     $dialog=[Activator]::CreateInstance($feedback,@($version,[single]($Dpi/96)))
     $dialog.Opacity=0
@@ -202,6 +200,9 @@ try {
     Save-DesktopFrame permissions
     $ui.SetLink(3,'接收文件','核对文件清单',@('拒绝接收','选择接收目录'),@('透射光谱.csv','谐振场分布.png'),-1,$true,'review')
     Save-DesktopFrame transfer
+    $ui.SetManagedDevice('draft')
+    $ui.SetLink(4,'选择网卡','邀请有效期为 3 分钟。',@('192.168.1.2   以太网'),@(),-1,$false,'address')
+    Save-DesktopFrame pairing
 } finally {
     if($form){$form.Dispose()}
     $ui.Dispose()

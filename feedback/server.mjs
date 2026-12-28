@@ -1,5 +1,6 @@
 // Maintainer only. Run separately from the public desktop distribution.
 import {createServer} from 'node:https';
+import {createServer as httpServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
@@ -12,6 +13,7 @@ export function handler(token, send=fetch, now=Date.now) {
       res.writeHead(status,{'Cache-Control':'no-store','Content-Type':'text/plain'});
       res.end(value);
     };
+    if (req.method==='GET' && req.url==='/healthz') return finish(200,'ok');
     if (req.method!=='POST' || req.url!=='/issues') return finish(404);
     if (req.headers.origin || req.headers['x-hub-feedback']!=='1' ||
         !/^text\/plain(;|$)/i.test(req.headers['content-type']||'')) return finish(403);
@@ -53,7 +55,11 @@ export function handler(token, send=fetch, now=Date.now) {
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const env=process.env;
-  createServer({key:readFileSync(env.HUB_TLS_KEY),cert:readFileSync(env.HUB_TLS_CERT),
+  if(env.RENDER==='true' && env.HUB_MANAGED_TLS==='1') {
+    // Only Render terminates TLS. Direct deployments require a certificate.
+    httpServer({requestTimeout:15000,headersTimeout:10000},handler(env.HUB_ISSUE_TOKEN))
+      .listen(Number(env.PORT || 10000),'0.0.0.0');
+  } else createServer({key:readFileSync(env.HUB_TLS_KEY),cert:readFileSync(env.HUB_TLS_CERT),
     requestTimeout:15000,headersTimeout:10000},handler(env.HUB_ISSUE_TOKEN))
     .listen(Number(env.PORT||8443));
 }

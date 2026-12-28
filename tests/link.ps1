@@ -14,6 +14,7 @@ namespace ComsolCli {
     using System.Threading;
     public sealed partial class TerminalLink {
         static volatile bool silence;
+        static string fixtureInvitation;
         static void Wait(TerminalLink link,string mode){
             for(int i=0;i<220;i++){
                 lock(link.gate){
@@ -155,6 +156,8 @@ namespace ComsolCli {
             var command=new WorkspaceRequest{Action=6,Agent=true};
             control.LocalVersion="v3.2.0";worker.LocalVersion="v3.2.1";
             lock(control.gate)control.agentMask=UpdateHub;
+            // Revoke the new-pair default before testing an unauthorized update.
+            lock(worker.gate)worker.agentMask&=~UpdateHub;
             worker.Publish(legacy);CheckFrame(control,legacy);
             Thread.Sleep(650);
             if(control.PeerVersion!=""||worker.PeerVersion!=""||control.Queue(command))throw new Exception("legacy poll changed");
@@ -341,12 +344,20 @@ namespace ComsolCli {
             File.WriteAllText(Path.Combine(src,"ignore.exe"),"sample");
             string first=Path.Combine(root,"a.pair"), second=Path.Combine(root,"b.pair");
             using(var a=new TerminalLink(root,first,false))using(var b=new TerminalLink(root,second,false)){
-                a.personal=true;
-                a.Start(delegate{a.Host(IPAddress.Loopback);});
+                a.BeginPairing();b.BeginPairing();
+                a.addresses.Add(IPAddress.Loopback);
+                a.Display("address","fixture","","127.0.0.1");
+                if(!a.DesktopPair(a.revision,"pairHost",0))throw new Exception("desktop invite");
                 Wait(a,"invite");
-                string code=a.invitation;
-                b.Start(delegate{b.Join(code);});
+                fixtureInvitation=a.invitation;
+                b.DesktopPair(b.revision,"pairJoin",-1);
                 Wait(b,"ready");Wait(a,"ready");
+                if(a.AgentMask!=31 || b.AgentMask!=23 || b.DiskMask!=7 || b.Allows(7,true) || b.Allows(8,true) || b.Allows(9,true))
+                    throw new Exception("new pair grants or Agent isolation");
+                Console.WriteLine("PASS new pair grants and manual-only disk access");
+                // Persist explicit denials for the legacy reconnect and scope tests below.
+                lock(a.gate){a.agentMask=0;a.SavePermissions();}
+                lock(b.gate){b.agentMask=0;b.manualDisk=false;b.SavePermissions();}
                 Transfer(a,b,model,root);
                 a.peer.Client.Shutdown(System.Net.Sockets.SocketShutdown.Both);
                 for(int i=0;i<100&&a.reconnects==0;i++)Thread.Sleep(50);
@@ -508,6 +519,8 @@ namespace ComsolCli {
 '@
 # Simulate a silent peer without closing the socket or changing any Windows network settings.
 $source=$source.Replace('if(personal)ClientExchange(r,w);else ServerExchange(r,w);','if(personal){while(silence&&!stopped)Thread.Sleep(50);ClientExchange(r,w);}else ServerExchange(r,w);')
+# Inject only fixture invitations, without reading or writing the Windows clipboard.
+$source=$source.Replace('string code=Clipboard.GetText().Trim();','string code=fixtureInvitation;')
 # Only the local fixture accepts a loopback invitation.
 $source=$source.Replace('return a.Length==4&&','return IPAddress.IsLoopback(ip)||a.Length==4&&')
 $source=$source.Replace('if(!ValidAddress(ip)||port<1024)','if(!IPAddress.IsLoopback(ip)||port<1024)')

@@ -128,6 +128,22 @@ namespace ComsolCli {
         }
         string PolicyFile {get{return profile+".access";}}
         string Identity {get{return paired?workspace:"local";}}
+        // Initialize only at creation. Never replace a stored denial or restore
+        // broad permissions when an existing pairing loses its policy file.
+        public void InitializeLocalAccess(){
+            lock(gate){
+                if(paired || profile==null || File.Exists(PolicyFile))return;
+                agentMask=Inspect|Submit|Download|ReadResult;
+                SavePermissions();
+            }
+        }
+        void InitializePairAccess(){
+            LoadPermissions();
+            if(!pairingOnly || File.Exists(PolicyFile))return;
+            agentMask=Inspect|Submit|Download|UpdateHub|(personal?ReadResult:0);
+            manualDisk=!personal;
+            SavePermissions();
+        }
         void LoadPermissions(){
             if(profile==null||paired&&workspace.Length==0)return;
             lock(gate){
@@ -285,7 +301,7 @@ namespace ComsolCli {
             var options=new List<string>{"本机作为控制端    创建邀请，向对方提交作业","本机作为计算端    接受邀请，在本机运行 COMSOL"};
             if(!pairingOnly)options.Add("Agent 权限");
             Display("start","本机在这次连接中做什么？",
-                "请先在提交作业的电脑上创建邀请。",options.ToArray());
+                "仅连接可信设备。新配对默认开放作业、Agent、更新和人工磁盘访问。",options.ToArray());
         }
         void ResultRoots(){
             pickRoot=pickDir="";pickKind="resultRoots";

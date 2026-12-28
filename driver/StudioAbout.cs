@@ -11,11 +11,20 @@ namespace ComsolCli {
         sealed class Guide : System.Windows.Forms.Panel {
             readonly List<Bitmap> pictures=new List<Bitmap>();
             readonly List<Control> blocks=new List<Control>();
-            readonly Font heading;
-            public Guide(string root) {
+            Font heading,subheading;
+            public void SetZoom(float value) {
+                var before=Font; var oldTitle=heading;var oldSection=subheading;
+                Font=new Font("Microsoft YaHei UI",17*value,GraphicsUnit.Pixel);
+                heading=new Font(Font.FontFamily,23*value,FontStyle.Bold,GraphicsUnit.Pixel);
+                subheading=new Font(Font.FontFamily,18*value,FontStyle.Bold,GraphicsUnit.Pixel);
+                foreach(Control block in blocks) if(block is Label)
+                    block.Font=block.Tag!=null?subheading:block.Font.Bold?heading:Font;
+                if(oldTitle!=null) {before.Dispose();oldTitle.Dispose();oldSection.Dispose();}
+                Arrange();
+            }
+            public Guide(string root,float zoom) {
                 Dock=DockStyle.Fill; BackColor=Snow; DoubleBuffered=true; AutoScroll=true;
-                Font=new Font("Microsoft YaHei UI",15,GraphicsUnit.Pixel);
-                heading=new Font(Font.FontFamily,19,FontStyle.Bold,GraphicsUnit.Pixel);
+                SetZoom(zoom);
                 Add("COMSOL 控制中台",true);
                 try {
                     foreach(string raw in File.ReadAllLines(Path.Combine(root,"README.md"))) {
@@ -34,7 +43,7 @@ namespace ComsolCli {
                         string clean=Regex.Replace(line,@"\[(.*?)\]\([^)]+\)","$1").Trim('#',' ','|')
                             .Replace("**","").Replace("`","").Replace(" | ","    ·    ");
                         if(clean.StartsWith("- "))clean="•   "+clean.Substring(2);
-                        if(clean!="") Add(clean,line.StartsWith("#"));
+                        if(clean!="") Add(clean,line.StartsWith("#"),line.StartsWith("###"));
                     }
                 } catch(IOException) { Add("无法读取安装目录中的 README.md。",false); }
                 var open=Tool("在 GitHub 阅读完整文档",delegate {
@@ -45,9 +54,10 @@ namespace ComsolCli {
                 Resize+=delegate {Arrange();}; VisibleChanged+=delegate {if(Visible) Arrange();};
                 Arrange();
             }
-            void Add(string value,bool title) {
-                var label=Caption(value,title?Ocean:Navy);
-                label.Font=title?heading:Font;label.AutoEllipsis=false;
+            void Add(string value,bool title,bool minor=false) {
+                var label=Caption(value,minor?Navy:title?Ocean:Color.FromArgb(48,66,87));
+                if(minor)label.Tag="section";
+                label.Font=minor?subheading:title?heading:Font;label.AutoEllipsis=false;
                 Controls.Add(label); blocks.Add(label);
             }
             void Arrange() {
@@ -68,7 +78,7 @@ namespace ComsolCli {
                 } finally {ResumeLayout(true);}
             }
             protected override void Dispose(bool disposing) {
-                if(disposing) { foreach(var bitmap in pictures) bitmap.Dispose();heading.Dispose(); }
+                if(disposing) { foreach(var bitmap in pictures) bitmap.Dispose();heading.Dispose();subheading.Dispose();Font.Dispose(); }
                 base.Dispose(disposing);
             }
         }
@@ -77,74 +87,72 @@ namespace ComsolCli {
             using(var source=Image.FromStream(stream))return new Bitmap(source);
         }
         sealed class Thanks : System.Windows.Forms.Panel {
+            readonly PictureBox view=new PictureBox {SizeMode=PictureBoxSizeMode.Zoom};
+            readonly Label message=Caption("",Slate);
+            readonly Button[] buttons=new Button[5];
+            readonly string[] names={"alipay-5.jpg","alipay-9.90.jpg","alipay-19.90.jpg","alipay-50.jpg","alipay.jpg"};
             readonly string root;
+            int selected;
             public Thanks(string root) {
                 this.root=root; Dock=DockStyle.Fill; BackColor=Snow; DoubleBuffered=ResizeRedraw=true;
-                var show=Tool("支付宝赞赏",Open,true);
-                Controls.Add(show);
-                Resize+=delegate {show.SetBounds((Width-200)/2,Height/2+55,200,45);};
-                Cursor=Cursors.Hand; Click+=delegate {Open();};
+                var amounts=new[]{"￥5.00","￥9.90","￥19.90","￥50.00","自定义"};
+                Controls.AddRange(new Control[]{view,message});
+                for(int i=0;i<buttons.Length;i++) {
+                    int index=i;
+                    buttons[i]=Tool(amounts[i],delegate {SelectAmount(index);});
+                    Controls.Add(buttons[i]);
+                }
+                VisibleChanged+=delegate {if(Visible && view.Image==null) SelectAmount(selected);};
+                Resize+=delegate {
+                    int gap=Width/32, left=Width/2+gap, w=(Width-left-2*gap)/2, h=Height/11;
+                    view.SetBounds(gap,gap,Width/2-gap*2,Height-2*gap);
+                    for(int j=0;j<5;j++)
+                        buttons[j].SetBounds(left+(j%2)*(w+gap/2),Height*4/10+(h+gap/2)*(j/2),j==4?2*w+gap/2:w,h);
+                    message.SetBounds(left,buttons[4].Bottom+gap/3,2*w+gap/2,2*h);
+                };
+            }
+            void SelectAmount(int index) {
+                selected=index;
+                var previous=view.Image;
+                view.Image=null;
+                if(previous!=null) previous.Dispose();
+                string amount=buttons[index].Text;
+                view.AccessibleName=amount+" 支付宝收款码";
+                try {
+                    view.Image=Picture(Path.Combine(root,"assets",names[index]));
+                    message.Text=index==4?"请用支付宝扫码，自行输入赞赏金额。":"请用支付宝扫码，核对金额 "+amount+" 后确认。";
+                } catch(IOException) { message.Text="未找到此金额的收款码。"; }
+                for(int j=0;j<5;j++) {
+                    buttons[j].BackColor=index==j?Ocean:Ice;
+                    buttons[j].ForeColor=index==j?Snow:Navy;
+                    buttons[j].FlatAppearance.MouseOverBackColor=index==j?Ocean:Stroke;
+                }
+            }
+            protected override void Dispose(bool disposing) {
+                if(disposing && view.Image!=null) view.Image.Dispose();
+                base.Dispose(disposing);
             }
             protected override void OnPaint(PaintEventArgs e) {
                 base.OnPaint(e);
-                using(var wish=new Font("Microsoft YaHei UI",Math.Max(12,Math.Min(17,Width/32)),GraphicsUnit.Pixel))
-                    TextRenderer.DrawText(e.Graphics,"祝您 SCI 天天有 一区，CNS 月月发 封面",wish,
-                        new Rectangle(0,Height/2-18,Width,38),Slate,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
-                using(var font=new Font("Microsoft YaHei UI",Math.Max(12,Math.Min(25,Width/26)),FontStyle.Italic,GraphicsUnit.Pixel))
-                using(var struck=new Font(font,FontStyle.Italic|FontStyle.Strikeout)) {
-                    string[] words={"赛博乞讨：buy me ","a coffee"," tokens"};
+                int left=Width/2+Width/32, y=Height/9;
+                using(var title=new Font("Microsoft YaHei UI",Width/36f,FontStyle.Bold,GraphicsUnit.Pixel))
+                using(var font=new Font("Segoe UI",Width/34f,FontStyle.Italic,GraphicsUnit.Pixel))
+                using(var wish=new Font("Microsoft YaHei UI",Width/54f,GraphicsUnit.Pixel))
+                using(var pen=new Pen(Navy,Math.Max(2,Width/300f))) {
                     var fmt=TextFormatFlags.NoPadding|TextFormatFlags.SingleLine;
-                    int w=TextRenderer.MeasureText(e.Graphics,String.Concat(words),font,Size.Empty,fmt).Width;
-                    int x=(Width-w)/2;
-                    for(int i=0;i<words.Length;i++) {
-                        TextRenderer.DrawText(e.Graphics,words[i],i==1?struck:font,new Point(x,Height/2-75),Navy,fmt);
-                        x+=TextRenderer.MeasureText(e.Graphics,words[i],font,Size.Empty,fmt).Width;
+                    TextRenderer.DrawText(e.Graphics,"赛博乞讨：",title,new Point(left,y),Navy,fmt);
+                    y+=title.Height+4;
+                    int x=left;
+                    foreach(string word in new[]{"buy me ","a coffee"," tokens"}) {
+                        int width=TextRenderer.MeasureText(e.Graphics,word,font,Size.Empty,fmt).Width;
+                        TextRenderer.DrawText(e.Graphics,word,font,new Point(x,y),Ocean,fmt);
+                        if(word=="a coffee") e.Graphics.DrawLine(pen,x,y+font.Height*3/5,x+width,y+font.Height*3/5);
+                        x+=width;
                     }
+                    TextRenderer.DrawText(e.Graphics,"祝您：SCI 天天有 一区，CNS 月月发 封面",wish,
+                        new Point(left,y+font.Height+Height/28),Slate,fmt);
                 }
             }
-            void Open() {
-                try { using(var f=Donation(root)) f.ShowDialog(FindForm()); }
-                catch(IOException) { MessageBox.Show("未找到安装包中的支付宝二维码。"); }
-            }
-        }
-        static Form Donation(string root) {
-            var names=new[]{"alipay-5.jpg","alipay-9.90.jpg","alipay-19.90.jpg","alipay-50.jpg","alipay.jpg"};
-            var pictures=new List<Bitmap>();
-            try {
-                foreach(var name in names) pictures.Add(Picture(Path.Combine(root,"assets",name)));
-            } catch {
-                foreach(var item in pictures)item.Dispose();
-                throw;
-            }
-            var f=new Form {Text="支付宝赞赏",StartPosition=FormStartPosition.CenterParent,BackColor=Snow,
-                MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.FixedDialog,
-                Font=new Font("Microsoft YaHei UI",15,GraphicsUnit.Pixel),AutoScaleMode=AutoScaleMode.None,
-                ClientSize=new Size(516,Math.Min(704,Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea.Height-68))};
-            f.Disposed+=delegate {foreach(var image in pictures)image.Dispose();};
-            var view=new PictureBox {Image=pictures[0],SizeMode=PictureBoxSizeMode.Zoom,BackColor=Snow};
-            view.SetBounds(20,76,476,f.ClientSize.Height-148);
-            var message=Caption("",Slate);
-            message.TextAlign=ContentAlignment.MiddleCenter;
-            message.SetBounds(10,f.ClientSize.Height-65,496,53);
-            f.Controls.AddRange(new Control[]{view,message});
-            var amounts=new[]{"￥5.00","￥9.90","￥19.90","￥50.00","自定义"};
-            var buttons=new Button[5];
-            Action<int> select=delegate(int i) {
-                view.Image=pictures[i];
-                view.AccessibleName=amounts[i]+" 支付宝收款码";
-                message.Text=i==4?"请用支付宝扫码，自行输入赞赏金额。":"请用支付宝扫码，核对金额 "+amounts[i]+" 后确认。";
-                for(int j=0;j<5;j++) {
-                    buttons[j].BackColor=i==j?Ocean:Snow;buttons[j].ForeColor=i==j?Snow:Navy;
-                    buttons[j].FlatAppearance.MouseOverBackColor=i==j?Ocean:Ice;
-                }
-            };
-            for(int i=0;i<5;i++) {
-                int index=i;
-                var b=buttons[i]=Tool(amounts[i],delegate {select(index);});
-                b.SetBounds(18+i*97,18,90,40);f.Controls.Add(b);
-            }
-            select(0);
-            return f;
         }
     }
 }

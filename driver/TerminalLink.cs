@@ -107,6 +107,31 @@ namespace ComsolCli {
             byte[] b=ip.GetAddressBytes();
             return b.Length==4&&b[0]!=0&&b[0]!=127&&b[0]<224&&!(b[0]==169&&b[1]==254)&&!(b[0]==198&&(b[1]==18||b[1]==19));
         }
+        // A desktop click carries the revision of the displayed adapter list.
+        // Never resolve a stale selection against a different interface or pairing.
+        public bool DesktopPair(int rev,string action,int index) {
+            lock(gate) {
+                if(stopped || paired || !pairingOnly || revision!=rev) return false;
+                if(action=="pairCancel") {Dispose();return false;}
+                if(action=="pairCopy" && stage=="invite") Choose(revision,0);
+                if(stage!="address" && stage!="start") return false;
+                if(action=="pairHost" && stage=="address" && index>=0 && index<addresses.Count) {
+                    Choose(revision,index);
+                    return stage=="busy";
+                }
+                if(action=="pairJoin") {
+                    StartPage();
+                    Choose(revision,1);
+                    if(stage=="grant") Choose(revision,1);
+                    else {
+                        string reason=note;
+                        Choose(revision,0);
+                        note=reason; revision++;
+                    }
+                }
+                return false;
+            }
+        }
         void Interfaces() {
             addresses.Clear();
             var names=new List<string>();
@@ -187,7 +212,7 @@ namespace ComsolCli {
                         string code=Clipboard.GetText().Trim();
                         if(!code.StartsWith(Signature,StringComparison.Ordinal)||code.Length>240){note="剪贴板没有邀请。先在另一台电脑点「复制邀请」。";revision++;return;}
                         pendingInvite=code;
-                        Display("grant","本机作为计算端 · 确认授权","对方可在专属目录提交作业和取回结果。Agent 默认关闭。","取消","授权并连接");return;
+                        Display("grant","本机作为计算端 · 确认授权","新配对默认开放作业、Agent、更新和人工磁盘访问。仅连接可信设备。","取消","授权并连接");return;
                     }
                     if(stage=="address"){
                         IPAddress ip=addresses[index];
@@ -206,7 +231,7 @@ namespace ComsolCli {
                         data.SetText(invitation,TextDataFormat.UnicodeText);
                         data.SetData("ExcludeClipboardContentFromMonitorProcessing",false,new MemoryStream(new byte[4]));
                         Clipboard.SetDataObject(data,true,3,60);copied=invitation;
-                        note=stage=="invite"?"在另一台电脑按 F3，选「本机作为计算端」。":"到计算端点「粘贴新地址」。";
+                        note=stage=="invite"?"邀请已复制，请在计算端粘贴。邀请有效期为 3 分钟。":"到计算端点「粘贴新地址」。";
                         revision++;return;
                     }
                     if(stage=="ready"&&index==0){
