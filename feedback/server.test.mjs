@@ -3,7 +3,11 @@ import {Readable} from 'node:stream';
 import {handler} from './server.mjs';
 let calls=0;
 const relay=handler('fixture',async(url,options)=>{
-  assert.equal(url,'https://api.github.com/repos/meaning-infinite/COMSOL-Control-Hub/issues');
+  const full_name=calls===0?'meaning-infinite/COMSOL-Control-Hub':'meaning-infinite/COMSOL-Hub';
+  assert.equal(options.redirect,'error');
+  if(url==='https://api.github.com/repositories/1455127772')
+    return {status:200,json:async()=>({id:1455127772,full_name})};
+  assert.equal(url,'https://api.github.com/repos/'+full_name+'/issues');
   assert.equal(options.headers.Authorization,'Bearer fixture');
   assert.ok(!options.body.includes('@team'));
   calls++;
@@ -29,6 +33,7 @@ for (const [instance,status] of [[missing,503],[relay,200]]) {
   });
 }
 assert.equal(await post(valid,missing),503);
+assert.equal(await post(valid,handler('fixture',async()=>({status:200,json:async()=>({id:12,full_name:'other/repo'})}))),503);
 for(const code of [401,403,404,429,500]) {
   assert.equal(await post(valid,handler('fixture',async()=>({status:code}))),code===429?429:code===500?502:503);
 }

@@ -43,10 +43,17 @@ export function handler(token, send=fetch, now=Date.now) {
       const body='来自桌面端的免登录反馈，由服务代发。内容未经维护者核实。\n\n'+
         text.replace(/@/g,'＠').split('\n').map(line=>'    '+line).join('\n');
       const title='['+match[2]+'] '+match[1]+(match[3]?' · '+match[3]:'')+' · 用户反馈';
-      const response=await send('https://api.github.com/repos/meaning-infinite/COMSOL-Control-Hub/issues',{
-        method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
-        headers:{Authorization:'Bearer '+token,'User-Agent':'COMSOL-Control-Hub',
-          Accept:'application/vnd.github+json','Content-Type':'application/json'},
+      // Resolve the immutable repository id before posting. Never follow a redirect
+      // with a write token or accept a repository name from the desktop client.
+      const headers={Authorization:'Bearer '+token,'User-Agent':'COMSOL-Hub',Accept:'application/vnd.github+json'};
+      const signal=AbortSignal.timeout(10000);
+      const meta=await send('https://api.github.com/repositories/1455127772',{headers,redirect:'error',signal});
+      if(meta.status!==200)return finish(meta.status===429?429:meta.status>=500?502:503);
+      const repo=await meta.json();
+      if(repo.id!==1455127772 || !/^meaning-infinite\/COMSOL-(Control-)?Hub$/.test(repo.full_name))return finish(503);
+      const response=await send('https://api.github.com/repos/'+repo.full_name+'/issues',{
+        method:'POST',redirect:'error',signal,
+        headers:{...headers,'Content-Type':'application/json'},
         body:JSON.stringify({title,body})
       });
       if(response.status===401 || response.status===403 || response.status===404) return finish(503);
