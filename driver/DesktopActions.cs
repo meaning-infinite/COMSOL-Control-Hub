@@ -5,6 +5,19 @@ namespace ComsolCli
 
     public sealed partial class Terminal
     {
+        // Snapshots are generated on the PowerShell thread and contain no live link handles.
+        string inspectorId="", inspectorStage="";
+        string[] connectionRows=new string[0], accessRows=new string[0], routeRows=new string[0];
+        public string InspectorId {get{lock(sync) return deviceMenu?Focused.Id:"";}}
+        public void SetInspector(string id,string stage,string[] connection,string[] permissions,string[] routes) {
+            lock(sync) {
+                if(id!=InspectorId) return;
+                inspectorId=id; inspectorStage=stage??"";
+                connectionRows=connection??new string[0]; accessRows=permissions??new string[0]; routeRows=routes??new string[0];
+                dirty=true;
+            }
+        }
+
         sealed partial class Window
         {
             readonly StudioPanel devicesPage=new StudioPanel { BackColor=Paper };
@@ -16,8 +29,10 @@ namespace ComsolCli
                 ScrollBars=ScrollBars.Vertical, BackColor=Paper, ForeColor=Slate };
             readonly TextBox rename=new TextBox { MaxLength=24, ImeMode=ImeMode.On,BorderStyle=BorderStyle.FixedSingle };
             readonly Label heading=Caption("",Navy), countLine=Caption("",Slate), subtitle=Caption("",Slate),
-                identity=Caption("",Ocean), summaryLine=Caption("",Navy), explanation=Caption("",Slate);
-            readonly Button[] deviceTools=new Button[7];
+                identity=Caption("",Ocean);
+            readonly StudioPanel options=new StudioPanel { AutoScroll=true,BackColor=Snow };
+            Button addDevice,confirmDevice,backDevice,pencil;
+            string optionsKey="";
             bool bindingDevices;
             int displayedRevision;
             string displayedId;
@@ -40,23 +55,109 @@ namespace ComsolCli
                 rename.TextChanged+=delegate {
                     lock(ui.sync) if(!bindingDevices && ui.renaming) ui.ReplaceName(rename.Text);
                 };
-                var keys=new[]{ConsoleKey.Enter,ConsoleKey.Escape,ConsoleKey.R,ConsoleKey.M,ConsoleKey.F4,ConsoleKey.F6,ConsoleKey.F3};
-                string[] labels={"设为计算目标","返回","重命名","连接管理","网络线路","访问权限","＋  添加设备"};
-                for(int i=0;i<keys.Length;i++) {
-                    var key=keys[i];
-                    deviceTools[i]=Tool(labels[i],delegate { DeviceCommand(key); },i==0 || i==6);
-                    if(i!=6) inspector.Controls.Add(deviceTools[i]);
-                }
-                devicesPage.Controls.AddRange(new Control[]{directory,inspector,countLine,deviceTools[6]});
-                inspector.Controls.AddRange(new Control[]{heading,subtitle,identity,summaryLine,explanation,note,actions,rename});
+                addDevice=Tool("＋  添加设备",delegate {DeviceCommand(ConsoleKey.F3);},true);
+                confirmDevice=Tool("确定",delegate {DeviceCommand(ConsoleKey.Enter);},true);
+                backDevice=Tool("返回",delegate {DeviceCommand(ConsoleKey.Escape);});
+                pencil=Tool("",delegate {DeviceCommand(ConsoleKey.R);});
+                pencil.AccessibleName="重命名设备"; pencil.FlatAppearance.BorderSize=0;
+                pencil.Paint+=delegate(object sender,PaintEventArgs e) {
+                    var g=e.Graphics;
+                    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.ScaleTransform(scale,scale);
+                    using(var p=new Pen(Ocean,1.65f)) {
+                        g.DrawPolygon(p,new Point[]{new Point(7,24),new Point(8,19),new Point(21,6),new Point(25,10),new Point(12,23)});
+                        g.DrawLine(p,18,9,22,13); g.DrawLine(p,16,24,25,24);
+                    }
+                };
+                devicesPage.Controls.AddRange(new Control[]{directory,inspector,countLine,addDevice});
+                inspector.Controls.AddRange(new Control[]{heading,subtitle,identity,options,pencil,note,actions,rename,confirmDevice,backDevice});
+            }
+            void DirectAction(string id,string stage,int mode,int index,string label) {
+                if(label.StartsWith("人工文件访问") && label.EndsWith("关") &&
+                    MessageBox.Show(this,"允许此配对控制端的人工操作浏览本机各磁盘？启用后，可按查看、提交和下载权限浏览、新增和读取文件。此权限独立于作业目录限制，不授予 Agent。","确认开放人工文件访问",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
+                Modify(delegate {
+                    if(ui.InspectorId!=id || ui.inspectorStage!=stage) return;
+                    ui.returnToDevices=true;
+                    ui.Send(new UiCommand { Kind="Manage",DeviceId=id,Mode=mode,Groups=new[]{index},Policy="inline",Name=label,JobDir=stage });
+                });
+            }
+            void FillOptions(DeviceInfo d) {
+                bool loaded=d.Id==ui.inspectorId;
+                string stage=ui.inspectorStage;
+                string key=String.Join("|",d.Id,loaded,stage,scale,options.Width,
+                    String.Join("|",ui.accessRows),String.Join("|",ui.routeRows),String.Join("|",ui.connectionRows));
+                if(optionsKey==key) return;
+                bool sameDevice=optionsKey.StartsWith(d.Id+"|",StringComparison.Ordinal);
+                optionsKey=key;
+                int scroll=sameDevice?-options.AutoScrollPosition.Y:0;
+                options.SuspendLayout();
+                try {
+                    options.AutoScrollPosition=Point.Empty;
+                    while(options.Controls.Count>0) options.Controls[0].Dispose();
+                    int y=0,w=options.Width-SystemInformation.VerticalScrollBarWidth-U(6);
+                    if(!loaded) {
+                        var pending=Caption("正在读取设备配置…",Slate);
+                        pending.SetBounds(0,0,w,U(44));options.Controls.Add(pending);return;
+                    }
+                    foreach(int mode in new[]{3,4,5}) {
+                        string[] entries=mode==3?ui.connectionRows:mode==4?ui.routeRows:ui.accessRows;
+                        if(mode==3 && (d.Local || stage=="policy" || stage=="routes")) continue;
+                        if(mode!=3 && !d.Paired && !d.Local) continue;
+                        string section="";
+                        var order=new System.Collections.Generic.List<int>();
+                        for(int i=0;i<entries.Length;i++) {
+                            if(mode==5 && entries[i].StartsWith("同步本窗口")) {
+                                int firstAgent=order.FindIndex(n=>entries[n].StartsWith("Agent"));
+                                if(firstAgent>=0) { order.Insert(firstAgent,i); continue; }
+                            }
+                            order.Add(i);
+                        }
+                        foreach(int i in order) {
+                            string label=entries[i];
+                            if(label=="返回" || label.Length==0) continue;
+                            if(mode==3 && (label.Contains("权限") || label=="网络线路" || label=="进入远程工作区")) continue;
+                            string title=mode==4?"网络线路":mode==3?"连接":label.StartsWith("人工文件访问")?"人工文件传输":
+                                label.StartsWith("Agent") || label.Contains("MCP")?"Agent 权限":"作业权限";
+                            if(title!=section) {
+                                section=title;
+                                var group=Caption(title,Ocean);group.Font=sectionFont;
+                                group.SetBounds(0,y,w,U(41));options.Controls.Add(group); y+=U(41);
+                            }
+                            int index=i,command=mode;
+                            bool currentRoute=mode==4 && label.EndsWith(" · 返回概览");
+                            string text=label.Replace("Agent    ","").Replace(" · 返回概览","");
+                            bool toggle=text.EndsWith("    开") || text.EndsWith("    关"),on=text.EndsWith("    开");
+                            if(toggle) text=text.Substring(0,text.Length-5);
+                            var action=Tool(text,delegate {DirectAction(d.Id,stage,command,index,label);});
+                            action.TextAlign=ContentAlignment.MiddleLeft; action.Padding=new Padding(U(12),0,U(62),0);
+                            action.FlatAppearance.BorderSize=0; action.BackColor=Paper;
+                            action.AccessibleName=currentRoute?text:label;
+                            action.Enabled=!currentRoute;
+                            action.ForeColor=text.Contains("断开") || text.Contains("移除")?Color.Firebrick:Navy;
+                            action.SetBounds(0,y,w,U(41)); y+=U(44);
+                            action.Paint+=delegate(object sender,PaintEventArgs e) {
+                                if(currentRoute) return;
+                                if(!toggle) {
+                                    WriteLine(e.Graphics,"›",sectionFont,Slate,new Rectangle(action.Width-U(30),0,U(22),action.Height));return;
+                                }
+                                var g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                                int x=action.Width-U(55),top=U(10),size=U(20),shift=U(17);
+                                using(var b=new SolidBrush(on?Jade:Color.FromArgb(145,160,179))) {
+                                    g.FillEllipse(b,x,top,size,size); g.FillEllipse(b,x+shift,top,size,size);
+                                    g.FillRectangle(b,x+size/2,top,shift,size);
+                                }
+                                g.FillEllipse(Brushes.White,x+U(3)+(on?shift:0),top+U(3),size-2*U(3),size-2*U(3));
+                            };
+                            options.Controls.Add(action);
+                        }
+                        if(section!="") y+=U(8);
+                    }
+                } finally { options.ResumeLayout(true); options.AutoScrollPosition=new Point(0,scroll); }
             }
             void DeviceCommand(ConsoleKey key) {
                 lock(ui.sync) {
                     if(ui.linkPage && (ui.linkRevision!=displayedRevision || ui.managedId!=displayedId)) return;
                     if(!ui.linkPage && ui.Focused.Id!=displayedId) return;
-                    if(!ui.linkPage && !ui.renaming && key==ConsoleKey.Enter && ui.Focused.Selectable && !ui.Focused.Pending) {
-                        SwitchTarget(displayedId); return;
-                    }
                     ui.Key(key,'\0',false,false);
                 }
                 RefreshPage();
@@ -66,14 +167,16 @@ namespace ComsolCli
                 bool link=ui.linkPage,edit=ui.renaming;
                 int divider=Math.Min(U(330),w*35/100);
                 countLine.SetBounds(0,0,divider,line);
-                deviceTools[6].SetBounds(0,h-line,divider,line);
+                addDevice.SetBounds(0,h-line,divider,line);
                 directory.RowHeight=U(78); directory.SetBounds(0,line+U(9),divider,h-line*2-U(20));
                 directory.Arrange();
                 ui.deviceCount=directory.Capacity;
                 int start=link?0:divider+U(16);
                 inspector.SetBounds(start,0,w-start,h);
                 int wide=inspector.Width-2*p;
-                heading.SetBounds(p,p,wide,U(40));
+                int titleWidth=link?wide:Math.Min(wide-U(185),TextRenderer.MeasureText(heading.Text,headingFont).Width+U(6));
+                heading.SetBounds(p,p,titleWidth,U(40));
+                pencil.SetBounds(p+titleWidth,p+U(4),U(32),U(32));
                 subtitle.SetBounds(p,p+U(45),wide,U(29));
                 int top=p+U(90);
                 rename.SetBounds(p,top,wide,U(38));
@@ -84,15 +187,13 @@ namespace ComsolCli
                 actions.SetBounds(p,top+info+U(10),wide,Math.Max(1,h-top-info-line-p-U(32)));
                 ui.linkCount=Math.Max(1,actions.Height/row);
                 ui.linkVisible=Math.Max(1,note.Height/Font.Height);
-                identity.SetBounds(p,top,wide,line);
-                summaryLine.SetBounds(p,top+line+U(4),wide,line);
-                explanation.SetBounds(p,top+line*2+U(12),wide,U(56));
+                identity.SetBounds(p+wide-U(143),p,U(143),line);
+                identity.TextAlign=ContentAlignment.MiddleRight;
+                options.SetBounds(p,top-U(8),wide,h-top-p+U(8));
+                if(!link && !edit && options.Visible) FillOptions(ui.Focused);
                 int y=h-line-p;
-                deviceTools[0].SetBounds(p+wide-U(156),y,U(156),line);
-                deviceTools[1].SetBounds(p,y,U(94),line);
-                int cell=(wide-U(12))/2;
-                for(int i=2;i<=5;i++)
-                    deviceTools[i].SetBounds(p+((i-2)%2)*(cell+U(12)),top+line*2+U(84)+((i-2)/2)*(line+U(10)),cell,line);
+                confirmDevice.SetBounds(p+wide-U(156),y,U(156),line);
+                backDevice.SetBounds(p,y,U(94),line);
             }
             void BindDevices() {
                 bindingDevices=true;
@@ -108,24 +209,17 @@ namespace ComsolCli
                     heading.Text=link?ui.linkTitle:edit?"重命名设备":d.Name;
                     subtitle.Text=link?ui.ManagedTitle:edit?"名称仅在本机显示，最多 24 个字符":d.Role+"     ·     "+ui.DeviceVersion(d);
                     note.Visible=actions.Visible=link;
-                    countLine.Visible=directory.Visible=deviceTools[6].Visible=!link;
-                    deviceTools[6].Enabled=directory.Enabled=!edit;
-                    identity.Visible=summaryLine.Visible=explanation.Visible=!link && !edit;
+                    countLine.Visible=directory.Visible=addDevice.Visible=!link;
+                    addDevice.Enabled=directory.Enabled=!edit;
+                    identity.Visible=pencil.Visible=options.Visible=!link && !edit;
                     identity.ForeColor=d.Pending?Color.DarkOrange:d.Online?Jade:Slate;
-                    identity.Text="●  "+d.Status+(d.Local?"": "       "+d.Latency);
-                    summaryLine.Text=String.IsNullOrWhiteSpace(d.Detail)?(d.Online?"暂无活动":"等待设备重新连接"):d.Detail;
-                    explanation.Text=d.Pending?"有连接或传输请求待确认。":d.Local?"管理本机名称与 Agent 权限。":
-                        d.Controller?"可在侧栏切换计算目标。更改线路或权限只影响这台设备。":"此控制端可以向本机提交已授权的作业。";
+                    identity.Text="●  "+d.Status+(d.Local?"": "   "+d.Latency);
+                    if(!edit && !link && !String.IsNullOrWhiteSpace(d.Detail)) subtitle.Text+="    ·    "+d.Detail;
                     rename.Visible=edit;
-                    deviceTools[0].Text=edit?"保存名称":link?"执行所选操作":d.Pending?"查看请求":
-                        !d.Selectable?"查看连接":d.Id==ui.activeId?"当前计算目标":"设为计算目标";
-                    deviceTools[0].Enabled=edit || (link?ui.linkActions.Length>0:d.Id!=ui.activeId || d.Pending);
-                    deviceTools[1].Visible=edit || link;
-                    deviceTools[1].Text=edit?"取消":"返回";
-                    deviceTools[2].Visible=!edit && !link;
-                    deviceTools[3].Visible=!edit && !link && !d.Local && d.Selectable;
-                    deviceTools[4].Visible=!edit && !link && !d.Local && d.Paired;
-                    deviceTools[5].Visible=!edit && !link && (d.Local || d.Paired);
+                    confirmDevice.Visible=backDevice.Visible=edit || link;
+                    confirmDevice.Text=edit?"保存名称":"执行所选操作";
+                    confirmDevice.Enabled=edit || ui.linkActions.Length>0;
+                    backDevice.Text=edit?"取消":"返回";
                     if(link) {
                         displayedRevision=ui.linkRevision;
                         string text=ui.linkNote+Environment.NewLine+String.Join(Environment.NewLine,ui.linkItems);
@@ -144,32 +238,10 @@ namespace ComsolCli
                         rename.Text=ui.renameText; rename.Focus(); rename.SelectAll();
                     }
                     LayoutDevices();
+                    if(!edit && !link) FillOptions(d);
                 } finally { bindingDevices=false; }
             }
 
-            void ShowKeys() {
-                using(var dialog=new Form {Text="快捷键",BackColor=Snow,Font=Font,StartPosition=FormStartPosition.CenterParent,
-                    MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false,KeyPreview=true,ClientSize=new Size(U(610),U(510))}) {
-                    var list=new ListView {Dock=DockStyle.Fill,View=System.Windows.Forms.View.Details,FullRowSelect=true,
-                        HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None};
-                    list.Columns.Add("按键",U(213)); list.Columns.Add("功能",U(365));
-                    foreach(string pair in new[]{
-                        "Ctrl + /    ·    F1|查看快捷键","Ctrl + ,    ·    F2|设置","N    /    P    /    G|工作区及刷新   /   作业进度   /   模型归档",
-                        "Ctrl + D|设备管理","Ctrl + T / Ctrl + W|传输页新建或关闭标签",
-                        "Ctrl + Tab / Ctrl + Shift + Tab|下一个或上一个标签","Alt + ← / → / ↑|后退、前进或上一级",
-                        "Ctrl + L / Ctrl + F|编辑地址或搜索当前目录","Ctrl / Shift + 单击|切换单项或连续多选",
-                        "F3    /    F4    /    F6|添加设备   /   线路   /   权限","F11|最大化或还原",
-                        "M    /    Shift + M|切换模式","Tab    /    Shift + Tab|切换分区","方向键    /    W、S|移动光标",
-                        "Home、End    /    PgUp、PgDn|首尾   /   翻页","空格    /    A|多选   /   全选","数字、逗号、退格|输入编号、分隔、修正",
-                        "Enter    /    Ctrl + Enter|提交并查看进度   /   连续提交","F5|重新读取列表","H|切换作业历史",
-                        "D    /    O|下载远程结果   /   打开目录","Del    /    U|移除记录   /   撤销移除","K|终止选中作业",
-                        "R|归档、恢复或设备改名","Y    /    Esc|确认   /   取消或返回","Q|退出窗口，后台继续计算"})
-                        list.Items.Add(new ListViewItem(pair.Split('|')));
-                    dialog.Controls.Add(list);
-                    dialog.KeyDown+=delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Escape || e.KeyCode==Keys.F1 || e.Control && e.KeyCode==Keys.OemQuestion) dialog.Close(); };
-                    dialog.ShowDialog(this);
-                }
-            }
             protected override bool ProcessCmdKey(ref Message msg,Keys data) {
                 Keys key=data&Keys.KeyCode;
                 bool ctrl=(data&Keys.Control)!=0,shift=(data&Keys.Shift)!=0;
@@ -193,7 +265,6 @@ namespace ComsolCli
                     return true;
                 }
                 if(ctrl && key==Keys.D) { Run(ConsoleKey.D,true); return true; }
-                if(cpu.DroppedDown) return base.ProcessCmdKey(ref msg,data);
                 if(page==home && HomeKey(data)) return true;
                 if(page==transfers) {
                     if(transfers.HandleShortcut(data)) return true;

@@ -67,8 +67,8 @@ namespace ComsolCli {
         }
         readonly List<string> routeActions=new List<string>();
         string RouteName {get{return reverse==null?"校园直连":"飞连 / VPN";}}
-        void AddRoute(List<string> labels,string id,string title){
-            routeActions.Add(id);labels.Add(title);
+        static void AddRoute(List<string> labels,List<string> actions,string id,string title){
+            actions.Add(id);labels.Add(title);
         }
         IPEndPoint CampusEndpoint(){
             byte[] plain=ProtectedData.Unprotect(File.ReadAllBytes(profile),Purpose,DataProtectionScope.CurrentUser);
@@ -123,21 +123,28 @@ namespace ComsolCli {
             if(!paired)return;
             if(!online&&backgroundWait==null)try{LoadRoute();}catch(Exception){reverse=null;}
             routeActions.Clear();
+            var options=RouteLabels(routeActions);
+            Display("routes",Role+"    "+(online?"已连接":"已选")+" · "+RouteName,
+                RouteHint(),options);
+            focus=reverse==null?0:routeActions.IndexOf(personal?"adapter":"copyVpn");
+        }
+        public string[] RouteOptions(){
+            lock(gate) { return paired?RouteLabels(new List<string>()):new string[0]; }
+        }
+        string[] RouteLabels(List<string> actions){
             var options=new List<string>();
-            AddRoute(options,"campus","校园  ·  "+(online&&reverse==null?"已连接 · 返回概览":"恢复校园直连"));
-            AddRoute(options,"address","校园  ·  "+(personal?"更换本机接收地址":"粘贴控制端新地址"));
-            if(personal)AddRoute(options,"copyCampus","校园  ·  复制接收地址");
-            AddRoute(options,"vpn","飞连  ·  "+(personal?"粘贴计算端线路":"选择本机接收网卡"));
+            AddRoute(options,actions,"campus","校园  ·  "+(online&&reverse==null?"已连接 · 返回概览":"恢复校园直连"));
+            AddRoute(options,actions,"address","校园  ·  "+(personal?"更换本机接收地址":"粘贴控制端新地址"));
+            if(personal)AddRoute(options,actions,"copyCampus","校园  ·  复制接收地址");
+            AddRoute(options,actions,"vpn","飞连  ·  "+(personal?"粘贴计算端线路":"选择本机接收网卡"));
             if(reverse!=null){
                 if(personal){
-                    AddRoute(options,"adapter","飞连  ·  更换出站网卡");
-                    AddRoute(options,"exclude","飞连  ·  复制 TUN 排除地址");
-                    AddRoute(options,"rule","飞连  ·  复制规则模式直连条目");
-                }else if(reverse.Port!=0)AddRoute(options,"copyVpn","飞连  ·  复制线路给控制端");
+                    AddRoute(options,actions,"adapter","飞连  ·  更换出站网卡");
+                    AddRoute(options,actions,"exclude","飞连  ·  复制 TUN 排除地址");
+                    AddRoute(options,actions,"rule","飞连  ·  复制规则模式直连条目");
+                }else if(reverse.Port!=0)AddRoute(options,actions,"copyVpn","飞连  ·  复制线路给控制端");
             }
-            Display("routes",Role+"    "+(online?"已连接":"已选")+" · "+RouteName,
-                RouteHint(),options.ToArray());
-            focus=reverse==null?0:routeActions.IndexOf(personal?"adapter":"copyVpn");
+            return options.ToArray();
         }
         void SelectCampus(){
             if(online&&reverse==null){Home();return;}

@@ -127,6 +127,95 @@ namespace ComsolCli
             }
         }
 
+        // Sampling updates only the meter values. The checked group lives in DeviceView.
+        sealed class CpuStrip : Control {
+            public Action<int> Choose;
+            int[] ids=new int[0], loads=new int[0], cores=new int[0];
+            int selected,first,hover=-1;
+            public int Selected {get{return selected;}}
+            public int Capacity {get{return Math.Max(1,Width/Math.Max(1,Font.Height*5)-1);}}
+            bool Paged {get{return ids.Length>Capacity;}}
+            int VisibleGroups {get{return Math.Max(1,Math.Min(ids.Length,Capacity));}}
+            int Arrow {get{return Paged?Font.Height+6:0;}}
+            int Cell {get{return Math.Max(1,(Width-2*Arrow)/(VisibleGroups+1));}}
+            public CpuStrip() {
+                BackColor=Paper; DoubleBuffered=ResizeRedraw=true; Cursor=Cursors.Hand;
+                AccessibleName="CPU 处理器组"; AccessibleRole=AccessibleRole.Grouping;
+                Resize+=delegate { Reveal(); };
+            }
+            void Reveal() {
+                if(selected>0) first=Math.Max(selected-VisibleGroups,Math.Min(first,selected-1));
+                first=Math.Max(0,Math.Min(first,ids.Length-VisibleGroups));
+            }
+            public void Bind(Terminal ui) {
+                var layout=ui.workspace.layout;
+                int index=ui.workspace.cpu;
+                bool reset=ids.Length!=layout.Length,changed=reset || selected!=index;
+                if(reset) {
+                    ids=new int[layout.Length]; cores=new int[ids.Length]; loads=new int[ids.Length+1];
+                }
+                if(loads.Length==0) loads=new int[1];
+                for(int i=0;i<=ids.Length;i++) {
+                    if(i>0) {
+                        var group=layout[i-1];
+                        if(ids[i-1]!=group.Id || cores[i-1]!=group.Count) changed=true;
+                        ids[i-1]=group.Id; cores[i-1]=group.Count;
+                    }
+                    int load=ui.Load(i==0?-1:ids[i-1]);
+                    if(loads[i]!=load) { loads[i]=load; changed=true; }
+                }
+                if(selected!=index || reset) { selected=index; Reveal(); }
+                if(changed) Invalidate();
+            }
+            int Hit(int x) {
+                if(x<Arrow) return -2;
+                if(x>=Width-Arrow) return -3;
+                int slot=Math.Min(VisibleGroups,(x-Arrow)/Cell);
+                return slot==0?0:first+slot;
+            }
+            protected override void OnMouseMove(MouseEventArgs e) {
+                int i=Hit(e.X);
+                if(i!=hover) {hover=i; Invalidate();}
+            }
+            protected override void OnMouseLeave(EventArgs e) {hover=-1; Invalidate();}
+            void Scroll(int direction) {
+                first=Math.Max(0,Math.Min(first+direction,ids.Length-VisibleGroups)); Invalidate();
+            }
+            protected override void OnMouseWheel(MouseEventArgs e) { Scroll(e.Delta<0?1:-1); }
+            protected override void OnMouseClick(MouseEventArgs e) {
+                if(e.Button!=MouseButtons.Left) return;
+                int index=Hit(e.X);
+                if(index<0) Scroll(index==-2?-1:1);
+                else if(index<=ids.Length) Choose(index);
+            }
+            protected override void OnPaint(PaintEventArgs e) {
+                if(loads.Length==0) return;
+                var g=e.Graphics;
+                if(Paged) {
+                    WriteLine(g,"‹",Font,Ocean,new Rectangle(2,0,Arrow,Height));
+                    WriteLine(g,"›",Font,Ocean,new Rectangle(Width-Arrow+4,0,Arrow-4,Height));
+                }
+                for(int i=0;i<=Math.Min(ids.Length,VisibleGroups);i++) {
+                    int k=i==0?0:first+i, x=Arrow+i*Cell;
+                    int w=Cell-5, pad=Math.Max(6,Font.Height/3);
+                    bool on=selected==k;
+                    using(var b=new SolidBrush(on?Ocean:hover==k?Ice:Snow)) g.FillRectangle(b,x,0,w,Height);
+                    string name=k==0?"自动":"G"+ids[k-1];
+                    string value=loads[k]<0?"—":loads[k]+"%";
+                    var line=new Rectangle(x+pad,1,w-2*pad,Height/2-2);
+                    WriteLine(g,name,Font,on?Snow:Navy,line);
+                    WriteLine(g,value,Font,on?Snow:Slate,line,true);
+                    int y=Height/2-2;
+                    int length=w-2*pad,track=Math.Max(3,Font.Height/5);
+                    using(var b=new SolidBrush(on?Color.FromArgb(77,134,191):Stroke)) g.FillRectangle(b,x+pad,y,length,track);
+                    if(loads[k]>0) using(var b=new SolidBrush(loads[k]>=90?Color.Orange:on?Color.Aquamarine:Jade))
+                        g.FillRectangle(b,x+pad,y,length*loads[k]/100,track);
+                    WriteLine(g,k==0?"整机负载":cores[k-1]+" 逻辑核",Font,on?Snow:Slate,
+                        new Rectangle(x+pad,y+track,w-2*pad,Height-y-track-1));
+                }
+            }
+        }
+
         sealed partial class Window
         {
             readonly StudioPanel home=new StudioPanel();
@@ -137,9 +226,8 @@ namespace ComsolCli
             readonly Button[] modes=new Button[3], all=new Button[2];
             readonly Label projects=Caption("计算概览",Navy), cpuTitle=Caption("CPU 分配",Navy);
             readonly Label summary=Caption("",Slate);
-            readonly ComboBox cpu=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat};
+            readonly CpuStrip cpu=new CpuStrip();
             Button previous,next,submit,again,archive;
-            bool binding;
             void BuildHome() {
                 home.BackColor=Paper;
                 previous=Tool("‹",delegate {strip.ScrollBy(-1);});
@@ -149,9 +237,12 @@ namespace ComsolCli
                 again=Tool("连续提交",delegate {Run(ConsoleKey.Enter,true);});
                 home.Controls.AddRange(new Control[]{projects,previous,next,strip,cpu,cpuTitle,summary,submit,again,archive});
                 strip.Open=OpenProject;
-                cpu.SelectedIndexChanged+=delegate {
-                    if(binding || cpu.SelectedIndex<0) return;
-                    Modify(delegate { if(cpu.SelectedIndex<=ui.workspace.layout.Length) { ui.workspace.cpu=cpu.SelectedIndex; ui.workspace.pane=2; } });
+                cpu.Choose=delegate(int index) {
+                    Modify(delegate {
+                        if(index<0 || index>ui.workspace.layout.Length || !ui.workspace.ready) return;
+                        ui.Current.CommitNumbers();
+                        ui.workspace.cpu=index; ui.workspace.pane=2;
+                    });
                 };
                 for(int i=0;i<3;i++) {
                     int mode=i;
@@ -235,6 +326,9 @@ namespace ComsolCli
             }
             bool HomeKey(Keys data) {
                 if(page==home && data==Keys.F5) { Run(ConsoleKey.N); return true; }
+                if(page==home && ui.workspace.pane==2 && (data==Keys.Left || data==Keys.Right)) {
+                    Run(data==Keys.Left?ConsoleKey.UpArrow:ConsoleKey.DownArrow); return true;
+                }
                 if(page!=home || ui.workspace.pane>1) return false;
                 Keys key=data&Keys.KeyCode;
                 var pick=picks[ui.workspace.pane];
@@ -272,15 +366,18 @@ namespace ComsolCli
                 strip.SetBounds(0,y,w,h<U(420)?U(60):h<U(580)?U(78):U(99));
                 previous.Visible=next.Visible=strip.Count>strip.Capacity;
                 y+=strip.Height+gap;
-                int half=(w-gap)/2,bottom=h-U(54);
-                int right=half+gap,mw=Math.Min(U(110),(w-right)/3);
-                for(int i=0;i<3;i++) modes[i].SetBounds(right+mw*i,y+line+4,mw,line);
-                archive.SetBounds(0,y+line+4,U(98),line);
+                int half=(w-gap)/2,bottom=h-U(82);
+                int right=half+gap,mw=Math.Min(U(104),(w-right-U(161))/3);
+                int longMode=mw+U(16),shortMode=mw-U(8);
+                int start=w-U(69)-3*mw;
+                modes[0].SetBounds(start,y,longMode,line);
+                for(int i=1;i<3;i++) modes[i].SetBounds(start+longMode+shortMode*(i-1),y,shortMode,line);
+                archive.SetBounds(half-U(168),y,U(98),line);
                 for(int i=0;i<2;i++) {
                     int x=i==0?0:right, width=i==0?half:w-x;
-                    totals[i].SetBounds(x,y,width-U(62),line);
+                    totals[i].SetBounds(x,y,i==0?width-U(170):start-x,line);
                     all[i].SetBounds(x+width-U(60),y,U(60),line);
-                    int top=y+line*2+U(10);
+                    int top=y+line+U(9);
                     picks[i].SetBounds(x,top,width,Math.Max(20,bottom-top));
                     picks[i].Fit(U(100),bodyFont,metaFont);
                     missing[i].SetBounds(x+gap,top+U(34),width-gap*2,line);
@@ -288,20 +385,19 @@ namespace ComsolCli
                     missing[i].Visible=picks[i].RowCount==0;
                     if(missing[i].Visible) missing[i].BringToFront();
                 }
-                int cy=bottom+U(15),btn=U(105);
-                cpuTitle.SetBounds(0,cy,U(99),line);
-                int cw=Math.Min(U(285),w/3-U(14));
-                cpu.SetBounds(U(100),cy+2,cw,line);
-                summary.SetBounds(U(112)+cw,cy,Math.Max(0,w-U(128)-cw-btn*2),line);
-                again.SetBounds(w-btn*2-gap,cy,btn,line+3);
-                submit.SetBounds(w-btn,cy,btn,line+3);
+                int cy=bottom+U(12),btn=U(106),edge=w-btn*2-gap;
+                cpuTitle.SetBounds(0,cy,U(94),U(68));
+                cpu.SetBounds(U(96),cy,Math.Min(edge-U(110),Math.Max(U(428),(ui.workspace.layout.Length+1)*U(132))),U(68));
+                summary.SetBounds(edge,cy,2*btn+gap,U(25));
+                again.SetBounds(edge,cy+U(31),btn,U(37));
+                submit.SetBounds(w-btn,cy+U(31),btn,U(37));
             }
             void BindHome() {
                 strip.Bind(ui);
                 projects.Font=cpuTitle.Font=totals[0].Font=totals[1].Font=sectionFont;
                 for(int i=0;i<3;i++) {
                     bool current=ui.workspace.mode==i;
-                    bool compact=home.Width<U(660);
+                    bool compact=home.Width<U(945);
                     modes[i].Font=compact?metaFont:bodyFont;
                     if(modes[i].Tag is bool && (bool)modes[i].Tag==current) continue;
                     modes[i].Tag=current;
@@ -316,31 +412,22 @@ namespace ComsolCli
                     bool enabled=i==0 || ui.workspace.mode!=1;
                     picks[i].Enabled=all[i].Enabled=enabled;
                     picks[i].Bind(list);
-                    totals[i].Text=enabled?(i==0?"模型":"导出配方")+"    "+list.Count+" / "+list.Items.Length+
-                        (list.Numbers.Length==0?"":"    编号 "+list.Numbers):"导出配方   未启用";
+                    string title=i==0?"模型":"配方";
+                    if(i==0 || home.Width>=U(1010)) title+="   "+list.Count+" / "+list.Items.Length;
+                    totals[i].Text=list.Numbers.Length==0?title:"编号 "+list.Numbers;
                     totals[i].ForeColor=ui.workspace.pane==i?Ocean:Slate;
                     all[i].Text=list.Count>0 && list.Count==list.Items.Length?"清空":"全选";
                 }
-                binding=true;
-                try {
-                    var opts=new List<string>();
-                    opts.Add("自动分配    ·    负载 "+ui.Usage(-1));
-                    foreach(var group in ui.workspace.layout)
-                        opts.Add("G"+group.Id+"    "+group.Count+" 核    ·    "+ui.Usage(group.Id));
-                    if(!cpu.DroppedDown) {
-                        if(cpu.Items.Count!=opts.Count) { cpu.Items.Clear(); cpu.Items.AddRange(opts.ToArray()); }
-                        else for(int i=0;i<opts.Count;i++) if(!opts[i].Equals(cpu.Items[i])) cpu.Items[i]=opts[i];
-                        if(cpu.SelectedIndex!=ui.workspace.cpu) cpu.SelectedIndex=ui.workspace.cpu;
-                    }
-                } finally { binding=false; }
-                summary.Visible=home.Width>=U(740);
+                cpu.Font=summary.Font=metaFont;
+                cpu.Bind(ui);
+                summary.TextAlign=ContentAlignment.MiddleCenter;
                 summary.Text=ui.Models.Count+" 个模型"+(ui.workspace.mode==1?"":"   /   "+ui.workspace.recipes.Count+" 份配方");
                 submit.Enabled=again.Enabled=ui.workspace.ready && ui.Active.Selectable && ui.Models.Count>0 &&
                     (ui.workspace.mode==1 || ui.workspace.recipes.Count>0);
                 archive.Visible=!ui.remote;
                 archive.Enabled=ui.Models.Count>0;
                 ui.rows=Math.Max(1,picks[0].Height/Math.Max(1,picks[0].ItemHeight));
-                ui.cpuPageSize=Math.Max(1,ui.workspace.layout.Length);
+                ui.cpuPageSize=cpu.Capacity;
                 LayoutHome();
             }
         }

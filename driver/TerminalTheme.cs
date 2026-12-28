@@ -45,6 +45,50 @@ namespace ComsolCli
                     if(e.ColumnIndex>=0) { e.Handled=true; custom=true; AutoResizeColumn(e.ColumnIndex,DataGridViewAutoSizeColumnMode.AllCells); }
                 };
             }
+            // Native grids use a reversible desktop line which disappears on repaint.
+            // Capture the pointer and resize the real column for the entire drag.
+            int drag=-1,origin,initial;
+            int Divider(Point location) {
+                if(location.Y<0 || location.Y>=ColumnHeadersHeight) return -1;
+                for(int i=0;i<Columns.Count;i++) {
+                    var rect=GetCellDisplayRectangle(i,-1,false);
+                    if(rect.Width>0 && Math.Abs(location.X-rect.Right)<=Math.Max(4,unit/24)) return i;
+                }
+                return -1;
+            }
+            protected override void OnMouseDown(MouseEventArgs e) {
+                int hit=Divider(e.Location);
+                if(hit<0 || e.Button!=MouseButtons.Left) { base.OnMouseDown(e); return; }
+                custom=true;
+                if(e.Clicks>1) { AutoResizeColumn(hit,DataGridViewAutoSizeColumnMode.AllCells); return; }
+                drag=hit; origin=e.X; initial=Columns[drag].Width;
+                Capture=true; Cursor=Cursors.VSplit;
+            }
+            protected override void OnMouseMove(MouseEventArgs e) {
+                if(drag>=0) {
+                    var column=Columns[drag];
+                    column.Width=Math.Min(65536,Math.Max(column.MinimumWidth,initial+e.X-origin));
+                    Cursor=Cursors.VSplit; Invalidate(); return;
+                }
+                base.OnMouseMove(e);
+                if(Divider(e.Location)>=0) Cursor=Cursors.VSplit;
+                else if(Cursor==Cursors.VSplit) Cursor=Cursors.Default;
+            }
+            protected override void OnMouseUp(MouseEventArgs e) {
+                if(drag>=0) { drag=-1; Capture=false; Invalidate(); return; }
+                base.OnMouseUp(e);
+            }
+            protected override void OnMouseCaptureChanged(EventArgs e) {
+                if(!Capture && drag>=0) {drag=-1; Invalidate();}
+                base.OnMouseCaptureChanged(e);
+            }
+            protected override void OnPaint(PaintEventArgs e) {
+                base.OnPaint(e);
+                if(drag>=0) {
+                    int x=GetCellDisplayRectangle(drag,-1,false).Right;
+                    using(var pen=new Pen(Ocean,Math.Max(2,unit/50))) e.Graphics.DrawLine(pen,x,0,x,Height);
+                }
+            }
             public void Fit(int scale,Font body,Font meta) {
                 if(unit!=scale) {
                     unit=scale; custom=false;
@@ -176,6 +220,7 @@ namespace ComsolCli
         {
             readonly int kind;
             public bool Selected;
+            public int Band=-10000;
             bool hot;
             internal RailButton(int id,string title,Action action) {
                 kind=id; Text=title; AccessibleName=title; TabStop=false;
@@ -187,11 +232,17 @@ namespace ComsolCli
             protected override void OnMouseLeave(EventArgs e) { hot=false; Invalidate(); base.OnMouseLeave(e); }
             protected override void OnPaint(PaintEventArgs e) {
                 Graphics g=e.Graphics;
-                g.Clear(Selected?Ocean:hot?Color.FromArgb(36,67,99):Navy);
+                g.Clear(hot && !Selected?Color.FromArgb(36,67,99):Navy);
+                if(kind<5 && Band<Bottom && Band+Height>Top) {
+                    using(var fill=new SolidBrush(Ocean)) g.FillRectangle(fill,0,Band-Top,Width,Height);
+                    using(var stripe=new SolidBrush(Color.FromArgb(91,218,231)))
+                        g.FillRectangle(stripe,0,Band-Top,Math.Max(7,Height/7),Height);
+                }
                 Color ink=Selected?Snow:Color.FromArgb(211,225,242);
                 float scale=Height/46f;
                 var save=g.Save();
-                g.TranslateTransform((kind>=5?11:19)*scale,13*scale);
+                float left=kind>=5?Width*.14f:Width*.205f;
+                g.TranslateTransform(left,13*scale);
                 g.ScaleTransform(scale,scale);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 using(var p=new Pen(ink,1.55f)) {
@@ -214,11 +265,12 @@ namespace ComsolCli
                             g.DrawLine(p,1,y,x-2,y); g.DrawEllipse(p,x-2,y-2,4,4); g.DrawLine(p,x+2,y,19,y);
                         } break;
                     default:
-                        g.DrawEllipse(p,1,1,18,18); g.DrawArc(p,7,5,6,6,180,250); g.DrawLine(p,10,11,10,12); g.DrawLine(p,10,14,10,16); break;
+                        g.DrawPolygon(p,new[]{new Point(1,2),new Point(19,2),new Point(19,15),new Point(9,15),new Point(4,19),new Point(4,15),new Point(1,15)});
+                        g.DrawLine(p,5,7,15,7); g.DrawLine(p,5,10,12,10); break;
                     }
                 }
                 g.Restore(save);
-                int offset=(int)((kind>=5?40:51)*scale);
+                int offset=(int)(left+(kind>=5?29:37)*scale);
                 WriteLine(g,Text,Font,ink,new Rectangle(offset,0,Width-offset-4,Height));
             }
         }

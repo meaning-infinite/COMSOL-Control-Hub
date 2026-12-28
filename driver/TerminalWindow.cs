@@ -3,6 +3,7 @@
 namespace ComsolCli
 {
     using System.Drawing;
+    using System.Collections.Generic;
     using System.IO;
     using System.Windows.Forms;
 
@@ -35,12 +36,17 @@ namespace ComsolCli
         {
             readonly Terminal ui;
             readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer { Interval=25 };
-            readonly Label indicator=new Label {BackColor=Color.FromArgb(87,201,232),Width=4,Height=40};
-            int destination;
+            int destination,band=-1;
             void MoveIndicator() {
-                int delta=destination-indicator.Top;
-                if(!SystemInformation.IsMenuAnimationEnabled) { if(delta!=0) indicator.Top=destination; return; }
-                if(delta!=0) indicator.Top+=Math.Abs(delta)<3?delta:(int)(delta*.32);
+                int delta=destination-band;
+                if(delta==0) return;
+                band=band<0 || !SystemInformation.IsMenuAnimationEnabled || Math.Abs(delta)<3 ?
+                    destination : band+(int)(delta*.32);
+                for(int i=0;i<5;i++) {
+                    var b=nav[i]; int old=b.Band; b.Band=band;
+                    if((old<b.Bottom && old+b.Height>b.Top) || (band<b.Bottom && band+b.Height>b.Top))
+                        b.Invalidate();
+                }
             }
             readonly StudioPanel rail=new StudioPanel {BackColor=Navy};
             readonly RailButton[] nav=new RailButton[7];
@@ -58,37 +64,39 @@ namespace ComsolCli
             readonly TransferPage transfers;
             readonly JobsPage jobs;
             readonly Icon appIcon;
-            readonly string[] names={"工作区","作业进度","文件传输","设备管理","模型归档","设置","快捷键"};
+            readonly string[] names={"工作区","作业进度","文件传输","设备管理","模型归档","设置","反馈"};
             Control page;
             bool transfer,quitting,rendering,ready;
             string openingId,openingJob;
             float scale=1;
             int U(int n) { return (int)Math.Round(n*scale); }
             Font bodyFont,headingFont,sectionFont,metaFont,hostFont;
+            // WinForms can retain an equal Font instance on inactive pages until their next layout.
+            readonly Dictionary<int,Font> fonts=new Dictionary<int,Font>();
+            Font Face(int size,FontStyle style) {
+                int pixels=U(size),key=pixels*2+(style==FontStyle.Bold?1:0);
+                Font face;
+                if(!fonts.TryGetValue(key,out face)) fonts[key]=face=new Font("Microsoft YaHei UI",pixels,style,GraphicsUnit.Pixel);
+                return face;
+            }
             void ScaleFor(int dpi) {
                 var work=Screen.FromHandle(Handle).WorkingArea;
                 float nextScale=Math.Max(.85f,Math.Min(Math.Min(work.Width/1000f,(work.Height-48)/596f),dpi/96f));
                 if(bodyFont!=null && nextScale==scale) return;
                 scale=nextScale;
-                var host=hostFont; var prior=bodyFont; var head=headingFont; var section=sectionFont; var meta=metaFont;
-                bodyFont=new Font("Microsoft YaHei UI",U(15),FontStyle.Regular,GraphicsUnit.Pixel);
-                headingFont=new Font("Microsoft YaHei UI",U(21),FontStyle.Bold,GraphicsUnit.Pixel);
-                sectionFont=new Font("Microsoft YaHei UI",U(17),FontStyle.Bold,GraphicsUnit.Pixel);
-                metaFont=new Font("Microsoft YaHei UI",U(13),FontStyle.Regular,GraphicsUnit.Pixel);
+                bodyFont=Face(15,FontStyle.Regular);
+                headingFont=Face(21,FontStyle.Bold);
+                sectionFont=Face(17,FontStyle.Bold);
+                metaFont=Face(13,FontStyle.Regular);
                 Font=bodyFont; brand.Font=headingFont;
                 foreach(var button in nav) if(button!=null) button.Font=sectionFont;
                 version.Font=status.Font=metaFont;
                 if(jobs!=null) { jobs.Typography(headingFont,sectionFont); ScalePanels(); }
                 if(ready) { lock(ui.sync) ui.dirty=true; }
-                hostFont=new Font("Microsoft YaHei UI",U(15),FontStyle.Bold,GraphicsUnit.Pixel);
+                hostFont=Face(15,FontStyle.Bold);
                 targets.Heading=hostFont;
-                if(host!=null) host.Dispose();
                 directory.Heading=sectionFont; directory.Meta=metaFont;
                 targets.Meta=metaFont;
-                if(section!=null && !Object.ReferenceEquals(section,nav[0].Font)) section.Dispose();
-                if(meta!=null && !Object.ReferenceEquals(meta,status.Font)) meta.Dispose();
-                if(prior!=null && !Object.ReferenceEquals(prior,Font)) prior.Dispose();
-                if(head!=null && !Object.ReferenceEquals(head,brand.Font)) head.Dispose();
                 MinimumSize=SizeFromClientSize(new Size(Math.Min(U(1000),Screen.FromHandle(Handle).WorkingArea.Width-30),
                     Math.Min(U(605),Screen.FromHandle(Handle).WorkingArea.Height-60)));
             }
@@ -122,15 +130,15 @@ namespace ComsolCli
                 targets.Choose=SwitchTarget;
                 accept=Tool("确认",delegate {Run(ConsoleKey.Y);},true);
                 cancel=Tool("取消",delegate {Run(ConsoleKey.Escape);});
-                rail.Controls.AddRange(new Control[]{brand,version,logo,indicator,targets});
+                rail.Controls.AddRange(new Control[]{brand,version,logo,targets});
                 for(int i=0;i<nav.Length;i++) {
                     int n=i;
                     nav[i]=new RailButton(n,names[i],delegate {Navigate(n);});
                     nav[i].Font=sectionFont; rail.Controls.Add(nav[i]);
                 }
-                indicator.BringToFront();
                 version.Text="控制中台   "+ui.version;
                 preferences=new SettingsPage(ui,RefreshPage);
+                preferences.Feedback=ShowFeedback;
                 preferences.Dock=DockStyle.Fill; popupStatus.Dock=DockStyle.Bottom; popupStatus.Height=U(33);
                 popupStatus.Padding=new Padding(14,0,0,0);
                 popup.Controls.Add(preferences); popup.Controls.Add(popupStatus);
@@ -138,6 +146,9 @@ namespace ComsolCli
                     if(e.CloseReason==CloseReason.UserClosing) { e.Cancel=true; popup.Hide(); }
                 };
                 popup.KeyDown+=delegate(object sender,KeyEventArgs e) {
+                    if(e.KeyCode==Keys.F1 || e.Control && (e.KeyCode==Keys.OemQuestion || e.KeyCode==Keys.Divide)) {
+                        e.Handled=e.SuppressKeyPress=true; preferences.OpenKeys(); return;
+                    }
                     if(e.KeyCode==Keys.Escape || e.KeyCode==Keys.F2 || (e.Control && e.KeyCode==Keys.Oemcomma)) {
                         e.Handled=e.SuppressKeyPress=true; popup.Hide();
                     }
@@ -196,7 +207,7 @@ namespace ComsolCli
                 for(int i=0;i<order.Length;i++) nav[order[i]].SetBounds(0,U(68)+i*line,side,line);
                 nav[5].SetBounds(0,h-line,side/2,line);
                 nav[6].SetBounds(side/2,h-line,side-side/2,line);
-                indicator.Height=line;
+                if(lastIndex>=0 && destination!=nav[lastIndex].Top) band=-1;
                 foreach(var item in nav) if(item.Selected) destination=item.Top;
                 int top=U(74)+5*line,available=h-line-top-U(14);
                 targets.RowHeight=Math.Max(36,Math.Min(U(62),available/3));
@@ -243,15 +254,24 @@ namespace ComsolCli
                     ui.Send(new UiCommand {Kind="Switch",DeviceId=id,Mode=d.Local?0:1});
                 });
             }
+            void ShowFeedback() {
+                if(ui.renaming || ui.pendingConfirmation!=null || ui.installing) return;
+                using(var dialog=new FeedbackDialog(ui.version,scale)) dialog.ShowDialog(popup.Visible?popup:this);
+            }
+            void ShowKeys() {
+                ShowSettings();
+                preferences.OpenKeys();
+            }
             void ShowSettings() {
                 if(ui.renaming || ui.pendingConfirmation!=null || ui.installing) return;
+                if(!popup.Visible) preferences.OpenFolders();
                 preferences.Sync();
                 popupStatus.Text="";
                 if(!popup.Visible) popup.Show(this); else popup.Activate();
             }
             void Navigate(int index) {
                 if(index==5) { ShowSettings(); return; }
-                if(index==6) { ShowKeys(); return; }
+                if(index==6) { ShowFeedback(); return; }
                 Modify(delegate {
                     ui.CloseLink(); ui.deviceMenu=ui.settings=false;
                     transfer=index==2;
@@ -290,6 +310,7 @@ namespace ComsolCli
                         Control nextPage=index==3?(Control)devicesPage:
                             index==2?(Control)transfers:index==0?(Control)home:jobs;
                         destination=nav[index].Top;
+                        if(band<0) MoveIndicator();
                         bool confirm=ui.pendingConfirmation!=null;
                         bool layout=page!=nextPage || accept.Visible!=confirm;
                         if(page!=nextPage) {
@@ -325,7 +346,7 @@ namespace ComsolCli
                             if(popupStatus.Text!=ui.notice) popupStatus.Text=ui.notice;
                         }
                     }
-                    if(page==transfers) transfers.Sync();
+                    if(page==transfers || transfers.NeedsSync) transfers.Sync();
                 } finally { rendering=false; }
             }
             protected override void OnFormClosing(FormClosingEventArgs e) {
@@ -337,15 +358,11 @@ namespace ComsolCli
                 if(disposing) {
                     ready=false;
                     timer.Dispose(); popup.Dispose();
-                    if(hostFont!=null) hostFont.Dispose();
-                    if(sectionFont!=null) sectionFont.Dispose();
-                    if(metaFont!=null) metaFont.Dispose();
-                    if(appIcon!=null) appIcon.Dispose();
+                                if(appIcon!=null) appIcon.Dispose();
                     if(logo.Image!=null) logo.Image.Dispose();
-                    if(bodyFont!=null) bodyFont.Dispose();
-                    if(headingFont!=null) headingFont.Dispose();
-                }
+                        }
                 base.Dispose(disposing);
+                if(disposing) { foreach(var font in fonts.Values) font.Dispose(); fonts.Clear(); }
             }
         }
 

@@ -174,7 +174,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v4.1.0'
+$script:CliVersion = 'v4.2.0'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -1375,7 +1375,17 @@ function Resolve-Comsol {
     Write-Host '  第一次在这台机器上运行，正在找 COMSOL ...' -ForegroundColor Cyan
     $all = @(Find-Comsol)
     $pick = ''
-    if ($all.Count -eq 0) {
+    if ($script:DesktopTicket -and $all.Count -ne 1) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog=[Windows.Forms.OpenFileDialog]::new()
+        try {
+            $dialog.Title='选择要使用的 COMSOL 安装目录下的 comsolbatch.exe'
+            $dialog.Filter='COMSOL Batch|comsolbatch.exe'
+            if ($all.Count) { $dialog.InitialDirectory=Split-Path -Parent $all[0] }
+            if ($dialog.ShowDialog() -ne 'OK') { exit 0 }
+            $pick=$dialog.FileName
+        } finally { $dialog.Dispose() }
+    } elseif ($all.Count -eq 0) {
         Write-Host ''
         Write-Host '  没找到 comsolbatch.exe。' -ForegroundColor Yellow
         Write-Host ('  扫描日志: ' + (Join-Path (Join-Path $JobsDir 'log') ('setup_scan_' + (Get-Date -Format 'yyyyMMdd') + '.log')))
@@ -2778,11 +2788,111 @@ function Write-ManifestText($path, $lines) {
     else { [IO.File]::Move($tmp,$path) }
 }
 
-function Save-Queue($q) {
+# Append committed jobs only. This log is independent of rotating diagnostics,
+# per-job files and the scheduler's mutable queue. Never store model names/paths.
+function Get-SubmissionTotal($queue, [string]$pair = '') {
+    if (!$QueueFile) {
+        if ($pair) { return @($queue | Where-Object { $_.pairId -eq $pair }).Count }
+        return $queue.Count
+    }
+    try {
+        $root = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($QueueFile))
+        $path = [IO.Path]::Combine($root,'logs','submissions.jsonl')
+        $cache = $script:SubmissionLedger
+        if ($cache.Path -eq $path -and $script:SavedQueueJson -and !$script:QueueRecovered -and
+            $cache.Queue -ceq $script:SavedQueueJson -and $cache.Stamp -eq [IO.File]::GetLastWriteTimeUtc($path)) {
+            if ($pair) { return [int]$cache.Pairs[$pair] }
+            return $cache.Ids.Count
+        }
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        # Readers can backfill concurrently with a submitter. Serialize the
+        # read/merge/append itself, without acquiring the scheduler lock.
+        for ($attempt=0; ; $attempt++) {
+            try { $stream = [IO.File]::Open($path,'OpenOrCreate','ReadWrite','None'); break }
+            catch {
+                if ($attempt -ge 20 -or ($_.Exception.GetBaseException().HResult -band 65535) -ne 32) { throw }
+                Start-Sleep -Milliseconds 25
+            }
+        }
+        try {
+            $stamp = [IO.File]::GetLastWriteTimeUtc($path)
+            $first = $cache.Path -ne $path -or $stream.Length -lt $cache.Length
+            if ($first -or ($stream.Length -eq $cache.Length -and $stamp -ne $cache.Stamp)) {
+                $cache = @{Path=$path; Length=0L; Ids=@{}; Pairs=@{}}
+            }
+            $stream.Position = $cache.Length
+            $reader = [IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$true,4096,$true)
+            try {
+                while ($null -ne ($line = $reader.ReadLine())) {
+                    if ($line -notmatch '^\{"event":"submitted","id":"([a-f0-9]{32}-\d+|[a-f0-9]{64})","pair":"([a-f0-9]{32}|)","utc":"[^"]+"\}$') { continue }
+                    $id=$Matches[1]; $key=$Matches[2]
+                    if (!$cache.Ids.ContainsKey($id)) {
+                        $cache.Ids[$id]=$true
+                        if ($key) { $cache.Pairs[$key]++ }
+                    }
+                }
+            } finally { $reader.Dispose() }
+            $old = @()
+            if ($first -and [IO.File]::Exists($QueueFile+'.bak')) {
+                try { $old = @(Read-QueueFile ($QueueFile+'.bak')) } catch { Write-Verbose $_.Exception.Message }
+            }
+            $lines = [Text.StringBuilder]::new()
+            $legacyRoot = [regex]::Escape([IO.Path]::GetDirectoryName($QueueFile))
+            $legacyPair = '^'+$legacyRoot+'\\tui-[a-f0-9]{16}\\workspaces\\([a-f0-9]{32})\\output\\'
+            $utc = [datetime]::UtcNow.ToString('o')
+            foreach ($job in (@($queue) + $old)) {
+                if (!$job.jobDir) { continue }
+                if ($job.cpuBatchId -match '^[0-9a-f]{32}$' -and [string]$job.cpuOrder -match '^\d+$') {
+                    $id = [string]$job.cpuBatchId + '-' + $job.cpuOrder
+                } else {
+                    $legacy = ([string]$job.jobDir).ToUpperInvariant() + '|' + $job.created
+                    $sha = [Security.Cryptography.SHA256]::Create()
+                    try { $id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($legacy))).Replace('-','') }
+                    finally { $sha.Dispose() }
+                }
+                if ($cache.Ids.ContainsKey($id)) { continue }
+                $key = if ($job.pairId -match '^[a-f0-9]{32}$') { $job.pairId }
+                       elseif (!$job.pairId -and $job.jobDir -match $legacyPair) { $Matches[1] }
+                       else { '' }
+                $cache.Ids[$id]=$true
+                if ($key) { $cache.Pairs[$key]++ }
+                [void]$lines.AppendLine(('{"event":"submitted","id":"'+$id+'","pair":"'+$key+'","utc":"'+$utc+'"}'))
+            }
+            if ($lines.Length) {
+                # Isolate a truncated last record left by an interrupted write.
+                if ($stream.Length) {
+                    $stream.Position=$stream.Length-1
+                    if ($stream.ReadByte() -ne 10) { $stream.WriteByte(10) }
+                }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($lines.ToString())
+                $stream.Write($bytes,0,$bytes.Length)
+                $stream.Flush($true)
+            }
+            $cache.Length = $stream.Length
+            $cache.Queue = if (!$script:QueueRecovered) { $script:SavedQueueJson }
+        } finally { $stream.Dispose() }
+        $cache.Stamp = [IO.File]::GetLastWriteTimeUtc($path)
+        $script:SubmissionLedger = $cache
+        if ($pair) { return [int]$cache.Pairs[$pair] }
+        return $cache.Ids.Count
+    } catch {
+        $script:SubmissionLedger=$null
+        Write-Warning ('提交日志不可用，暂按队列统计：'+$_.Exception.Message)
+        if ($pair) { return @($queue | Where-Object { $_.pairId -eq $pair }).Count }
+        return $queue.Count
+    }
+}
+
+function Save-Queue($q, [switch]$Submitting) {
     $jsonText = ConvertTo-Json -InputObject @($q) -Depth 6
     $qDir = Split-Path -Parent $QueueFile
     if (-not (Test-Path -LiteralPath $qDir)) { New-Item -ItemType Directory -Path $qDir -Force | Out-Null }
     if (-not $script:QueueRecovered -and $script:SavedQueueJson -ceq $jsonText) { return }
+    # A classic submission may be the first operation after upgrade.
+    # Backfill the previous snapshot before replacement rotates its backup.
+    if ($Submitting -and !$script:SubmissionLedger -and [IO.File]::Exists($QueueFile+'.bak')) {
+        [void](Get-SubmissionTotal @(Get-Queue))
+    }
     $tmp = $QueueFile + '.tmp'
     $stream = [IO.File]::Open($tmp, 'Create', 'Write', 'None')
     try {
@@ -2806,6 +2916,7 @@ function Save-Queue($q) {
     } else { [IO.File]::Move($tmp, $QueueFile) }
     $script:QueueRecovered = $false
     $script:SavedQueueJson = $jsonText
+    if ($Submitting) { [void](Get-SubmissionTotal $q) }
     Write-Handoff $q
 }
 
@@ -3621,7 +3732,7 @@ function Publish-JobBatch($TerminalSession = $null) {
             }
             $cpuOrder++
         })
-        Save-Queue (@($queue) + @($jobs))
+        Save-Queue (@($queue) + @($jobs)) -Submitting
         foreach ($job in $jobs) { Write-JobEvent $job 'submitted' }
     } catch {
         # Save-Queue 可能已替换队列、随后才在写交接清单时失败。只清理确实未入队的规格。

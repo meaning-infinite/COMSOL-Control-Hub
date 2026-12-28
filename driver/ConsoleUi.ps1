@@ -195,7 +195,10 @@ function Get-TerminalSnapshot($tracked, $previous = $null, $owners = $null) {
                 $rows.Add($null)
             } else { $rows.Add((Get-TrackedJobRow $job $owners)) }
         }
-        $previous = [pscustomobject]@{ Rows=$rows.ToArray(); Workers=$workers; Total=$queue.Count; Ended=$ended }
+        $total = if (Get-Command Get-SubmissionTotal -CommandType Function -ErrorAction SilentlyContinue) {
+            Get-SubmissionTotal $queue
+        } else { $queue.Count }
+        $previous = [pscustomobject]@{ Rows=$rows.ToArray(); Workers=$workers; Total=$total; Ended=$ended }
     }
     # Between queue changes only live rows need fresh progress data.
     foreach ($i in $previous.Workers.Keys) {
@@ -459,6 +462,13 @@ function Start-Terminal {
                         }
                     }
                 } catch {
+                    if ($request.Kind -eq 'DiskList') { $ui.SetDiskRows($request.DeviceId,$request.JobDir,$null,$_.Exception.Message) }
+                    if ($request.Kind -in 'DiskPut','DiskGet' -and $hub.Devices[$request.DeviceId]) {
+                        $failed=$hub.Devices[$request.DeviceId].State
+                        $failed.TransferSequence=1+[long]$failed.TransferSequence
+                        $failed.TransferSuccess=$false
+                        $failed.TransferResult=$_.Exception.Message
+                    }
                     if ($logging) { [ComsolCli.SoftwareLog]::Failure('tui.command_failed',$_.Exception) }
                     $ui.Notify($_.Exception.Message)
                 }

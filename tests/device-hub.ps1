@@ -47,6 +47,17 @@ function Get-Recipes {param([switch]$NamesOnly) [pscustomobject]@{Name='配方'}
 try {
     $hub=New-DeviceHub $modelsHome $folder
     Sync-HubDisplay $hub $ui
+    Send-HubKey D $true
+    Sync-HubDisplay $hub $ui
+    $link=$hub.Devices.local.Link
+    $before=$link.AgentMask
+    foreach($turn in 1,2) {
+        $label=$link.PermissionOptions()[0]
+        $cmd=[ComsolCli.UiCommand]@{Kind='Manage';Policy='inline';DeviceId='local';Mode=5;Groups=@(0);Name=$label}
+        Invoke-HubCommand $hub $cmd $ui $catalog
+        Assert-Hub ($ui.InspectorId -eq 'local' -and ($link.AgentMask -ne $before) -eq ($turn -eq 1)) 'inline permission toggles without leaving device details'
+    }
+    Send-HubKey Escape
     Send-HubKey F6
     Invoke-HubKey Manage
     Assert-Hub ($ui.ManagedDeviceId -eq 'local' -and $hub.Devices.local.Screen.Stage -eq 'policy') 'F6 on local opens only local grants'

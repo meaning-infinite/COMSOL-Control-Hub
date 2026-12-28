@@ -132,9 +132,9 @@ namespace ComsolCli {
                     int x=i*cell,w=cell-6,h=metrics.Height;
                     e.Graphics.FillRectangle(Brushes.White,x,0,w,h);
                     using(var brush=new SolidBrush(accents[i])) e.Graphics.FillRectangle(brush,x,0,w,3);
-                    WriteLine(e.Graphics,captions[i],Font,Slate,new Rectangle(x+10,4,w-14,h*4/10));
+                    WriteLine(e.Graphics,captions[i],emphasis??Font,Navy,new Rectangle(x+14,6,w-20,h*4/10));
                     WriteLine(e.Graphics,values[i]<0?"—":values[i].ToString(),number,accents[i],
-                        new Rectangle(x+10,h*4/10,w-14,h*6/10));
+                        new Rectangle(x+14,h*4/10,w-20,h*6/10));
                 }
             }
 
@@ -262,7 +262,7 @@ namespace ComsolCli {
 
             void Arrange() {
                 int h = Font.Height + 15, right = ClientSize.Width - 6;
-                int bar=files==null && !past?Font.Height*4:0;
+                int bar=files==null && !past?Font.Height*9/2:0;
                 metrics.SetBounds(0,0,ClientSize.Width,bar);
                 foreach (Button b in new[]{history,reload,all}) {
                     if (!b.Visible) continue;

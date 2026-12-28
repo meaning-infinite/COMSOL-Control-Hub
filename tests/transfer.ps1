@@ -33,6 +33,11 @@ namespace ComsolCli {
         public static void SetPeerMask(TerminalLink link,int peer,int agent){
             lock(link.gate){link.peerMask=peer;link.agentMask=agent;}
         }
+        public static void ToggleDiskFixture(TerminalLink link){
+            lock(link.gate){
+                link.Permissions();link.ChangePermission(link.choices.Length-2);link.Home();
+            }
+        }
         public static bool RejectsIncomingFixture(string folder,string name){
             string path;
             try { using(var stream=CreateIncomingFile(folder,name,out path)){} return false; }
@@ -296,6 +301,49 @@ try {
     $cancelled=$false
     try { Invoke-WorkspaceRequest $handled $state $null $null } catch { $cancelled=$true }
     Assert ($cancelled -and $handled.Result.Contains('取消')) 'closing the compute-side file picker cancels without a file'
+    function Invoke-DiskFixture([int]$action,[string]$path) {
+        $cmd=@{Kind=@{7='DiskList';8='DiskPut';9='DiskGet'}[$action];JobDir=$path;Name=$src}
+        if ($action -eq 9) {$cmd.Name=$control}
+        $mockFrame=@{Protocol=28;DiskMask=7;RemoteMask=7}
+        Invoke-WorkspaceClient $a @{Frame=$mockFrame} $cmd @{Remote=$true} $null
+        Finish-Request $a
+    }
+    $disk=[ComsolCli.WorkspaceRequest]::new()
+    $disk.Action=7;$disk.RemotePath=''
+    Assert (!$b.DiskMask -and !$a.Queue($disk)) 'old pair and old capability frame grant no disk access'
+    [ComsolCli.TerminalLink]::ToggleDiskFixture($b)
+    $reopen=[ComsolCli.TerminalLink]::new($compute,(Join-Path $compute 'device.pair'),$false)
+    try { Assert ($reopen.DiskMask -eq 7) 'human disk grant persists for this pairing' } finally { $reopen.Dispose() }
+    $b.Publish('{"DiskMask":7}')
+    for ($i=0;$i -lt 200;$i++) {
+        if ($a.Snapshot() -like '*DiskMask*') {break}
+        Start-Sleep -Milliseconds 20
+    }
+    foreach($action in 7,8,9){
+        $disk.Action=$action;$disk.Agent=$true
+        Assert (!$a.Queue($disk) -and !$b.Allows($action,$true)) "no Agent disk operation $action"
+    }
+    $roots=Invoke-DiskFixture 7 ''
+    Assert ($roots.Accepted -and ($roots.DiskRows -like ([IO.Path]::GetPathRoot($base)+'*'))) 'list local drives'
+    $folder=Join-Path $compute '目录 空格'
+    [void][IO.Directory]::CreateDirectory($folder)
+    $dst=Join-Path $folder $name
+    [IO.File]::WriteAllText($dst,'original')
+    $put=Invoke-DiskFixture 8 $folder
+    $copy=Join-Path $folder '参数 样品 (2).bin'
+    Assert ($put.Accepted -and [IO.File]::ReadAllText($dst) -eq 'original' -and (Hash-File $copy) -eq $srcHash) 'send to arbitrary folder with collision avoidance'
+    $listed=Invoke-DiskFixture 7 $folder
+    Assert ($listed.Accepted -and $listed.DiskRows.Length -eq 2) 'list files in selected remote folder'
+    $get=Invoke-DiskFixture 9 $copy
+    Assert ($get.Accepted -and (Hash-File $get.LocalFolder) -eq $srcHash) 'receive remote file without compute-side picker'
+    foreach($bad in '\\host\share','C:relative','\\?\C:\',($folder+'\..'),($dst+':ads'),($folder+'\NUL.txt')){
+        Assert (!(Invoke-DiskFixture 7 $bad).Accepted) 'reject network, device or ambiguous path'
+    }
+    [ComsolCli.TerminalLink]::SetPeerMask($b,1,31)
+    Assert (!(Invoke-DiskFixture 8 $folder).Accepted -and !(Invoke-DiskFixture 9 $copy).Accepted) 'server independently enforces upload and download bits'
+    [ComsolCli.TerminalLink]::SetPeerMask($b,7,0)
+    [ComsolCli.TerminalLink]::ToggleDiskFixture($b)
+    Assert (!$b.DiskMask -and !(Invoke-DiskFixture 7 $folder).Accepted) 'revocation stops stale client before listing'
     Write-Output 'TRANSFER ALL PASS'
 } finally {
     if ($a) { $a.Dispose() }

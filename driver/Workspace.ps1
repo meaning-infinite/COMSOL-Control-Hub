@@ -99,7 +99,8 @@ function Get-WorkspaceRows($state,$limits=$null,$ui=$null) {
     if ($local) { $localPrefix=$prefix }
     elseif ($mirror) { $localPrefix=[IO.Path]::GetFullPath($JobsDir).TrimEnd('\')+'\' }
     $paired=@{}
-    $jobs=@(foreach ($candidate in Get-Queue) {
+    $queue=@(Get-Queue)
+    $jobs=@(foreach ($candidate in $queue) {
         if (!$candidate.jobDir) {continue}
         $path=[IO.Path]::GetFullPath($candidate.jobDir)
         $result=if ($candidate.resultDir) {[IO.Path]::GetFullPath($candidate.resultDir)} else {$path}
@@ -140,6 +141,13 @@ function Get-WorkspaceRows($state,$limits=$null,$ui=$null) {
         }
         $entry
     })
+    # Never disclose global totals. Restricted views count only visible
+    # paired jobs, before the 200-row display limit.
+    $state.TotalSubmitted=$paired.Count
+    if (!$local -and $state.Key -and $limits.UnscopedJobs -and
+        (Get-Command Get-SubmissionTotal -CommandType Function -ErrorAction SilentlyContinue)) {
+        $state.TotalSubmitted=[math]::Max($paired.Count,(Get-SubmissionTotal $queue $state.Key))
+    }
     $state.Map=$map
     $rows
 }
@@ -167,9 +175,10 @@ function Publish-Workspace($link,$state,$ui) {
     $cpu=$ui.ReadLocalSample([ref]$ageMs)
     if (!$cpu) { $cpu=[ComsolCli.CpuGroups]::Topology() }
     $groups=@(foreach ($g in $cpu) { @{Id=[int]$g.Id; Count=$g.Count; Idle=$g.Idle} })
-    $view=@{Protocol=28; FileTransfer=2; CpuAgeMs=$ageMs; AllowUpload=$link.Allows(2,$false); AgentMask=$link.AgentMask; RemoteMask=$link.RemoteMask; Groups=$groups; Models=$models; Recipes=$recipes; Jobs=$rows; Tick=[datetime]::UtcNow.Ticks}
+    $view=@{Protocol=28; FileTransfer=2; DiskMask=[int]$link.DiskMask; CpuAgeMs=$ageMs; AllowUpload=$link.Allows(2,$false); AgentMask=$link.AgentMask; RemoteMask=$link.RemoteMask; Groups=$groups; Models=$models; Recipes=$recipes; Jobs=$rows; Tick=[datetime]::UtcNow.Ticks}
     # Only size and UTC ticks leave the device. Keep the names array for older clients.
     $view.RecipeInfo=@(foreach ($entry in $entries) { Get-WorkspaceFileInfo $entry.Path })
+    $view.TotalSubmitted=$state.TotalSubmitted
     $view.HubVersion=$link.LocalVersion
     $view.HubUpdate=1
     $view.HubInstalling=[bool]$state.HubInstalling
@@ -347,6 +356,11 @@ function Get-WorkspaceDownloadRoot($link,[bool]$agentDownload) {
     $base=if ($agentDownload) {'Agent'} else {'远程计算'}
     Join-Path $JobsDir ($base+'\'+$link.Workspace)
 }
+function Get-WorkspaceTotal($view) {
+    $n=$view.TotalSubmitted
+    if (($n -is [int] -or $n -is [long]) -and $n -ge 0 -and $n -le [int]::MaxValue) { return [int]$n }
+    return -1
+}
 function Show-Workspace($state,$catalog,$ui) {
     if (!$ui.Remote -or !$state.Frame) {return}
     $view=$state.Frame
@@ -423,12 +437,12 @@ function Show-Workspace($state,$catalog,$ui) {
         $row
     })
     $state.Rows=$rows
-    $ui.SetJobs($rows)
+    $ui.SetJobs($rows,(Get-WorkspaceTotal $view))
 }
 function Invoke-WorkspaceClient($link,$state,$cmd,$ui,$catalog) {
     if(!$ui.Remote -or !$link -or !$link.Online -or !$link.Personal -or !$state.Frame) {throw '远程连接已断开'}
     if ($state.Frame.Restricted) {throw '计算端已关闭远程访问'}
-    if ($state.Frame.HubInstalling -and $cmd.Kind -in 'Submit','SendFile','ReceiveFile','Download') {throw '计算端正在更新，重连后可继续操作。'}
+    if ($state.Frame.HubInstalling -and $cmd.Kind -in 'Submit','SendFile','ReceiveFile','Download','DiskList','DiskPut','DiskGet') {throw '计算端正在更新，重连后可继续操作。'}
     switch($cmd.Kind){
         'History' { $ui.SetHistory([ComsolCli.UiJob[]]@($state.Rows|Where-Object {$_.Status -in 'done','failed','killed'}));return }
         'ListArchive' { $ui.SetArchive(@());$ui.Notify('远程模型保留在工作区');return }
@@ -445,6 +459,14 @@ function Invoke-WorkspaceClient($link,$state,$cmd,$ui,$catalog) {
             $q=[ComsolCli.WorkspaceRequest]::new()
             $q.Action=3;$q.Job=$cmd.JobDir
             $q.LocalFolder=if ($cmd.Name) { [IO.Path]::GetFullPath($cmd.Name) } else { Get-WorkspaceDownloadRoot $link $false }
+        }
+        { $_ -in 'DiskList','DiskPut','DiskGet' } {
+            $q=[ComsolCli.WorkspaceRequest]::new()
+            $q.RemotePath=[string]$cmd.JobDir
+            $q.Action=@{DiskList=7;DiskPut=8;DiskGet=9}[$cmd.Kind]
+            if (!($state.Frame.DiskMask -band (1 -shl ($q.Action-7)))) {throw '计算端未授权人工文件访问'}
+            if ($q.Action -eq 8) {$q.LocalFile=$cmd.Name}
+            if ($q.Action -eq 9) {$q.LocalFolder=$cmd.Name}
         }
         'SendFile' {
             $file=if ($cmd.Name) { $cmd.Name } else { Show-WorkspaceOpenFile ('选择要发送的文件 · '+$state.Name) }
@@ -495,10 +517,13 @@ function Step-WorkspaceClient($link,$state,$ui,$catalog,[bool]$active=$true) {
             if ($done.Mode -ne 1 -and $done.Job -match '^[a-f0-9]{64}$') { $state.Awaiting[$done.Job]=$true }
             if ($visible) {
                 $ui.Submitted($done.Job,$state.Stay,1)
-                $ui.SetJobs([ComsolCli.UiJob[]]$state.Rows)
+                $ui.SetJobs([ComsolCli.UiJob[]]$state.Rows,(Get-WorkspaceTotal $state.Frame))
             } else { $state.Submission=$done }
         }else{
-            if ($done.Action -in 3,4,5) {
+            if ($done.Action -eq 7 -and $visible) {
+                $ui.SetDiskRows($ui.ActiveDeviceId,$done.RemotePath,$done.DiskRows,$done.Result)
+            }
+            if ($done.Action -in 3,4,5,8,9 -and !$state.Receiving) {
                 $state.TransferResult=[string]$done.Result
                 $state.TransferSequence=1+[long]$state.TransferSequence
                 $state.TransferSuccess=[bool]$done.Accepted

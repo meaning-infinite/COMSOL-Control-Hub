@@ -1,4 +1,4 @@
-﻿namespace ComsolCli {
+namespace ComsolCli {
     using System;
     using System.IO;
     using System.Drawing;
@@ -6,7 +6,7 @@
     using System.Windows.Forms;
 
     public sealed partial class Terminal {
-        // The hub owns the link. Never accept a remote path as a local destination.
+        // The hub owns the link. Local destinations come only from the local pane.
         public string TransferFolder {get;set;}
         string transferId, transferStage, transferNote, transferResult;
         int transferMask, transferPercent;
@@ -26,9 +26,9 @@
         }
 
         internal sealed class TransferPage : UserControl {
-            const string Computer="此电脑", Workspace="配对工作区", Output="配对工作区\\作业结果";
+            const string Computer="磁盘";
             sealed class Tab {
-                public string Location, Selected, Query="";
+                public string Location, Selected;
                 public Stack<string> Past=new Stack<string>(), Future=new Stack<string>();
                 public Tab(string location) { Location=location; }
                 public void Commit(string location,int direction) {
@@ -38,7 +38,7 @@
                         if(direction>0) Future.Pop(); else Future.Clear();
                         Past.Push(Location);
                     }
-                    Location=location; Selected=null; Query="";
+                    Location=location; Selected=null;
                 }
             }
             sealed class Tabs : List<Tab> {
@@ -47,15 +47,41 @@
                 public Tabs(string initial) { Add(new Tab(initial)); }
             }
             sealed class Selection {
-                public readonly Tabs Left=new Tabs(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-                public readonly Tabs Right=new Tabs(Output);
-                public string Folder { get{return Left.Current.Location;} set{Left.Current.Location=value;} }
-                public string File { get{return Left.Current.Selected;} set{Left.Current.Selected=value;} }
-                public string Job { get{return Right.Current.Selected;} set{Right.Current.Selected=value;} }
+                public readonly Tabs Left=new Tabs(Computer), Right=new Tabs(Computer);
+                public readonly List<Transfer> History=new List<Transfer>();
+                public bool Paused;
+                public Transfer Running;
                 public long Sequence;
+            }
+            sealed class Transfer {
+                public UiCommand Command;
+                public ListViewItem Row;
+                public bool Waiting=true;
+            }
+            sealed class Entry {
+                public string Path;
+                public bool Folder;
             }
             sealed class FileList : ListView {
                 public FileList(){ DoubleBuffered=true; }
+            }
+            sealed class TransferProgress : Control {
+                int value;
+                public int Value {
+                    get { return value; }
+                    set { if(this.value!=value) {this.value=value; Invalidate();} }
+                }
+                public TransferProgress() {
+                    DoubleBuffered=true;
+                    BackColor=Color.FromArgb(218,231,247);
+                    ForeColor=Color.FromArgb(32,116,212);
+                    AccessibleName="当前传输进度";
+                    AccessibleRole=AccessibleRole.ProgressBar;
+                }
+                protected override void OnPaint(PaintEventArgs e) {
+                    using(var brush=new SolidBrush(ForeColor))
+                        e.Graphics.FillRectangle(brush,0,0,Width*value/100,Height);
+                }
             }
             sealed class Strip : System.Windows.Forms.Panel {
                 public Strip(){ DoubleBuffered=true; }
@@ -65,13 +91,12 @@
                 readonly bool remote;
                 readonly ListView list;
                 readonly Strip tabs=new Strip(), crumbs=new Strip();
-                readonly Button back,forward,up,edit,clear;
-                readonly Label find=new Label { Text="搜索",TextAlign=ContentAlignment.MiddleCenter };
+                readonly Button back,forward,up;
                 public readonly Button Reload;
-                public readonly TextBox Address=new TextBox(), Search=new TextBox();
+                public readonly TextBox Address=new TextBox();
+                public bool Ready;
                 public Tabs Group;
                 public Tab Current { get { return Group.Current; } }
-                bool updating;
 
                 Button Tool(Control parent,string text,string hint,Action action) {
                     var b=new Button { Text=text, AccessibleName=hint, FlatStyle=FlatStyle.Flat,
@@ -86,37 +111,23 @@
                 }
                 public Navigation(TransferPage owner,bool remote,ListView list) {
                     this.owner=owner; this.remote=remote; this.list=list;
-                    owner.Controls.AddRange(new Control[]{tabs,crumbs,Address,Search,find});
+                    owner.Controls.AddRange(new Control[]{tabs,crumbs,Address});
                     tabs.BackColor=Color.FromArgb(226,236,249);
-                    crumbs.Click+=delegate { Edit(); };
+                    crumbs.BackColor=Color.White; crumbs.Click+=delegate { Edit(); };
                     back=Tool(owner,"←","后退 (Alt+←)",delegate{ History(-1); });
                     forward=Tool(owner,"→","前进 (Alt+→)",delegate{ History(1); });
                     up=Tool(owner,"↑","上一级 (Alt+↑)",Parent);
                     Reload=Tool(owner,"↻","刷新 (F5)",ReloadView);
-                    edit=Tool(owner,"编辑","编辑地址 (Ctrl+L)",Edit);
-                    find.ForeColor=owner.ink;
-                    find.Click+=delegate { Search.Focus(); };
-                    clear=Tool(owner,"×","清除搜索",delegate{ Search.Clear(); Search.Focus(); });
                     Address.Visible=false;
-                    Address.AccessibleName=remote?"工作区地址":"本机地址";
-                    Address.BorderStyle=Search.BorderStyle=BorderStyle.FixedSingle;
+                    Address.AccessibleName=remote?"远端地址":"本机地址";
+                    Address.BorderStyle=BorderStyle.FixedSingle;
+                    Address.Leave+=delegate { if(Group!=null) CancelEdit(); };
                     Address.KeyDown+=delegate(object sender,KeyEventArgs e) {
                         if(e.KeyCode==Keys.Enter) { e.SuppressKeyPress=true; Go(Address.Text,0); }
                         if(e.KeyCode==Keys.Escape) { e.SuppressKeyPress=true; CancelEdit(); list.Focus(); }
                     };
-                    Address.TextChanged+=delegate { if(owner.selection!=null) owner.SyncButtons(); };
-                    Search.AccessibleName=remote?"搜索作业结果":"搜索当前目录";
-                    Search.HandleCreated+=delegate { SendMessage(Search.Handle,0x1501,IntPtr.Zero,Search.AccessibleName); };
-                    Search.TextChanged+=delegate {
-                        clear.Enabled=Search.TextLength>0;
-                        if(updating || Group==null) return;
-                        Current.Query=Search.Text;
-                        if(remote) owner.RefreshRemote(); else owner.FilterLocal();
-                    };
-                    Search.KeyDown+=delegate(object sender,KeyEventArgs e) {
-                        if(e.KeyCode==Keys.Escape){ e.SuppressKeyPress=true; Search.Clear(); list.Focus(); }
-                    };
-                    foreach(Control c in new Control[]{Search,Address,list})
+                    Address.VisibleChanged+=delegate { if(owner.selection!=null && !owner.Disposing) owner.SyncButtons(); };
+                    foreach(Control c in new Control[]{Address,list})
                         c.Enter+=delegate { owner.active=this; };
                     list.KeyDown+=delegate(object sender,KeyEventArgs e) {
                         if(e.KeyCode==Keys.Back){ e.SuppressKeyPress=true; History(-1); }
@@ -124,25 +135,19 @@
                     list.ItemActivate+=delegate {
                         var item=Selected(list);
                         if(item==null) return;
-                        if(item.Tag is DirectoryInfo) Go(((DirectoryInfo)item.Tag).FullName,0);
-                        else if(remote && item.Tag==null) Go(Output,0);
+                        var entry=(Entry)item.Tag;
+                        if(entry.Folder) Go(entry.Path,0);
                     };
                 }
-                [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
-                static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr flag,string text);
                 int U(int value) { return owner.U(value); }
                 public void Arrange(int x,int w,int y,int h) {
                     tabs.SetBounds(x,y,w,h);
                     y+=h+3;
                     int left=x;
-                    foreach(Button b in new[]{back,forward,up,Reload}) { b.SetBounds(left,y,U(34),h); left+=U(35); }
-                    find.SetBounds(left,y,U(44),h);
-                    Search.SetBounds(left+U(44),y+(h-Search.PreferredHeight)/2,x+w-U(28)-left-U(44),Search.PreferredHeight);
-                    clear.SetBounds(x+w-U(28),y,U(28),h);
-                    y+=h+2;
-                    crumbs.SetBounds(x,y,w-U(48),h);
-                    Address.SetBounds(x,y+(h-Address.PreferredHeight)/2,w-U(48),Address.PreferredHeight);
-                    edit.SetBounds(x+w-U(47),y,U(47),h);
+                    foreach(Button b in new[]{back,forward,up}) { b.SetBounds(left,y,U(26),h); left+=U(26); }
+                    Reload.SetBounds(x+w-U(30),y,U(30),h);
+                    crumbs.SetBounds(left,y,x+w-left-U(30),h);
+                    Address.SetBounds(left,y+(h-Address.PreferredHeight)/2,crumbs.Width,Address.PreferredHeight);
                     if(Group!=null) Render();
                 }
                 public void Edit() {
@@ -158,47 +163,40 @@
                 }
                 public void Parent() {
                     if(Group==null || !up.Enabled) return;
-                    if(remote) Go(Workspace,0);
-                    else {
-                        var parent=Directory.GetParent(Current.Location);
-                        Go(parent==null?Computer:parent.FullName,0);
-                    }
+                    var parent=Directory.GetParent(Current.Location);
+                    Go(parent==null?Computer:parent.FullName,0);
                 }
                 public void ReloadView() { if(Group!=null) Go(Address.Text,0); }
                 public void Go(string value,int direction) {
                     if(Group==null) return;
-                    value=value.Trim().Trim('"');
-                    if(value.Length==0) { CancelEdit(); return; }
-                    if(remote) {
-                        value=value.Replace('/','\\').Trim('\\');
-                        if(value=="作业结果") value=Output;
-                        if(value!=Output && value!=Workspace) {
-                            owner.error="地址仅支持配对工作区及其作业结果"; owner.status.Text=owner.error;
-                            Edit(); return;
-                        }
-                        owner.error=null;
-                        Current.Commit(value,direction); ShowLocation(); owner.RefreshRemote();
-                    } else {
-                        if(value.Length==2 && value[1]==':') value+="\\";
-                        Address.Visible=false;
-                        owner.ReadFolder(value,value==Current.Location?Current.Selected:null,direction);
+                    value=value.Trim().Trim('"').Replace('/','\\');
+                    if(value.Length==2 && value[1]==':') value+="\\";
+                    if(value.Length==0) value=Computer;
+                    if(value!=Computer) {
+                        try {
+                            if(!System.Text.RegularExpressions.Regex.IsMatch(value,@"^[a-zA-Z]:\\"))
+                                throw new ArgumentException("请输入完整路径，例如 D:\\Data");
+                            value=new DirectoryInfo(value).FullName;
+                            if(value.Length>3) value=value.TrimEnd('\\');
+                        } catch(Exception ex) { owner.status.Text=owner.error=ex.Message; return; }
                     }
+                    Address.Visible=false;
+                    if(remote) owner.RequestFolder(value,direction);
+                    else owner.ReadFolder(value,direction);
                     list.Focus();
                 }
                 public void Switch(int index) {
                     if(Group==null) return;
                     Group.Index=(index+Group.Count)%Group.Count;
+                    Ready=false;
+                    owner.Populate(this,list,new List<ListViewItem>());
                     ShowLocation();
-                    if(remote) owner.RefreshRemote();
-                    else {
-                        owner.rows.Clear(); owner.FilterLocal();
-                        owner.ReadFolder(Current.Location,Current.Selected,0);
-                    }
-                    list.Focus();
+                    Go(Current.Location,0);
+                    owner.Remember();
                 }
                 public void AddTab() {
                     if(Group==null) return;
-                    Group.Add(new Tab(Current.Location)); Switch(Group.Count-1);
+                    Group.Add(new Tab(Computer)); Switch(Group.Count-1);
                 }
                 public void Close(int index) {
                     if(Group==null || Group.Count==1) return;
@@ -209,7 +207,6 @@
                 }
                 public void ShowLocation(bool keepEditor=false) {
                     if(!keepEditor || !Address.Visible) CancelEdit();
-                    updating=true; Search.Text=Current.Query; clear.Enabled=Search.TextLength>0; updating=false;
                     Render();
                 }
                 static string Title(string location) {
@@ -231,7 +228,7 @@
                 }
                 void Render() {
                     back.Enabled=Current.Past.Count!=0; forward.Enabled=Current.Future.Count!=0;
-                    up.Enabled=Current.Location!=(remote?Workspace:Computer);
+                    up.Enabled=Current.Location!=Computer;
                     Reset(tabs);
                     int visible=Math.Min(Group.Count,Math.Max(1,(tabs.Width-U(62))/U(105)));
                     int start=Math.Max(0,Group.Index-visible+1);
@@ -265,13 +262,12 @@
                     tabs.ResumeLayout();
                     Reset(crumbs);
                     var paths=new List<string>();
-                    paths.Add(remote?Workspace:Computer);
-                    if(remote) { if(Current.Location==Output) paths.Add(Output); }
-                    else if(Current.Location!=Computer) {
+                    paths.Add(Computer);
+                    if(Current.Location!=Computer) {
                         for(var dir=new DirectoryInfo(Current.Location);dir!=null;dir=dir.Parent)
                             paths.Insert(1,dir.FullName);
                     }
-                    int available=crumbs.Width;
+                    int available=crumbs.Width-U(26);
                     for(int i=paths.Count-1;i>=0;i--) {
                         string dest=paths[i],title=Title(dest);
                         int size=Math.Min(U(145),TextRenderer.MeasureText(title,owner.Font).Width+U(18));
@@ -308,23 +304,69 @@
                 if(file!=null && File.Exists(file)) {
                     try {
                         string[] lines=File.ReadAllLines(file);
-                        if(lines.Length==3 && (lines[0]==Computer ||
-                            System.Text.RegularExpressions.Regex.IsMatch(lines[0],@"^[a-zA-Z]:\\"))) {
-                            value.Folder=lines[0]==Computer?Computer:new DirectoryInfo(lines[0]).FullName;
-                            value.File=lines[1]; value.Job=lines[2];
+                        // v4.1 stored the local folder, selected file and result ID.
+                        if(lines.Length==3 && System.Text.RegularExpressions.Regex.IsMatch(lines[0],@"^[a-zA-Z]:\\")) {
+                            value.Left[0]=new Tab(new DirectoryInfo(lines[0]).FullName){Selected=lines[1]};
+                            return value;
                         }
-                    } catch(IOException) {} catch(UnauthorizedAccessException) {}
-                      catch(ArgumentException) {} catch(NotSupportedException) {}
+                        int index=0;
+                        foreach(var group in new[]{value.Left,value.Right}) {
+                            int selected=int.Parse(lines[index++]), n=int.Parse(lines[index++]);
+                            if(n<1 || selected<0 || selected>=n) return new Selection();
+                            group.Clear();
+                            for(int i=0;i<n;i++) {
+                                var path=lines[index++];
+                                if(path!=Computer) {
+                                    if(!System.Text.RegularExpressions.Regex.IsMatch(path,@"^[a-zA-Z]:\\"))
+                                        return new Selection();
+                                    path=new DirectoryInfo(path).FullName;
+                                }
+                                group.Add(new Tab(path){Selected=lines[index++]});
+                            }
+                            group.Index=selected;
+                        }
+                        // Saved history is display-only. Never restore executable commands.
+                        for(;index<lines.Length && value.History.Count<100;index++) {
+                            var fields=lines[index].Split('\t');
+                            if(fields.Length!=7 || fields[6]!="移除") continue;
+                            var row=new ListViewItem(fields);
+                            row.ToolTipText=fields[3]+Environment.NewLine+fields[4];
+                            var record=new Transfer {Row=row,Waiting=false};
+                            row.Tag=record; value.History.Add(record);
+                        }
+                    } catch(FormatException) {return new Selection();}
+                      catch(OverflowException) {return new Selection();}
+                      catch(IndexOutOfRangeException) {return new Selection();}
+                      catch(PathTooLongException) {return new Selection();}
+                      catch(ArgumentException) {return new Selection();}
+                      catch(NotSupportedException) {return new Selection();}
+                      catch(IOException) {return new Selection();}
+                      catch(UnauthorizedAccessException) {return new Selection();}
                 }
                 return value;
             }
             void Remember() {
                 string file=SelectionFile(device);
-                if(file==null || reading || selection==null) return;
+                if(file==null || selection==null) return;
                 string temp=Path.Combine(ui.TransferFolder,"TEMP_"+Guid.NewGuid().ToString("N"));
                 try {
                     try {
-                        File.WriteAllLines(temp,new[]{selection.Folder,selection.File??"",selection.Job??""});
+                        var lines=new List<string>();
+                        foreach(var group in new[]{selection.Left,selection.Right}) {
+                            lines.Add(group.Index.ToString()); lines.Add(group.Count.ToString());
+                            foreach(var tab in group) { lines.Add(tab.Location); lines.Add(tab.Selected??""); }
+                        }
+                        var recent=new List<string>();
+                        for(int i=selection.History.Count-1;i>=0 && recent.Count<100;i--) {
+                            var record=selection.History[i];
+                            if(record.Waiting || record==selection.Running) continue;
+                            var fields=new string[7];
+                            for(int col=0;col<fields.Length;col++)
+                                fields[col]=record.Row.SubItems[col].Text.Replace('\t',' ').Replace('\r',' ').Replace('\n',' ');
+                            recent.Add(String.Join("\t",fields));
+                        }
+                        recent.Reverse(); lines.AddRange(recent);
+                        File.WriteAllLines(temp,lines.ToArray());
                         if(File.Exists(file)) File.Replace(temp,file,null); else File.Move(temp,file);
                     } finally { File.Delete(temp); }
                 } catch(IOException) { error="无法记住本次选择"; }
@@ -344,11 +386,14 @@
             Navigation active;
             readonly TextBox path;
             readonly ListView local=new FileList(), results=new FileList();
-            readonly Button reload, drives=new Button(), browse=new Button(), send=new Button(), request=new Button(), download=new Button();
-            readonly ProgressBar progress=new ProgressBar();
+            readonly Button reload, send=new Button(), expand=new Button(), pause=new Button();
+            readonly TransferProgress progress=new TransferProgress();
+            readonly ListView history=new FileList();
             Selection selection;
-            string device, signature, error;
-            bool reading, rebuilding, folderReady;
+            string device, error, pending, requested;
+            int direction;
+            long listSequence;
+            bool reading, rebuilding, expanded, fromRight, authorized;
             volatile int generation;
 
             public TransferPage(Terminal ui, Action refresh) {
@@ -361,51 +406,46 @@
                     label.AutoEllipsis=true; label.UseMnemonic=false;
                     Controls.Add(label);
                 }
-                host.Text="本地主机  ·  "+Environment.MachineName;
                 Controls.Add(progress);
-                host.Font=peer.Font=new Font(Font.FontFamily,17,FontStyle.Bold,GraphicsUnit.Pixel);
-                scope.ForeColor=count.ForeColor=Color.FromArgb(77,99,126);
+                host.Text=Environment.MachineName;
+                peer.TextAlign=ContentAlignment.MiddleRight;
                 Setup(local,"文件名","大小","修改日期");
-                Setup(results,"作业结果","状态","提交时间");
+                Setup(results,"文件名","大小","修改日期");
                 active=left=new Navigation(this,false,local);
                 right=new Navigation(this,true,results);
                 path=left.Address; reload=left.Reload;
-                reload.AccessibleName="刷新本机目录";
-                AddButton(drives,Computer,delegate { active=left; left.Go(Computer,0); });
-                AddButton(browse,"浏览",delegate {
-                    if(selection==null) return;
-                    active=left;
-                    using(var dialog=new FolderBrowserDialog()) {
-                        if(selection.Folder!=Computer) dialog.SelectedPath=selection.Folder;
-                        if(dialog.ShowDialog(FindForm())==DialogResult.OK) left.Go(dialog.SelectedPath,0);
-                    }
-                });
-                AddButton(send,"发送至收件箱 →",delegate { Dispatch("SendFile"); });
-                AddButton(request,"← 请对端选文件",delegate { Dispatch("ReceiveFile"); });
-                AddButton(download,"← 下载结果",delegate { Dispatch("Download"); });
-                send.BackColor=download.BackColor=ink;
-                send.ForeColor=download.ForeColor=Color.White;
-                request.BackColor=Color.White;
-                local.SelectedIndexChanged+=delegate {
-                    if(rebuilding||selection==null) return;
-                    var item=Selected(local);
-                    selection.File=item==null?null:((FileSystemInfo)item.Tag).FullName;
-                    Remember();
-                    SyncButtons();
+                AddButton(send,"发送 →",delegate { Enqueue(); });
+                AddButton(expand,"传输记录",delegate { expanded=!expanded; Arrange(); SyncButtons(); });
+                AddButton(pause,"暂停队列",delegate { selection.Paused=!selection.Paused; Sync(); });
+                pause.BackColor=expand.BackColor=Color.White;
+                Setup(history,"文件名","状态","大小","本机路径","远端路径","完成时间","操作");
+                history.MouseClick+=delegate(object sender,MouseEventArgs e) {
+                    var hit=history.HitTest(e.Location);
+                    if(e.Button==MouseButtons.Left && hit.Item!=null && hit.SubItem==hit.Item.SubItems[6])
+                        Remove((Transfer)hit.Item.Tag);
                 };
-                results.SelectedIndexChanged+=delegate {
-                    if(rebuilding||selection==null) return;
-                    var item=Selected(results);
-                    selection.Job=item==null?null:(string)item.Tag;
-                    Remember();
-                    SyncButtons();
+                history.KeyDown+=delegate(object sender,KeyEventArgs e) {
+                    if(e.KeyCode==Keys.Delete && Selected(history)!=null) Remove((Transfer)Selected(history).Tag);
                 };
+                local.SelectedIndexChanged+=delegate { Choose(left,local); };
+                results.SelectedIndexChanged+=delegate { Choose(right,results); };
                 Resize+=delegate { Arrange(); };
                 Arrange();
             }
-            void Setup(ListView list, string first, string second, string third) {
+            void Choose(Navigation nav,ListView list) {
+                if(rebuilding || selection==null) return;
+                var item=Selected(list);
+                nav.Current.Selected=item==null?null:((Entry)item.Tag).Path;
+                if(item!=null) {
+                    fromRight=nav==right;
+                    var other=fromRight?local:results;
+                    if(other.SelectedIndices.Count>0) other.SelectedIndices.Clear();
+                }
+                SyncButtons();
+            }
+            void Setup(ListView list, params string[] titles) {
                 list.View=System.Windows.Forms.View.Details;
-                list.MultiSelect=false; list.FullRowSelect=true; list.HideSelection=false;
+                list.MultiSelect=list!=history; list.FullRowSelect=true; list.HideSelection=false;
                 list.ShowItemToolTips=true; list.BorderStyle=BorderStyle.None;
                 list.OwnerDraw=true;
                 var sizing=new ImageList { ImageSize=new Size(1,Math.Max(32,list.Font.Height+12)) };
@@ -423,15 +463,11 @@
                     using(var brush=new SolidBrush(e.Item.Selected?Color.FromArgb(218,235,255):Color.White))
                         e.Graphics.FillRectangle(brush,r);
                     e.Graphics.DrawLine(Pens.AliceBlue,r.Left,r.Bottom-1,r.Right,r.Bottom-1);
-                    if(e.ColumnIndex==0) {
+                    if(e.ColumnIndex==0 && list!=history) {
                         int x=r.X+9,y=r.Y+r.Height/2;
-                        if(e.Item.Tag is DirectoryInfo || e.Item.Tag==null) {
+                        if(((Entry)e.Item.Tag).Folder) {
                             e.Graphics.FillRectangle(Brushes.Goldenrod,x,y-6,8,4);
                             e.Graphics.FillRectangle(Brushes.SandyBrown,x,y-4,17,11);
-                        } else if(list==results) {
-                            e.Graphics.FillRectangle(Brushes.Teal,x,y+1,3,6);
-                            e.Graphics.FillRectangle(Brushes.Teal,x+6,y-6,3,13);
-                            e.Graphics.FillRectangle(Brushes.Teal,x+12,y-3,3,10);
                         } else {
                             e.Graphics.DrawRectangle(Pens.SteelBlue,x,y-7,11,14);
                             e.Graphics.DrawLine(Pens.SteelBlue,x+3,y-2,x+8,y-2);
@@ -440,11 +476,12 @@
                         r.X+=24; r.Width-=24;
                     }
                     r.Inflate(-6,0);
-                    TextRenderer.DrawText(e.Graphics,e.SubItem.Text,Font,r,Color.FromArgb(29,54,84),
+                    var color=list==history && e.ColumnIndex==6?Color.FromArgb(18,103,204):Color.FromArgb(29,54,84);
+                    TextRenderer.DrawText(e.Graphics,e.SubItem.Text,Font,r,color,
                         TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
                 };
                 list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
-                list.Columns.Add(first); list.Columns.Add(second); list.Columns.Add(third);
+                foreach(string title in titles) list.Columns.Add(title);
                 Controls.Add(list);
             }
             void AddButton(Button b,string caption,EventHandler click) {
@@ -457,33 +494,40 @@
             public void SetZoom(float value,Font body,Font title) {
                 zoom=value;
                 Font=body; host.Font=peer.Font=title;
-                foreach(var list in new[]{local,results})
+                foreach(var list in new[]{local,results,history})
                     list.SmallImageList.ImageSize=new Size(1,Math.Max(U(32),body.Height+U(12)));
                 Arrange();
             }
             void Arrange() {
-                int w=Math.Max(U(300),(Width-U(42))/2), x=w+U(28), bottom=Math.Max(U(305),Height-U(100));
+                int m=U(14), w=Math.Max(U(270),(Width-3*m)/2), x=w+2*m;
                 int h=Math.Max(U(30),path.PreferredHeight+4);
-                host.SetBounds(U(14),3,w-U(126),h);
-                drives.SetBounds(w-U(108),3,U(68),h-2);
-                browse.SetBounds(w-U(36),3,U(50),h-2);
-                peer.SetBounds(x,3,w,h);
-                left.Arrange(U(14),w,h+6,h);
-                right.Arrange(x,w,h+6,h);
-                int top=4*h+U(16);
-                local.SetBounds(U(14),top,w,bottom-top-U(27));
-                results.SetBounds(x,top,w,bottom-top-U(27));
+                host.SetBounds(m,4,w-U(82),h);
+                peer.SetBounds(x+U(82),4,w-U(82),h);
+                send.SetBounds((Width-U(146))/2,4,U(146),h);
+                left.Arrange(m,w,h+9,h);
+                right.Arrange(x,w,h+9,h);
+                int top=3*h+U(16), full=2*w+m;
+                int tail=expanded?Math.Max(0,Math.Min(Height/3,Height-top-U(162))):0;
+                int bottom=Height-tail-h-U(50);
+                local.SetBounds(m,top,w,bottom-top);
+                results.SetBounds(x,top,w,bottom-top);
                 foreach(var list in new[]{local,results}) {
-                    list.Columns[0].Width=w-U(206);
-                    list.Columns[1].Width=U(76);
-                    list.Columns[2].Width=U(106);
+                    list.Columns[0].Width=w-U(239);
+                    list.Columns[1].Width=U(102);
+                    list.Columns[2].Width=U(116);
                 }
-                count.SetBounds(U(14),bottom-U(27),w,U(26)); scope.SetBounds(x,bottom-U(27),w,U(26));
-                send.SetBounds(U(14),bottom+2,w,U(35));
-                request.SetBounds(x,bottom+2,w/2-4,U(35));
-                download.SetBounds(x+w/2+4,bottom+2,w-w/2-4,U(35));
-                status.SetBounds(U(14),bottom+U(41),2*w+U(14),U(33));
-                progress.SetBounds(U(14),bottom+U(78),2*w+U(14),U(12));
+                count.SetBounds(m,bottom,w,U(26)); scope.SetBounds(x,bottom,w,U(26));
+                bottom+=U(28);
+                status.SetBounds(m,bottom,full-U(222),h);
+                pause.SetBounds(m+full-U(216),bottom,U(86),h);
+                expand.SetBounds(m+full-U(124),bottom,U(124),h);
+                progress.SetBounds(m,bottom+h+4,full,U(7));
+                history.Visible=expanded;
+                history.SetBounds(m,Height-tail,full,tail);
+                int space=Math.Max(U(100),(full-U(392))/3);
+                int col=0;
+                foreach(int size in new[]{space,U(80),U(88),space,space,U(138),U(66)})
+                    history.Columns[col++].Width=size;
             }
             static ListViewItem Selected(ListView list) {
                 return list.SelectedItems.Count==0?null:list.SelectedItems[0];
@@ -497,9 +541,6 @@
             internal bool HandleShortcut(Keys data) {
                 if(selection==null) return false;
                 if(data==(Keys.Control|Keys.L) || data==(Keys.Alt|Keys.D) || data==Keys.F4) active.Edit();
-                else if(data==(Keys.Control|Keys.F) || data==(Keys.Control|Keys.E)) {
-                    active.Search.Focus(); active.Search.SelectAll();
-                }
                 else if(data==(Keys.Alt|Keys.Left)) active.History(-1);
                 else if(data==(Keys.Alt|Keys.Right)) active.History(1);
                 else if(data==(Keys.Alt|Keys.Up)) active.Parent();
@@ -511,58 +552,47 @@
                 else return false;
                 return true;
             }
-            List<ListViewItem> rows=new List<ListViewItem>();
-            static bool Matches(string name,string query) {
-                return String.IsNullOrWhiteSpace(query) || (name??"").IndexOf(query.Trim(),StringComparison.CurrentCultureIgnoreCase)>=0;
+
+            ListViewItem Row(string path,string title,bool folder,long size,DateTime date) {
+                return new ListViewItem(new[]{title,folder?"文件夹":Bytes(size),
+                    date==DateTime.MinValue?"":date.ToString("yyyy-MM-dd")}) {
+                    Tag=new Entry {Path=path,Folder=folder}, ToolTipText=path };
             }
-            void FilterLocal() {
+            void Populate(Navigation nav,ListView list,List<ListViewItem> rows) {
                 rebuilding=true;
-                local.BeginUpdate();
-                local.Items.Clear();
-                var filtered=rows.FindAll(row=>Matches(row.Text,left.Current.Query));
-                local.Items.AddRange(filtered.ToArray());
-                ListViewItem chosen=null;
-                foreach(var row in filtered) {
-                    row.Selected=selection.File==((FileSystemInfo)row.Tag).FullName;
-                    if(row.Selected) chosen=row;
+                rows.Sort(delegate(ListViewItem a,ListViewItem b) {
+                    int order=((Entry)b.Tag).Folder.CompareTo(((Entry)a.Tag).Folder);
+                    return order!=0?order:StringComparer.CurrentCultureIgnoreCase.Compare(a.Text,b.Text);
+                });
+                list.BeginUpdate(); list.Items.Clear(); list.Items.AddRange(rows.ToArray());
+                foreach(var row in rows) if(((Entry)row.Tag).Path==nav.Current.Selected) row.Selected=true;
+                list.EndUpdate();
+                if(Selected(list)!=null) {
+                    Selected(list).EnsureVisible();
+                    var other=nav==left?results:local;
+                    if(other.SelectedIndices.Count>0) other.SelectedIndices.Clear();
+                    fromRight=nav==right;
                 }
-                local.EndUpdate();
-                if(chosen!=null) chosen.EnsureVisible();
                 rebuilding=false;
-                count.Text=filtered.Count+" / "+rows.Count+" 项  ·  双击进入文件夹";
-                SyncButtons();
+                (nav==left?count:scope).Text=rows.Count+" 项";
             }
-            void RefreshRemote() { signature=null; Sync(); refresh(); }
-            void ReadFolder(string value,string restore,int direction) {
-                if(String.IsNullOrWhiteSpace(value)) {path.Text=selection.Folder; return;}
+            void ReadFolder(string value,int move) {
                 int ticket=++generation;
-                reading=true; folderReady=false; error=null; status.Text="正在读取本机目录…"; count.Text="正在读取…"; SyncButtons();
+                reading=true; error=null; count.Text="正在读取…"; SyncButtons();
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate {
-                    string folder=null, failure=null;
+                    string failure=null;
                     var rows=new List<ListViewItem>();
                     try {
                         if(value==Computer) {
                             foreach(string drive in Environment.GetLogicalDrives())
-                                rows.Add(new ListViewItem(new[]{drive,"磁盘",""}) { Tag=new DirectoryInfo(drive) });
-                            folder=Computer;
+                                rows.Add(Row(drive,drive,true,0,DateTime.MinValue));
                         } else {
-                            var directory=new DirectoryInfo(value.Trim().Trim('"'));
-                            foreach(var f in directory.EnumerateFileSystemInfos()) {
+                            foreach(var f in new DirectoryInfo(value).EnumerateFileSystemInfos()) {
                                 if(ticket!=generation) return;
                                 if((f.Attributes & (FileAttributes.Hidden|FileAttributes.System))!=0) continue;
                                 var file=f as FileInfo;
-                                var row=new ListViewItem(new[]{f.Name,file==null?"文件夹":Bytes(file.Length),
-                                    f.LastWriteTime.ToString("yyyy-MM-dd")});
-                                row.Tag=f; row.ToolTipText=f.FullName;
-                                if(file==null) row.ForeColor=ink;
-                                rows.Add(row);
+                                rows.Add(Row(f.FullName,f.Name,file==null,file==null?0:file.Length,f.LastWriteTime));
                             }
-                            rows.Sort(delegate(ListViewItem a,ListViewItem b) {
-                                int order=(a.Tag is FileInfo).CompareTo(b.Tag is FileInfo);
-                                return order!=0?order:StringComparer.CurrentCultureIgnoreCase.Compare(a.Text,b.Text);
-                            });
-                            folder=directory.FullName;
-                            if(folder.Length>Path.GetPathRoot(folder).Length) folder=folder.TrimEnd('\\');
                         }
                     } catch(Exception ex) { failure=ex.Message; }
                     try {
@@ -570,125 +600,204 @@
                             if(ticket!=generation||IsDisposed) return;
                             reading=false;
                             if(failure==null) {
-                                left.Current.Commit(folder,direction);
-                                selection.File=rows.Exists(row=>((FileSystemInfo)row.Tag).FullName==restore)?restore:null;
-                                folderReady=true;
-                                left.ShowLocation(true);
-                                this.rows=rows; FilterLocal(); Remember();
-                            } else {
-                                error=failure; left.ShowLocation(true); FilterLocal();
-                            }
-                            SyncButtons();
-                            refresh();
+                                left.Current.Commit(value,move); left.Ready=true;
+                                Populate(left,local,rows); Remember();
+                            } else count.Text=error=failure;
+                            left.ShowLocation(true);
+                            Sync(); refresh();
                         });
                     } catch(InvalidOperationException) { }
                 });
             }
             int Mask {
                 get {
-                    return device==ui.activeId && device==ui.transferId && ui.remote &&
-                        ui.Active!=null && ui.Active.Selectable ? ui.transferMask : 0;
+                    return device==ui.activeId && device==ui.diskDevice && ui.remote &&
+                        ui.Active!=null && ui.Active.Selectable ? ui.diskMask : 0;
                 }
+            }
+            bool Idle {
+                get { return !ui.busy && !ui.installing && ui.transferId==device && ui.transferStage=="ready"; }
+            }
+            void RequestFolder(string value,int move) {
+                error=null; pending=value; direction=move;
+                Sync();
+            }
+            void ReceiveFolder() {
+                if(requested==null || ui.diskSequence==listSequence) return;
+                string location=requested; requested=null;
+                if(pending!=null) return;
+                if(!String.Equals(ui.diskPath,location==Computer?"":location,StringComparison.OrdinalIgnoreCase)) {
+                    error="目录已变化，请刷新"; return;
+                }
+                if(!String.IsNullOrEmpty(ui.diskError)) {
+                    scope.Text=error=ui.diskError;
+                } else {
+                    var rows=new List<ListViewItem>();
+                    foreach(var entry in ui.diskItems) {
+                        string name=entry.Name;
+                        if(location==Computer) {
+                            if(name.Length==2) name+="\\";
+                            if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^[A-Za-z]:\\$")) continue;
+                        } else if(String.IsNullOrEmpty(name) || name=="." || name==".." ||
+                            name.IndexOfAny(Path.GetInvalidFileNameChars())>=0) continue;
+                        string dest=location==Computer?name:Path.Combine(location,name);
+                        rows.Add(Row(dest,name,location==Computer||entry.Directory,entry.Size,
+                            entry.UtcTicks<=0 || entry.UtcTicks>DateTime.MaxValue.Ticks?DateTime.MinValue:
+                            new DateTime(entry.UtcTicks,DateTimeKind.Utc).ToLocalTime()));
+                    }
+                    right.Current.Commit(location,direction); right.Ready=true;
+                    Populate(right,results,rows); Remember();
+                }
+                right.ShowLocation(true);
             }
             void SyncButtons() {
+                if(selection==null) return;
                 lock(ui.sync) {
-                    int mask=Mask;
-                    bool ready=folderReady && !reading && !ui.busy && !ui.installing && ui.transferStage=="ready" &&
-                        selection.Folder!=Computer && selection.Folder==path.Text && !String.IsNullOrEmpty(path.Text);
-                    var item=Selected(local);
-                    send.Enabled=ready && ui.fileTransfer && (mask&2)!=0 && item!=null && item.Tag is FileInfo;
-                    request.Enabled=ready && ui.fileTransfer && (mask&4)!=0;
-                    download.Enabled=ready && (mask&4)!=0 && right.Address.Text==Output &&
-                        Selected(results)!=null && Selected(results).Tag is string;
-                    Color inactive=Color.FromArgb(225,233,243);
-                    send.BackColor=send.Enabled?ink:inactive;
-                    download.BackColor=download.Enabled?ink:inactive;
-                    request.BackColor=request.Enabled?Color.White:inactive;
+                    var source=fromRight?results:local;
+                    int files=source.SelectedIndices.Count;
+                    var target=fromRight?left:right;
+                    send.Enabled=authorized && (Mask&(fromRight?4:2))!=0 && left.Ready && right.Ready &&
+                        !reading && pending==null && requested==null && !left.Address.Visible && !right.Address.Visible &&
+                        target.Current.Location!=Computer && files>0;
+                    if(send.Enabled) foreach(ListViewItem chosen in source.SelectedItems) {
+                        if(((Entry)chosen.Tag).Folder) { send.Enabled=false; break; }
+                    }
+                    string label=files>1?files+" 个文件":"文件";
+                    send.Text=fromRight?"← 接收"+label:"发送"+label+" →";
+                    send.BackColor=send.Enabled?ink:Color.FromArgb(225,233,243);
+                    send.ForeColor=send.Enabled?Color.White:ink;
+                    pause.Text=selection.Paused?"继续队列":"暂停队列";
+                    expand.Text="传输记录 ("+selection.History.Count+") "+(expanded?"▴":"▾");
                 }
             }
-            void Dispatch(string kind) {
-                lock(ui.sync) {
-                    SyncButtons();
-                    if(!(kind=="Download"?download:kind=="SendFile"?send:request).Enabled) return;
-                    error=null;
-                    ui.Send(new UiCommand { Kind=kind, DeviceId=device,
-                        Name=kind=="SendFile"?selection.File:selection.Folder,
-                        JobDir=kind=="Download"?selection.Job:null });
+            void Enqueue() {
+                SyncButtons();
+                if(!send.Enabled) return;
+                history.BeginUpdate();
+                try {
+                    foreach(ListViewItem item in (fromRight?results:local).SelectedItems) QueueFile(item);
+                } finally { history.EndUpdate(); }
+                error=null; Sync(); refresh();
+            }
+            void QueueFile(ListViewItem item) {
+                var source=((Entry)item.Tag).Path;
+                var cmd=new UiCommand {DeviceId=device,Kind=fromRight?"DiskGet":"DiskPut",
+                    Name=fromRight?left.Current.Location:source, JobDir=fromRight?source:right.Current.Location};
+                var row=new ListViewItem(new[]{(fromRight?"← ":"→ ")+item.Text,"排队中",item.SubItems[1].Text,
+                    cmd.Name,cmd.JobDir,"","取消"});
+                var transfer=new Transfer {Command=cmd,Row=row};
+                row.Tag=transfer; row.ToolTipText=cmd.Name+Environment.NewLine+cmd.JobDir;
+                selection.History.Add(transfer); history.Items.Insert(0,row);
+            }
+            void Remove(Transfer transfer) {
+                if(transfer==selection.Running) return;
+                if(transfer.Waiting) Finish(transfer,"已取消");
+                else { selection.History.Remove(transfer); history.Items.Remove(transfer.Row); }
+                Remember(); Sync();
+            }
+            void Finish(Transfer transfer,string state) {
+                transfer.Waiting=false;
+                transfer.Row.SubItems[1].Text=state;
+                transfer.Row.SubItems[5].Text=DateTime.Now.ToString("MM-dd HH:mm:ss");
+                transfer.Row.SubItems[6].Text="移除";
+            }
+            void Pump() {
+                var running=selection.Running;
+                if(running!=null && ui.transferId==device && selection.Sequence!=ui.transferSequence) {
+                    selection.Running=null;
+                    Finish(running,ui.transferSuccess?"已完成":"失败");
+                    running.Row.ToolTipText+=Environment.NewLine+ui.transferResult;
+                    if(ui.transferSuccess) {
+                        // Only display the reported save path. It must never be used as a command target.
+                        bool receiving=running.Command.Kind=="DiskGet";
+                        string prefix=receiving?"已保存到本机：":"已保存到计算端：";
+                        if((ui.transferResult??"").StartsWith(prefix,StringComparison.Ordinal))
+                            running.Row.SubItems[receiving?3:4].Text=ui.transferResult.Substring(prefix.Length);
+                        if(running.Command.Kind=="DiskGet") {
+                            if(!reading && left.Current.Location==running.Command.Name)
+                                ReadFolder(left.Current.Location,0);
+                        } else if(requested==null && pending==null && right.Current.Location==running.Command.JobDir) {
+                            pending=right.Current.Location; direction=0;
+                        }
+                    } else error=ui.transferResult;
+                    Remember();
                 }
-                refresh();
+                if(!Idle || selection.Running!=null || requested!=null || !authorized ||
+                    ui.pendingConfirmation!=null || ui.renaming || ui.restoringDevice) return;
+                if(pending!=null) {
+                    requested=pending; pending=null;
+                    listSequence=ui.diskSequence;
+                    ui.Send(new UiCommand {Kind="DiskList",DeviceId=device,JobDir=requested==Computer?"":requested});
+                    return;
+                }
+                if(selection.Paused) return;
+                var next=selection.History.Find(t=>t.Waiting);
+                if(next==null) return;
+                if((Mask&(next.Command.Kind=="DiskGet"?4:2))==0) {
+                    selection.Paused=true; error="授权已变化，队列暂停"; return;
+                }
+                selection.Sequence=ui.transferSequence;
+                selection.Running=next; next.Waiting=false;
+                next.Row.SubItems[1].Text="传输中"; next.Row.SubItems[6].Text="";
+                ui.Send(next.Command);
+            }
+            public bool NeedsSync {
+                get {
+                    lock(ui.sync) {
+                        return selection!=null && device==ui.activeId && (selection.Running!=null ||
+                            requested!=null || pending!=null || (!selection.Paused && selection.History.Exists(t=>t.Waiting)));
+                    }
+                }
             }
             public void Sync() {
                 if(!IsHandleCreated || IsDisposed) return;
-                int mask,pct;
-                string name,message,stage,note,result;
-                UiJob[] jobs;
-                long sequence;
-                bool success,files,remote,online;
-                string activeId=ui.ActiveDeviceId;
-                if(device!=activeId) {
-                    device=activeId;
-                    if(!selections.TryGetValue(device,out selection)) selections[device]=selection=Restore(device);
-                    folderReady=false;
-                    if(String.IsNullOrEmpty(selection.Folder)) selection.Folder=Environment.CurrentDirectory;
-                    signature=null;
-                    left.Group=selection.Left; right.Group=selection.Right;
-                    left.ShowLocation(); right.ShowLocation();
-                    rows.Clear(); FilterLocal();
-                    ReadFolder(selection.Folder,selection.File,0);
-                }
                 lock(ui.sync) {
-                    if(device!=ui.activeId) return;
-                    mask=Mask; files=ui.fileTransfer;
-                    remote=ui.remote; online=ui.Active!=null && ui.Active.Selectable;
-                    name=remote && ui.Active!=null?ui.Active.Name:"未选择计算端";
-                    jobs=ui.workspace.snapshot;
-                    stage=ui.transferStage; note=ui.transferNote;
-                    pct=remote && device==ui.transferId ? ui.transferPercent:-1;
-                    sequence=ui.transferSequence; success=ui.transferSuccess;
-                    message=ui.notice; result=device==ui.transferId?ui.transferResult:null;
-                }
-                if(mask!=0 && selection.Sequence!=sequence) {
-                    selection.Sequence=sequence;
-                    if(success && !reading) {
-                        if(!path.Visible && path.Text==selection.Folder) ReadFolder(selection.Folder,selection.File,0);
+                    if(device!=ui.activeId) {
+                        if(selection!=null) Remember();
+                        device=ui.activeId;
+                        if(!selections.TryGetValue(device,out selection)) selections[device]=selection=Restore(device);
+                        left.Group=selection.Left; right.Group=selection.Right;
+                        authorized=left.Ready=right.Ready=false;
+                        pending=requested=null;
+                        left.ShowLocation(); right.ShowLocation();
+                        Populate(left,local,new List<ListViewItem>());
+                        Populate(right,results,new List<ListViewItem>());
+                        history.Items.Clear();
+                        foreach(var t in selection.History) history.Items.Insert(0,t.Row);
+                        ReadFolder(left.Current.Location,0);
                     }
-                }
-                peer.Text="远程主机  ·  "+name;
-                scope.Text=!remote?"请选择已配对的计算端":!online?"设备离线":mask==0?"等待连接或计算端授权":
-                    (mask&4)==0?"计算端未授权下载":!files?"仅支持作业结果下载":
-                    (mask&2)==0?"仅允许下载，计算端未授权发送":"仅限配对收件箱和结果，其他文件由对端选择";
-                var key=new System.Text.StringBuilder();
-                if((mask&4)!=0) foreach(var j in jobs)
-                    if(j.Status=="done" && !j.MonitorOnly) key.Append(j.Dir).Append(j.Name).Append(j.When);
-                string revision=(mask&4)+"|"+key.ToString();
-                if(signature!=revision) {
-                    rebuilding=true;
-                    results.BeginUpdate(); results.Items.Clear();
-                    if((mask&4)!=0 && right.Current.Location==Workspace) {
-                        if(Matches("作业结果",right.Current.Query))
-                            results.Items.Add(new ListViewItem(new[]{"作业结果","文件夹",""}));
-                    } else if((mask&4)!=0) foreach(var j in jobs) {
-                        if(j.Status!="done" || j.MonitorOnly || !Matches(j.Name,right.Current.Query)) continue;
-                        var row=new ListViewItem(new[]{j.Name,"已完成",j.When});
-                        row.Tag=j.Dir; row.ToolTipText=j.Name+"  "+j.When;
-                        results.Items.Add(row);
-                        if(selection.Job==j.Dir) row.Selected=true;
+                    peer.Text=ui.remote && ui.Active!=null?ui.Active.Name:"未选择计算端";
+                    if((Mask&1)==0) {
+                        if(authorized) {
+                            Populate(right,results,new List<ListViewItem>());
+                            if(selection.History.Exists(t=>t.Waiting)) selection.Paused=true;
+                        }
+                        authorized=right.Ready=false;
+                        requested=pending=null;
+                        scope.Text=!ui.remote?"请先选择计算端":ui.Active==null||!ui.Active.Selectable?"设备离线":
+                            "请更新计算端并授权文件访问";
+                    } else {
+                        if(!authorized) {
+                            authorized=true; pending=right.Current.Location; direction=0;
+                        }
+                        ReceiveFolder();
                     }
-                    results.EndUpdate();
-                    if(Selected(results)!=null) Selected(results).EnsureVisible();
-                    rebuilding=false; signature=revision;
+                    Pump();
+                    if(pending!=null || requested!=null) scope.Text="正在读取远端目录…";
+                    else if(authorized && right.Ready && String.IsNullOrEmpty(error))
+                        scope.Text=results.Items.Count+" 项"+((Mask&6)==6?"":(Mask&2)!=0?"   仅允许发送":(Mask&4)!=0?"   仅允许接收":"   仅允许浏览");
+                    int pct=selection.Running==null?-1:ui.transferPercent;
+                    int waiting=selection.History.FindAll(t=>t.Waiting).Count;
+                    string line=selection.Running!=null?selection.Running.Row.Text+"   "+(pct<0?"传输中":pct+"%"):
+                        error??(waiting>0?(selection.Paused?"已暂停":"等待传输")+"   "+waiting+" 个文件":
+                        history.Items.Count>0?history.Items[0].SubItems[1].Text+"   "+history.Items[0].Text:
+                        "选择文件后，传输至另一侧当前目录");
+                    if(selection.Running!=null && waiting>0)
+                        line+="   ·   "+waiting+" 个等待"+(selection.Paused?"（队列已暂停）":"");
+                    status.Text=line;
+                    progress.Value=Math.Max(0,Math.Min(100,pct));
+                    SyncButtons();
                 }
-                if((mask&4)!=0 && results.Items.Count==0 && right.Current.Query.Length>0) scope.Text="没有匹配项目";
-                else if(files && (mask&6)==6 && results.Items.Count==0) scope.Text="暂无可下载结果，其他文件需对端现场选择";
-                bool active=mask!=0 && stage=="busy";
-                string line=active?(pct>=0?pct+"%  ":"正在处理  ")+note:
-                    error??(!String.IsNullOrEmpty(message)?message:!String.IsNullOrEmpty(result)?result:
-                    "接收至左侧当前目录  ·  同名文件自动改名");
-                status.Text=line;
-                progress.Visible=active || (success && !String.IsNullOrEmpty(result));
-                progress.Style=active && pct<0?ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;
-                progress.Value=Math.Max(0,Math.Min(100,active?pct:success && !String.IsNullOrEmpty(result)?100:0));
-                SyncButtons();
             }
         }
     }

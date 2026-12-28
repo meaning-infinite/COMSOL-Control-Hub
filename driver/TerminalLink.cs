@@ -63,7 +63,7 @@ namespace ComsolCli {
         }
         void LogRequest(WorkspaceRequest q,double ms){
             LogLink("workspace.request",q.Accepted?"ok":"rejected",null,
-                "operation",q.Action==6?"update_hub":q.Action==3?"download":q.Action==2?"upload_submit":q.Action==1?"submit":q.Action==4?"send_file":"receive_file",
+                "operation",q.Action==7?"disk_list":q.Action==8?"disk_put":q.Action==9?"disk_get":q.Action==6?"update_hub":q.Action==3?"download":q.Action==2?"upload_submit":q.Action==1?"submit":q.Action==4?"send_file":"receive_file",
                 "agent",q.Agent,"job_id",q.Job,"duration_ms",Math.Round(ms,3));
         }
         bool personal;

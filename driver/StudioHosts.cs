@@ -42,7 +42,7 @@ namespace ComsolCli
             }
             readonly List<Row> rows=new List<Row>();
             readonly VScrollBar bar=new VScrollBar {Dock=DockStyle.Right,SmallChange=1};
-            readonly ToolTip tip=new ToolTip();
+            readonly ToolTip tip=new ToolTip {InitialDelay=680,ReshowDelay=560,AutoPopDelay=9000};
             readonly bool compact;
             int hot=-1;
             string active="",focused="",signature="";
@@ -113,11 +113,11 @@ namespace ComsolCli
                 hot=i; Invalidate();
                 string text="";
                 if(i>=0 && i<rows.Count) {
-                    var row=rows[i]; text=row.Device.Name+"  ·  "+row.Device.Status;
+                    var row=rows[i]; text=row.Device.Status;
                     if(row.Cpu!=null) for(int k=0;k<row.Cpu.Percent.Length;k++)
                         text+="    G"+row.Cpu.Groups[k]+"  "+row.Cpu.Percent[k]+"%";
                     if(row.Cpu==null && row.Device.Online && compact) text+="    暂无 CPU 采样";
-                } else if(i==rows.Count && compact) text="添加计算端";
+                } else if(i==rows.Count && rows.Count==1 && compact) text="添加计算端";
                 tip.SetToolTip(this,text);
             }
             protected override void OnMouseLeave(EventArgs e) { hot=-1; Invalidate(); }
@@ -167,7 +167,7 @@ namespace ComsolCli
                     WriteLine(g,ping,Meta,compact?Stroke:Slate,new Rectangle(x+w-end,y,end-pad,first),true);
                     var meter=rows[i].Cpu;
                     if(!compact) {
-                        string sub=d.Role+"    "+d.Status+(d.Id==active?"    当前目标":"");
+                        string sub=d.Role+"    "+d.Status;
                         WriteLine(g,sub,Meta,Slate,new Rectangle(x+pad,y+first,w-2*pad,h-first-3));
                         continue;
                     }

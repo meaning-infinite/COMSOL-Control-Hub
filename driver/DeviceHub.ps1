@@ -223,11 +223,23 @@ function Sync-HubDisplay($hub,$ui) {
         $ui.SetLink($screen.Revision,$screen.Status,$note,$screen.Choices,$screen.Items,$screen.Percent,$anyActive,$screen.Stage,$screen.Focus)
         $hub.ScreenKey=$key
     }
+    if ($script:DesktopTicket -and $ui.PSObject.Methods['SetInspector']) {
+        $focus=$hub.Devices[[string]$ui.InspectorId]
+        if ($focus) {
+            $stamp="$($focus.Id)|$($focus.Revision)|$($focus.Link.Online)"
+            if ($stamp -cne $hub.InspectorStamp) {
+                $ui.SetInspector($focus.Id,$focus.Screen.Stage,$focus.Screen.Choices,
+                    $focus.Link.PermissionOptions(),$focus.Link.RouteOptions())
+                $hub.InspectorStamp=$stamp
+            }
+        } else { $hub.InspectorStamp='' }
+    }
     $frame=$active.State.Frame
     $ui.SetFileTransfer($ui.Remote -and $active.Link.Online -and $frame -and $frame.FileTransfer -ge 2 -and !$frame.Restricted)
     if ($ui.Remote -and $ui.PSObject.Methods['SetTransferState']) {
         $mask=if (!$active.Link.Online -or !$frame -or $frame.Restricted -or $frame.HubInstalling) { 0 }
               elseif ($frame.Protocol -ge 28) { [int]$frame.RemoteMask } else { 7 }
+        if ($ui.PSObject.Methods['SetDiskAccess']) { $ui.SetDiskAccess($active.Id,($mask -band [int]$frame.DiskMask)) }
         $ui.SetTransferState($active.Id,$mask,$active.Screen.Stage,$active.Screen.Note,[int]$active.Screen.Percent,
             [long]$active.State.TransferSequence,[bool]$active.State.TransferSuccess,[string]$active.State.TransferResult)
     }
@@ -273,6 +285,31 @@ function Invoke-HubCommand($hub,$cmd,$ui,$catalog) {
             $hub.ScreenKey=''
         }
         'Manage' {
+            # Inline controls bind to a pairing and a specific option. Recheck both
+            # after navigation, since reconnection can change routes and permissions.
+            if ($cmd.Policy -eq 'inline') {
+                if ($cmd.DeviceId -ne $ui.InspectorId) { throw '设备已切换，请重新选择' }
+                $index=$cmd.Groups[0]
+                $expected=@{3=$cmd.JobDir;4='routes';5='policy'}[[int]$cmd.Mode]
+                if ($cmd.Mode -eq 5 -and $device.Id -eq 'local') { $link.Permissions() }
+                elseif ($cmd.Mode -ne 3) { $link.Navigate(-1,0,$cmd.Mode) }
+                $snap=$link.Read(-1)
+                if ($snap.Stage -ne $expected -or $index -lt 0 -or $index -ge $snap.Choices.Count -or
+                    $snap.Choices[$index] -cne $cmd.Name) { throw '设备状态已变更，请重新选择' }
+                $link.Navigate($snap.Revision,$index,0)
+                $after=$link.Read(-1)
+                $hub.InspectorStamp=''
+                if ($after.Stage -in 'policy','routes','ready','saved','start') {
+                    $message=if ($after.Note -ne $snap.Note -and $after.Stage -eq $snap.Stage) { $after.Note } else { '' }
+                    if ($after.Stage -in 'policy','routes') { $link.Navigate($after.Revision,0,1) }
+                    Sync-HubDisplay $hub $ui
+                    $ui.Notify([string]$message)
+                    return
+                }
+                $ui.SetManagedDevice($device.Id)
+                $hub.ScreenKey=''
+                break
+            }
             if ($device.Id -eq 'local') {
                 if ($cmd.Mode -ne 5) { throw '请选择需要管理的对端' }
                 $link.Permissions()

@@ -2135,3 +2135,47 @@ namespace ComsolCli
         }
     }
 }
+
+namespace ComsolCli {
+    using System;
+    using System.Collections.Generic;
+    public sealed class DiskItem {
+        public string Name;
+        public bool Directory;
+        public long Size,UtcTicks;
+    }
+    public sealed partial class Terminal {
+        internal string diskDevice="",diskPath="",diskError="";
+        internal long diskSequence;
+        internal int diskMask;
+        internal DiskItem[] diskItems=new DiskItem[0];
+        public void SetDiskAccess(string device,int mask){
+            lock(sync){
+                if(diskDevice==device&&diskMask==mask)return;
+                if(diskDevice!=device||mask==0){diskPath=diskError="";diskItems=new DiskItem[0];}
+                diskDevice=device;diskMask=mask;dirty=true;
+            }
+        }
+        public void SetDiskRows(string device,string path,string[] rows,string error){
+            var items=new List<DiskItem>();
+            if(rows!=null)foreach(string row in rows){
+                string[] p=row.Split('\t');
+                long size,ticks;
+                if(p.Length!=3||!long.TryParse(p[1],out size)||!long.TryParse(p[2],out ticks)||
+                    size< -1||ticks<0||ticks>DateTime.MaxValue.Ticks)continue;
+                bool drive=path=="";
+                if(drive?!System.Text.RegularExpressions.Regex.IsMatch(p[0],@"\A[A-Za-z]:\\\z"):
+                   p[0].Length==0||p[0]=="."||p[0]==".."||p[0].IndexOfAny(System.IO.Path.GetInvalidFileNameChars())>=0)continue;
+                items.Add(new DiskItem{Name=p[0],Directory=size<0,Size=size,UtcTicks=ticks});
+            }
+            SetDiskList(device,path,items.ToArray(),error);
+        }
+        public void SetDiskList(string device,string path,DiskItem[] items,string error){
+            lock(sync){
+                if(device!=diskDevice)return;
+                diskPath=path??"";diskError=error??"";diskItems=items??new DiskItem[0];
+                diskSequence++;dirty=true;
+            }
+        }
+    }
+}

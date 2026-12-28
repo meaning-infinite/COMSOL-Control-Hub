@@ -19,7 +19,7 @@ function Save-DesktopFrame([string]$Page) {
     [Windows.Forms.Application]::DoEvents()
     for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
     $path = Join-Path $destination "studio-$Page.png"
-    $surface = if($Page -eq 'settings'){$popup}else{$form}
+    $surface = if($Page -eq 'settings'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
     $image = [Drawing.Bitmap]::new($surface.ClientSize.Width,$surface.ClientSize.Height)
     $origin=[Drawing.Point]::Empty
     $surface.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$surface.Size))
@@ -118,6 +118,14 @@ try {
     $type.GetMethod('ShowSettings',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@())
     Save-DesktopFrame settings
     $popup.Close()
+    $feedback=$ui.GetType().GetNestedType('FeedbackDialog','NonPublic')
+    $dialog=[Activator]::CreateInstance($feedback,@($version,[single]($Dpi/96)))
+    $dialog.Opacity=0
+    $dialog.FormBorderStyle='None'
+    $dialog.Show()
+    $feedback.GetField('tags','Instance,NonPublic').GetValue($dialog)[2].PerformClick()
+    Save-DesktopFrame feedback
+    $dialog.Dispose()
 
     if (!$ui.SwitchDevice('lab1')) { throw 'Missing sample device' }
     $ui.SetFileTransfer($true)
@@ -127,14 +135,43 @@ try {
     $page=$type.GetField('transfers',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
     $flags=[Reflection.BindingFlags]'Instance,NonPublic'
     $left=$page.GetType().GetField('left',$flags).GetValue($page)
+    $right=$page.GetType().GetField('right',$flags).GetValue($page)
+    $ui.SetDiskAccess('lab1',7)
+    $page.Sync()
+    $null=$ui.Next(0)
+    $ui.Notify('')
+    $ui.SetDiskList('lab1','',@([ComsolCli.DiskItem]@{Name='D:\';Directory=$true}),'')
+    $page.Sync()
+    $right.Go('D:\',0)
+    $null=$ui.Next(0)
+    $ui.Notify('')
+    $ui.SetDiskList('lab1','D:\',@(
+        [ComsolCli.DiskItem]@{Name='models';Directory=$true}
+        [ComsolCli.DiskItem]@{Name='output';Directory=$true}
+        [ComsolCli.DiskItem]@{Name='recipes';Directory=$true}
+        [ComsolCli.DiskItem]@{Name='光谱数据.csv';Size=365647;UtcTicks=([datetime]'2026-12-20').Ticks}
+    ),'')
+    $page.Sync()
     $left.Edit()
     $null=$page.GetType().GetMethod('HandleShortcut',$flags).Invoke($page,@([Windows.Forms.Keys]'Control,T'))
-    $page.GetType().GetField('path',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($page).Text=(Join-Path $repo 'recipes')
-    $page.GetType().GetField('reload',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($page).PerformClick()
+    $left.Go((Join-Path $repo 'recipes'),0)
     1..10 | ForEach-Object { Start-Sleep -Milliseconds 30; [Windows.Forms.Application]::DoEvents() }
+    $page.GetType().GetField('local',$flags).GetValue($page).Items[0].Selected=$true
+    $page.GetType().GetField('send',$flags).GetValue($page).PerformClick()
+    $null=$ui.Next(0)
+    $ui.Notify('')
+    $ui.SetTransferState('lab1',7,'busy','',56,0,$false,'')
+    $page.Sync()
     Save-DesktopFrame files
+    $page.GetType().GetField('expand',$flags).GetValue($page).PerformClick()
+    Save-DesktopFrame transfers
+    $ui.SetTransferState('lab1',7,'ready','',-1,1,$false,'已取消')
+    $page.Sync()
     Send-DesktopKey D -Ctrl
     Send-DesktopKey DownArrow
+    $ui.SetInspector('lab2','ready',@('进入远程工作区','单独发送模型','Agent 权限','网络线路','断开连接'),
+        @('Agent    查看模型、配方与进度    开','Agent    提交计算    关','Agent    取回结果    开','Agent    读取结果表格    开','Agent    更新此计算端中台    关','返回'),
+        @('校园  ·  已连接 · 返回概览','校园  ·  更换本机接收地址','校园  ·  复制接收地址','飞连  ·  粘贴计算端线路'))
     Save-DesktopFrame devices
     Send-DesktopKey R
     Save-DesktopFrame rename

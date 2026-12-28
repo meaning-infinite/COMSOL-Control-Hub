@@ -22,9 +22,9 @@ namespace ComsolCli
                 Ink=Color.FromArgb(32,52,76), Grey=Color.FromArgb(83,105,130);
             readonly Terminal ui;
             readonly Action refresh;
-            readonly Button[] tabs=new Button[2], toggles=new Button[5];
+            readonly Button[] tabs=new Button[3], toggles=new Button[5];
             readonly TextBox[] fields=new TextBox[4];
-            readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[2];
+            readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[3];
             readonly Label directoryHelp, updateInfo;
             const string DirectoryHelp="下次启动时生效。保存会创建缺失目录，不移动已有文件。";
             readonly Button check, install, save;
@@ -43,7 +43,8 @@ namespace ComsolCli
                 var content=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,BackColor=Color.FromArgb(244,248,254),Padding=new Padding(22,16,22,16)};
                 Controls.Add(content);
                 Controls.Add(menu);
-                string[] sections={"工作目录","作业与更新"};
+                string[] sections={"工作目录","作业与更新","快捷键"};
+                RightButton(menu,"提交反馈",14,108,delegate {if(Feedback!=null) Feedback();});
                 for(int i=0;i<sections.Length;i++) {
                     int index=i;
                     tabs[i]=MakeButton(menu,sections[i],22+134*i,14,126,delegate { SelectSection(index); });
@@ -52,6 +53,27 @@ namespace ComsolCli
                     content.Controls.Add(pages[i]);
                 }
 
+                var list=new ListView {Dock=DockStyle.Fill,View=System.Windows.Forms.View.Details,FullRowSelect=true,
+                    HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None,ForeColor=Ink};
+                list.Columns.Add("按键",240); list.Columns.Add("功能",500);
+                list.Resize+=delegate {
+                    if(list.Width<120) return;
+                    list.Columns[0].Width=list.Width/3;
+                    list.Columns[1].Width=list.Width-list.Columns[0].Width-SystemInformation.VerticalScrollBarWidth-4;
+                };
+                foreach(string pair in new[]{
+                        "Ctrl + /    ·    F1|查看快捷键","Ctrl + ,    ·    F2|设置","N    /    P    /    G|工作区及刷新   /   作业进度   /   模型归档",
+                        "Ctrl + D|设备管理","Ctrl + T / Ctrl + W|传输页新建或关闭标签",
+                        "Ctrl + Tab / Ctrl + Shift + Tab|下一个或上一个标签","Alt + ← / → / ↑|后退、前进或上一级",
+                        "Ctrl + L / Alt + D|编辑当前栏地址","Ctrl / Shift + 单击|切换单项或连续多选",
+                        "F3    /    F4    /    F6|添加设备   /   线路   /   权限","F11|最大化或还原",
+                        "M    /    Shift + M|切换模式","Tab    /    Shift + Tab|切换分区","方向键    /    W、S|移动光标",
+                        "Home、End    /    PgUp、PgDn|首尾   /   翻页","空格    /    A|多选   /   全选","数字、逗号、退格|输入编号、分隔、修正",
+                        "Enter    /    Ctrl + Enter|提交并查看进度   /   连续提交","F5|重新读取列表","H|切换作业历史",
+                        "D    /    O|下载远程结果   /   打开目录","Del    /    U|移除记录   /   撤销移除","K|终止选中作业",
+                        "R|归档、恢复或设备改名","Y    /    Esc|确认   /   取消或返回","Q|退出窗口，后台继续计算"})
+                        list.Items.Add(new ListViewItem(pair.Split('|')));
+                pages[2].Controls.Add(list);
                 var folders=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,AutoScroll=true,Size=new Size(816,452)};
                 var footer=new System.Windows.Forms.Panel {Dock=DockStyle.Bottom,Size=new Size(816,50)};
                 pages[0].AutoScroll=false;
@@ -110,6 +132,9 @@ namespace ComsolCli
                 Sync();
             }
 
+            public Action Feedback {get;set;}
+            public void OpenKeys() { SelectSection(2); }
+            public void OpenFolders() { SelectSection(0); }
             float zoom=1;
             public void SetZoom(float value) {
                 if(zoom==value) return;

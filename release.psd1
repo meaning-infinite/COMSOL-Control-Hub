@@ -1,5 +1,5 @@
 ﻿@{
-    Files = @('run.bat','CPU-Check.bat','cli.ps1','update.bat','update-offline.bat','update.ps1','pack.ps1','release.psd1','README.md','AGENTS.md')
+    Files = @('run.bat','ComsolHub.exe','CPU-Check.bat','cli.ps1','update.bat','update-offline.bat','update.ps1','pack.ps1','release.psd1','README.md','AGENTS.md')
     Directories = @('driver','modules','recipes','docs','assets')
     # Only the original distributed contents are retired. User-edited files remain available.
     RetiredRecipes = @{
@@ -8,8 +8,8 @@
         '示例-全导出.psd1' = '2c8bbbf71fed98fe6c86f7b5a2497307f4d20bb0a95216cb3625dd3dc434b17d'
         '示例-模块.psd1' = '401771f546640ba5823c66074eb191b203d549c429bca7a23eb39c355d2448b9'
     }
-    Required = @('driver/Launch.bat','driver/Start-Cli.ps1','driver/ConsoleUi.cs','driver/TerminalWindow.cs','driver/TerminalTheme.cs','driver/DesktopActions.cs','driver/ConsoleUi.ps1','driver/TerminalState.ps1','driver/TerminalUpdates.ps1','driver/Submission.ps1','driver/CpuGroups.cs','driver/CpuPlacement.ps1','driver/SweepProgress.cs','driver/terminal-profile.json','driver/Invoke-BatchSolve.ps1','driver/ExportDriver.java','driver/ExportDriver.class','driver/ExportDriver$Handler.class',
-        'driver/StudioHosts.cs','driver/StudioHome.cs','driver/StudioJobs.cs','driver/StudioSettings.cs','driver/StudioTransfer.cs','assets/waveguide.ico','assets/studio-workspace.png','assets/studio-workspace-v4.1.png',
+    Required = @('driver/Launch.bat','driver/HubLauncher.cs','driver/Build-Launcher.ps1','driver/Start-Cli.ps1','driver/ConsoleUi.cs','driver/TerminalWindow.cs','driver/TerminalTheme.cs','driver/DesktopActions.cs','driver/ConsoleUi.ps1','driver/TerminalState.ps1','driver/TerminalUpdates.ps1','driver/Submission.ps1','driver/CpuGroups.cs','driver/CpuPlacement.ps1','driver/SweepProgress.cs','driver/terminal-profile.json','driver/Invoke-BatchSolve.ps1','driver/ExportDriver.java','driver/ExportDriver.class','driver/ExportDriver$Handler.class',
+        'driver/StudioHosts.cs','driver/StudioHome.cs','driver/StudioJobs.cs','driver/StudioSettings.cs','driver/StudioFeedback.cs','driver/StudioTransfer.cs','assets/waveguide.ico','assets/studio-workspace.png','assets/studio-workspace-v4.1.png','assets/studio-workspace-v4.2.png',
         'driver/TerminalLink.cs','driver/PairedWorkspace.cs','driver/Workspace.ps1','driver/DeviceHub.ps1','driver/SoftwareLog.cs',
         'driver/LinkAccess.cs','driver/LinkRoutes.cs','driver/AgentControl.ps1','driver/AgentMcp.ps1','driver/AgentPipe.cs',
         'driver/PerformanceLog.cs','driver/ExportDriver$Job.class','driver/ExportDriver$SolUse.class','driver/ExportDriver$CsvStream.class',

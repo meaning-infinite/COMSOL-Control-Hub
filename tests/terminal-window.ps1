@@ -5,6 +5,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'driver/CpuPlacement.ps1')
 Add-Type -AssemblyName System.Drawing
 Import-CliRuntime -Desktop
+[Windows.Forms.Application]::SetUnhandledExceptionMode("ThrowException")
 
 $groups = @([ComsolCli.CpuGroup]@{Id=0;Count=64;Idle=63},[ComsolCli.CpuGroup]@{Id=1;Count=24;Idle=22},
             [ComsolCli.CpuGroup]@{Id=2;Count=64;Idle=61})
@@ -86,6 +87,27 @@ try {
         if (!(Field popup).Visible -or (Field page) -ne (Field home)) {throw 'Settings shortcut'}
         (Field popup).Close()
         if ((Field popup).Visible) {throw 'Settings close'}
+        Press 'Control,OemQuestion'
+        $settings=Field preferences
+        if (!(Field popup).Visible -or !$settings.GetType().GetField('pages',$flags).GetValue($settings)[2].Visible) {throw 'Settings keys page'}
+        (Field popup).Close()
+        $feedback=$ui.GetType().GetNestedType('FeedbackDialog','NonPublic')
+        $dialog=[Activator]::CreateInstance($feedback,@('v9.8.7',[single]1))
+        try {
+            $dialog.Opacity=0
+            $dialog.Show()
+            $feedback.GetField('tags',$flags).GetValue($dialog)[2].PerformClick()
+            $feedback.GetField('description',$flags).GetValue($dialog).Text='中文 & a+b #问题'
+            if($feedback.GetField('launch',$flags).GetValue($dialog).Enabled){throw 'Missing severity'}
+            $feedback.GetField('levels',$flags).GetValue($dialog)[1].PerformClick()
+            $feedback.GetMethod('Append',$flags).Invoke($dialog,@(,[string[]]@((Join-Path $repo 'assets/banner.png'),$ico)))
+            $url=$feedback.GetMethod('Draft',$flags).Invoke($dialog,@())
+            $plain=[Uri]::UnescapeDataString($url)
+            if(!$url.StartsWith('https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/new?title=') -or
+                !$plain.Contains('v9.8.7') -or !$plain.Contains('影响使用') -or !$plain.Contains('中文 & a+b #问题') -or
+                !$plain.Contains('1 个文件') -or $plain.Contains($repo)){throw 'Feedback issue draft'}
+        } finally { $dialog.Dispose() }
+        Write-Output 'PASS shortcut settings and feedback draft without upload'
         Press 'Control,D'
         Press Down
         Press R
@@ -114,10 +136,32 @@ try {
         $ui.Notify('')
         $ui.SetCatalog(@('one','two'),@(),@('recipe'))
         $form.Render()
+        $grid=(Field picks)[0]
+        $col=$grid.Columns[0]
+        $original=$col.Width
+        $edge=$grid.GetCellDisplayRectangle(0,-1,$false).Right
+        function GridMouse($method,$x) {
+            $arg=[Windows.Forms.MouseEventArgs]::new('Left',1,$x,10,0)
+            $grid.GetType().GetMethod($method,$flags).Invoke($grid,@($arg))
+        }
+        GridMouse OnMouseDown $edge
+        GridMouse OnMouseMove ($edge+45)
+        $ui.SetSample($groups)
+        $form.Render()
+        GridMouse OnMouseUp ($edge+45)
+        if ($col.Width -ne $original+45) {throw 'Column drag lost during CPU update'}
+        $cpuStrip=Field cpu
+        $cell=$cpuStrip.GetType().GetProperty('Cell',$flags).GetValue($cpuStrip)
+        $click=[Windows.Forms.MouseEventArgs]::new('Left',1,($cell*2+12),12,0)
+        $cpuStrip.GetType().GetMethod('OnMouseClick',$flags).Invoke($cpuStrip,@($click))
+        $ui.SetSample($groups)
+        $form.Render()
+        if ($cpuStrip.Selected -ne 2){throw 'Group click lost after sampling'}
+        Write-Output 'PASS continuous column drag and CPU choice across refresh'
         (Field picks)[0].Pick.Invoke(1)
         Press 'Control,Enter'
         $request=$ui.Next(0)
-        if($request.Kind -ne 'Submit' -or !$request.StayOnCreate -or $request.Models.Count -ne 2){throw 'Continuous submit'}
+        if($request.Groups.Count -ne 1 -or $request.Groups[0] -ne 1 -or $request.Kind -ne 'Submit' -or !$request.StayOnCreate -or $request.Models.Count -ne 2){throw 'Continuous submit'}
         $ui.Submitted('first',$true,1)
         Press Enter
         if($ui.Next(0)){throw 'Duplicate submission'}

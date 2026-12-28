@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+param([switch]$Exe)
 # Use the real BAT, desktop form and restart logic in an isolated installation.
 # Keep test windows invisible, and never load models or invoke a solver.
 $ErrorActionPreference='Stop'
@@ -21,7 +22,7 @@ try {
     $state=Join-Path $env:LOCALAPPDATA 'comsol-export\state'
     foreach ($dir in $state,$app,$models) { [void][IO.Directory]::CreateDirectory($dir) }
     [IO.File]::WriteAllText((Join-Path $state 'tui-settings.json'),'{"CheckOffline":false,"CheckOnline":false}')
-    foreach ($item in 'run.bat','cli.ps1','driver','assets','modules','recipes') {
+    foreach ($item in 'ComsolHub.exe','run.bat','cli.ps1','driver','assets','modules','recipes') {
         Copy-Item -LiteralPath (Join-Path $repo $item) -Destination $app -Recurse
     }
     $batch=Join-Path $root 'fake comsolbatch.exe'
@@ -63,8 +64,13 @@ try {
     $launcher=Join-Path $app 'driver\Launch.bat'
     [IO.File]::WriteAllText($launcher,[IO.File]::ReadAllText($launcher).Replace('pause','rem pause'),[Text.Encoding]::ASCII)
     $argsLine='/d /s /c ""{0}" -Models "{1}" -ComsolPath "{2}" -Cores 3 -Heap 768m"' -f (Join-Path $app 'run.bat'),$models,$batch
-    $hostProcess=Start-Process -FilePath $env:ComSpec -ArgumentList $argsLine -WindowStyle Hidden -WorkingDirectory $app -PassThru
-    if (!$hostProcess.WaitForExit(30000) -or $hostProcess.ExitCode -ne 0) {throw 'The BAT did not release its CMD host'}
+    if ($Exe) {
+        [IO.File]::WriteAllText((Join-Path $state 'config.psd1'),("@{ ComsolBatch='$batch'; Models='$models' }"),[Text.Encoding]::UTF8)
+        $hostProcess=Start-Process -FilePath (Join-Path $app 'ComsolHub.exe') -WindowStyle Hidden -WorkingDirectory $base -PassThru
+    } else {
+        $hostProcess=Start-Process -FilePath $env:ComSpec -ArgumentList $argsLine -WindowStyle Hidden -WorkingDirectory $app -PassThru
+    }
+    if (!$hostProcess.WaitForExit(30000) -or $hostProcess.ExitCode -ne 0) {throw 'The launcher did not exit after desktop startup'}
     foreach ($name in 'first','second') {
         $file=Join-Path $root ($name+'.json')
         $limit=[datetime]::UtcNow.AddSeconds(15)
@@ -73,11 +79,11 @@ try {
         $child=Get-Process -Id $info.process -ErrorAction Stop
         $null=$child.Handle
         if ($info.console -ne 0 -or !$info.open -or $child.HasExited -or $info.models -ne $models -or
-            $info.batch -ne $batch -or $info.cores -ne 3 -or $info.heap -ne '768m') { throw "Bad $name desktop handoff" }
+            $info.batch -ne $batch -or (!$Exe -and ($info.cores -ne 3 -or $info.heap -ne '768m'))) { throw "Bad $name desktop handoff" }
         if ($name -eq 'first') {
             $ticket=$info.ticket
             [IO.File]::WriteAllText((Join-Path $root 'restart'),'')
-            Write-Output 'PASS CMD exited, independent desktop is alive with no attached console'
+            Write-Output 'PASS launcher exited, independent desktop is alive with no attached console'
         } else {
             if ($ticket -ne $info.restore -or $info.ticket -eq $ticket) {throw 'Lost desktop restart ticket'}
             [IO.File]::WriteAllText($quit,'')

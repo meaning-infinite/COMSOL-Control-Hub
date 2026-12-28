@@ -97,7 +97,9 @@ namespace ComsolCli {
             throw new InvalidDataException();
         }
         int agentMask, peerMask=7;
-        bool shareWindow=true;
+        bool shareWindow=true, manualDisk;
+        public int DiskMask {get{lock(gate)return paired&&!personal&&manualDisk&&(peerMask&Inspect)!=0?peerMask:0;}}
+        public bool UnscopedJobs {get{return modelScope==""&&resultScope==""&&Allows(0,false);}}
         public bool ShareWindow {get{return shareWindow&&modelScope==""&&resultScope==""&&Allows(0,false);}}
         public const int Inspect=1, Submit=2, Download=4, ReadResult=8, UpdateHub=16;
         bool CanGrantUpdate { get { return paired && workspace.Length!=0; } }
@@ -110,6 +112,7 @@ namespace ComsolCli {
         public int RemoteMask {get{return peerMask;}}
         public bool Allows(int operation,bool agent) {
             lock(gate){
+                if(operation>=7&&operation<=9)return !agent&&(DiskMask&(1<<(operation-7)))!=0;
                 if(operation==6)return agent&&CanGrantUpdate&&(agentMask&UpdateHub)!=0;
                 if(operation<0||operation>5||operation==2&&modelScope!="")return false;
                 if(operation>=4&&agent)return false;
@@ -129,7 +132,7 @@ namespace ComsolCli {
             if(profile==null||paired&&workspace.Length==0)return;
             lock(gate){
                 if(permitKey==Identity)return;
-                permitKey=Identity;agentMask=0;peerMask=7;shareWindow=true;permittedOutput=modelScope=resultScope="";
+                permitKey=Identity;manualDisk=false;agentMask=0;peerMask=7;shareWindow=true;permittedOutput=modelScope=resultScope="";
                 if(!File.Exists(PolicyFile))return;
                 try{
                     byte[] data=ProtectedData.Unprotect(File.ReadAllBytes(PolicyFile),Purpose,DataProtectionScope.CurrentUser);
@@ -138,6 +141,7 @@ namespace ComsolCli {
                         agentMask=r.ReadInt32()&(CanGrantUpdate?31:15);peerMask=r.ReadInt32()&7;permittedOutput=r.ReadString();
                         if(r.BaseStream.Position<r.BaseStream.Length){modelScope=r.ReadString();resultScope=r.ReadString();}
                         if(r.BaseStream.Position<r.BaseStream.Length)shareWindow=r.ReadBoolean();
+                        if(r.BaseStream.Position<r.BaseStream.Length)manualDisk=r.ReadBoolean();
                     }
                 }catch(Exception){agentMask=peerMask=0;permittedOutput=""; }
             }
@@ -159,6 +163,7 @@ namespace ComsolCli {
                 using(var data=new MemoryStream())
                 using(var w=new BinaryWriter(data)){
                     w.Write(Identity);w.Write(agentMask);w.Write(peerMask);w.Write(permittedOutput);w.Write(modelScope);w.Write(resultScope);w.Write(shareWindow);
+                    w.Write(manualDisk);
                     File.WriteAllBytes(tmp,ProtectedData.Protect(data.ToArray(),Purpose,DataProtectionScope.CurrentUser));
                 }
                 ReplacePreference(tmp,PolicyFile);
@@ -198,8 +203,10 @@ namespace ComsolCli {
                 return Clean(Path.GetFileName(files[0]))+"    "+date+" "+time;
             }catch(Exception){return null;}
         }
-        public void Permissions(){
-            LoadPermissions();
+        public string[] PermissionOptions(){
+            lock(gate) { LoadPermissions(); return PolicyLabels(); }
+        }
+        string[] PolicyLabels(){
             var entries=new List<string>();
             bool worker=paired&&!personal;
             if(worker){
@@ -217,13 +224,23 @@ namespace ComsolCli {
             if(worker)entries.Add("同步本窗口作业进度    "+Flag(ShareWindow));
             if(!worker)entries.Add("Agent    读取结果表格    "+Flag((agentMask&ReadResult)!=0));
             if(CanGrantUpdate)entries.Add("Agent    "+(worker?"允许对方更新本机中台":"更新此计算端中台")+"    "+Flag((agentMask&UpdateHub)!=0));
+            if(worker)entries.Add("人工文件访问 · 全部本地盘浏览、读取及新增    "+Flag(manualDisk));
             if(!worker&&!String.IsNullOrEmpty(McpEntry))entries.Add("复制 MCP 启动命令");
             entries.Add("返回");
-            Display("policy",worker?"计算端权限":"Agent 权限",worker?"目录限制对控制端和 Agent 同时生效。":"仅开放已开启的操作。远程操作还需计算端授权。",entries.ToArray());
+            return entries.ToArray();
+        }
+        public void Permissions(){
+            bool worker=paired&&!personal;
+            Display("policy",worker?"计算端权限":"Agent 权限",worker?
+                "人工文件访问独立于作业目录限制，仅供配对控制端，按查看、提交、下载权限分别浏览、新增、读取。":
+                "仅开放已开启的操作。远程操作还需计算端授权。",PermissionOptions());
         }
         void ChangePermission(int index){
             int offset=paired&&!personal?6:0;
             if(index==choices.Length-1){Home();return;}
+            if(offset>0&&index==choices.Length-2){
+                manualDisk=!manualDisk;SavePermissions();Permissions();return;
+            }
             if(offset>0&&index==9){
                 if(modelScope!=""||resultScope!=""||!Allows(0,false)){
                     note="当前目录或查看权限受限，仅同步授权范围内的作业。";revision++;return;
