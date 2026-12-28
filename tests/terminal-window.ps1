@@ -118,8 +118,23 @@ try {
         }
         $finder.Clear()
         if ($table.Items.Count -ne $total){throw 'shortcut reset'}
-        (Field popup).Close()
         $feedback=$ui.GetType().GetNestedType('FeedbackDialog','NonPublic')
+        $owner=Field popup
+        $modal=[Activator]::CreateInstance($feedback,@('v9.8.7',[single]1))
+        try {
+            $modal.Opacity=0
+            $modal.Add_Shown({
+                $message=[Windows.Forms.Message]::new()
+                $null=$feedback.GetMethod('ProcessCmdKey',$flags).Invoke($modal,[object[]]@($message,[Windows.Forms.Keys]::Escape))
+                if($modal.DialogResult -ne 'Cancel') {$modal.Close()}
+            })
+            if($modal.ShowDialog($owner) -ne 'Cancel'){throw 'Feedback escape was not consumed'}
+            $repeat=[Windows.Forms.Message]::new()
+            $repeat.LParam=[IntPtr](1 -shl 30)
+            $null=$owner.GetType().GetMethod('ProcessCmdKey',$flags).Invoke($owner,[object[]]@($repeat,[Windows.Forms.Keys]::Escape))
+            if(!$owner.Visible -or !$owner.Enabled -or $form.WindowState -eq 'Minimized'){throw 'Escape propagated to settings or main window'}
+        } finally { $modal.Dispose() }
+        $owner.Close()
         $dialog=[Activator]::CreateInstance($feedback,@('v9.8.7',[single]1))
         try {
             $dialog.Opacity=0
@@ -132,6 +147,9 @@ try {
             if ($failure.Invoke($null,@(503)) -notmatch '暂不可用' -or $failure.Invoke($null,@(429)) -notmatch '上限') {throw 'Relay failure feedback'}
             $feedback.GetMethod('Append',$flags).Invoke($dialog,@(,[string[]]@((Join-Path $repo 'assets/banner.png'),$ico)))
             $url=$feedback.GetMethod('Draft',$flags).Invoke($dialog,@())
+            $mail=$feedback.GetMethod('MailDraft',$flags).Invoke($dialog,@())
+            if (!$mail.StartsWith('mailto:2311648@mail.nankai.edu.cn?subject=') -or
+                ![Uri]::UnescapeDataString($mail).Contains('中文 & a+b #问题') -or $mail.Contains($repo)) {throw 'Mail draft'}
             $plain=[Uri]::UnescapeDataString($url)
             if(!$url.StartsWith('https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/new?title=') -or
                 !$plain.Contains('v9.8.7') -or !$plain.Contains('影响使用') -or !$plain.Contains('中文 & a+b #问题') -or

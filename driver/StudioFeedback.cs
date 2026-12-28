@@ -11,7 +11,10 @@ namespace ComsolCli {
         // Publishing credentials stay on the maintainer-hosted relay.
         sealed class FeedbackDialog : Form {
             // Public HTTPS URL only. Never store a GitHub credential in the client.
-            const string PublishedEndpoint="";
+            const string PublishedEndpoint="https://comsol-hub-feedback.onrender.com/issues";
+            const string Mailbox="2311648@mail.nankai.edu.cn";
+            readonly LinkLabel email=new LinkLabel {Text=Mailbox,AccessibleName="邮件反馈 "+Mailbox,
+                TextAlign=ContentAlignment.MiddleLeft,LinkColor=Ocean,LinkBehavior=LinkBehavior.HoverUnderline};
             const string SetupGuide="https://github.com/meaning-infinite/COMSOL-Control-Hub/tree/master/feedback";
             const string IssueBase="https://github.com/meaning-infinite/COMSOL-Control-Hub/issues/";
             const string Issues=IssueBase+"new";
@@ -42,8 +45,12 @@ namespace ComsolCli {
                 AutoScroll=true; AutoScrollMinSize=new Size(U(685),U(568));
                 int w=ClientSize.Width-U(66);
                 var product=Caption("COMSOL 控制中台    "+version,Navy);
+                var mail=Caption("邮件反馈",Slate);
+                mail.SetBounds(U(26)+w-U(304),U(12),U(72),U(34));
+                email.SetBounds(U(26)+w-U(232),U(12),U(232),U(34));
+                Controls.Add(mail);
                 product.Font=new Font(Font,FontStyle.Bold);
-                product.SetBounds(U(26),U(12),w,U(34)); Controls.Add(product);
+                product.SetBounds(U(26),U(12),w-U(306),U(34)); Controls.Add(product);
                 var type=Caption("反馈类型",Slate); type.SetBounds(U(26),U(49),w,U(25)); Controls.Add(type);
                 for(int i=0;i<tags.Length;i++) {
                     int index=i;
@@ -73,13 +80,20 @@ namespace ComsolCli {
                 files.FormattingEnabled=true;
                 remove=Tool("移除",delegate {if(files.SelectedIndex>=0) files.Items.RemoveAt(files.SelectedIndex); Arrange();});
                 copyFiles=Tool("复制附件",CopyFiles); copyText=Tool("复制正文",delegate {CopyBody();});
+                email.LinkClicked+=delegate {OpenEmail();};
+                Controls.Add(email);
                 launch=Tool("使用我的 GitHub",Launch);
                 submit=Tool(Endpoint()==null?"免登录配置指南":"免登录提交",Submit,true);
                 Controls.AddRange(new Control[]{impactLabel,desc,description,submit,files,drop,attach,remove,copyFiles,copyText,launch,hint});
                 files.SelectedIndexChanged+=delegate {remove.Enabled=files.SelectedIndex>=0;};
                 description.TextChanged+=delegate {CheckInput();};
-                KeyDown+=delegate(object sender,KeyEventArgs e) {if(e.KeyCode==Keys.Escape) Close();};
                 Arrange();
+            }
+            protected override bool ProcessCmdKey(ref Message msg,Keys keyData) {
+                if(keyData!=Keys.Escape) return base.ProcessCmdKey(ref msg,keyData);
+                // Consume the key before a focused editor can pass it back to the owner.
+                DialogResult=DialogResult.Cancel;
+                return true;
             }
             void CheckInput() {
                 bool ready=!posting && description.Text.Trim().Length>0 && (category!=2 || severity>=0);
@@ -108,8 +122,8 @@ namespace ComsolCli {
                 copyFiles.SetBounds(x+w-U(104),y+U(72),U(104),U(34));
                 copyFiles.Enabled=files.Items.Count!=0; remove.Enabled=files.SelectedIndex>=0;
                 hint.SetBounds(x,y+U(111),w,U(46));
-                hint.Text=files.Items.Count==0?"反馈将公开。免登录提交仅发送版本、类型、影响程度和正文，请移除敏感信息。":
-                    "附件仅支持使用自己的 GitHub 账号提交。请在议题编辑器粘贴附件，确认上传后发布。";
+                hint.Text=files.Items.Count==0?"GitHub 议题将公开，免登录仅提交文字。私下反馈请点击上方邮箱。":
+                    "请在 GitHub 编辑器或邮件中手动添加附件。免登录仅支持文字。";
                 copyText.SetBounds(x,bottom-U(39),U(110),U(39));
                 launch.SetBounds(x+w-U(336),bottom-U(39),U(176),U(39));
                 submit.SetBounds(x+w-U(148),bottom-U(39),U(148),U(39));
@@ -151,6 +165,24 @@ namespace ComsolCli {
                 if(length>0 && Char.IsHighSurrogate(line[length-1])) length--;
                 return Issues+"?title="+Uri.EscapeDataString("["+Categories[category]+"] "+line.Substring(0,length))+
                     "&body="+Uri.EscapeDataString(Body());
+            }
+            string MailDraft() {
+                string url="mailto:"+Mailbox+"?subject="+Uri.EscapeDataString("COMSOL 控制中台 "+version+" · "+Categories[category]);
+                string body=Uri.EscapeDataString(Body());
+                return url.Length+body.Length>1850?url:url+"&body="+body;
+            }
+            void OpenEmail() {
+                try {
+                    string url=MailDraft();
+                    if(!url.Contains("&body=")) {
+                        Clipboard.SetText(Body());
+                        hint.Text="正文已复制，请在邮件中粘贴。附件需手动添加。";
+                    } else hint.Text="请在邮件应用中核对内容、添加附件并发送。";
+                    using(Process.Start(new ProcessStartInfo(url){UseShellExecute=true})) {}
+                } catch(Exception) {
+                    try { Clipboard.SetText(Mailbox); hint.Text="无法打开邮件应用。邮箱地址已复制，请在常用邮箱中撰写。"; }
+                    catch(Exception) {hint.Text="请发邮件至 "+Mailbox;}
+                }
             }
             bool CopyBody() {
                 try {Clipboard.SetText(Body()); hint.Text="正文已复制，请在 GitHub 粘贴。";return true;}

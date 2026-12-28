@@ -245,7 +245,7 @@ namespace ComsolCli {
         public string[] Recipes,DiskRows;
         public string RemotePath;
         public volatile bool Completed;
-        public bool Accepted,Agent;
+        public bool Accepted,Agent,FolderTransfer;
         public string Result="";
     }
     public sealed partial class TerminalLink {
@@ -254,6 +254,7 @@ namespace ComsolCli {
         string localVersion="",peerVersion="",announcedVersion="",updateStatus="";
         bool peerUpdates;
         int peerDisk;
+        bool peerFolders;
         public string LocalVersion{
             get{lock(gate)return localVersion;}
             set{lock(gate)localVersion=ValidVersion(value)?value:"";}
@@ -270,11 +271,12 @@ namespace ComsolCli {
         // Legacy peers never receive new opcodes. A nested key or a version string
         // inside a job label does not constitute a capability announcement.
         void ReadCapabilities(string frame){
-            peerDisk=0;peerUpdates=false;peerVersion="";
+            peerDisk=0;peerFolders=false;peerUpdates=false;peerVersion="";
             if(!frame.Contains("\"HubVersion\"")&&!frame.Contains("\"DiskMask\""))return;
             try{
                 var data=new JavaScriptSerializer().DeserializeObject(frame) as Dictionary<string,object>;
                 object version,cap;
+                peerFolders=data!=null && data.TryGetValue("FolderTransfer",out cap) && Object.Equals(cap,1);
                 if(data!=null&&data.TryGetValue("DiskMask",out cap)&&cap is int)peerDisk=(int)cap&7;
                 if(data!=null&&data.TryGetValue("HubVersion",out version)&&ValidVersion(version as string)){
                     peerVersion=(string)version;
@@ -303,8 +305,9 @@ namespace ComsolCli {
                 if(updateReserved||!online||!personal||stage!="ready"||request!=null||finished!=null||source!="")return false;
                 if(q==null||q.Action<1||q.Action>9||q.Action==6&&(!q.Agent||!peerUpdates||!Allows(6,true)))return false;
                 if(q.Action>=7&&(q.Agent||(peerDisk&(1<<(q.Action-7)))==0||q.RemotePath==null||q.RemotePath.Length>1024))return false;
+                if(q.FolderTransfer && (!peerFolders || (q.Action!=8 && q.Action!=9)))return false;
                 request=q;
-                string title=q.Action==7?"浏览目录":q.Action==8?"发送文件":q.Action==9?"接收文件":q.Action==6?"请求更新计算端":q.Action==3?"取回结果":q.Action==4?"发送文件":q.Action==5?"接收文件":"提交作业";
+                string title=q.FolderTransfer?(q.Action==8?"发送文件夹":"接收文件夹"):q.Action==7?"浏览目录":q.Action==8?"发送文件":q.Action==9?"接收文件":q.Action==6?"请求更新计算端":q.Action==3?"取回结果":q.Action==4?"发送文件":q.Action==5?"接收文件":"提交作业";
                 Display("busy",title,"目标 · 远程计算端","断开连接");
                 return true;
             }
@@ -312,8 +315,8 @@ namespace ComsolCli {
         void ResetExchange(){
             lock(gate){
                 incoming=null;lastSent=received=answer=source=destination="";
-                peerDisk=0;serving=peerUpdates=false;peerVersion=announcedVersion="";
-                if(request!=null){request.Accepted=false;request.Result="连接中断，请核对远程进度。";finished=request;request=null;}
+                peerDisk=0;peerFolders=false;serving=peerUpdates=false;peerVersion=announcedVersion="";
+                if(request!=null){request.Accepted=false;request.Result=request.FolderTransfer?"文件夹传输中断，请检查路径、权限和磁盘空间。":"连接中断，请核对远程进度。";finished=request;request=null;}
             }
         }
         static void PutText(BinaryWriter w,string value){
@@ -455,7 +458,16 @@ namespace ComsolCli {
                 try{data=Batch.Load(q.LocalFile,true);}
                 catch(Exception ex){LogLink("transfer.prepare","failed",ex);q.Result="无法读取本机模型，单次上限 64 MiB";Complete(q);q=null;}
             }
-            if(q!=null&&(q.Action==4||q.Action==8)){
+            if(q!=null&&q.FolderTransfer&&q.Action==9) {
+                try {
+                    DiskPath(q.LocalFolder,true);
+                } catch(Exception ex) {
+                    LogLink("transfer.prepare","failed",ex);
+                    q.Result="请检查本机目录、访问权限、链接及条目数量。";
+                    Complete(q);q=null;
+                }
+            }
+            if(q!=null&&!q.FolderTransfer&&(q.Action==4||q.Action==8)){
                 try{
                     if(q.Action==8)DiskPath(q.LocalFile,false);
                     var info=new FileInfo(q.LocalFile);
@@ -472,7 +484,11 @@ namespace ComsolCli {
                 }
             }
             var clock=System.Diagnostics.Stopwatch.StartNew();
-            try{
+            if(q!=null&&q.FolderTransfer) {
+                ExchangeFolder(r,w,q);
+                LogRequest(q,clock.Elapsed.TotalMilliseconds);
+                Complete(q);
+            } else try{
                 int wire=q==null?(announcement==""?0:VersionWire):q.Action>=7?q.Action+9:q.Action==6?UpdateWire:q.Action==4?6:q.Action==5?7:q.Action;
                 w.Write((byte)(wire+(q!=null&&q.Agent?8:0)));
                 if(wire==VersionWire){PutText(w,announcement);announcedVersion=announcement;}
@@ -573,7 +589,178 @@ namespace ComsolCli {
         static string FileDenied(bool agent){
             return agent?"Agent 不可使用文件传输":"计算端当前未授权此文件操作";
         }
-        // Disk operations (16..18) never enter the job dispatcher or Agent API.
+        // Folder frames use parent indices and leaf names only. No peer-supplied
+        // relative path is ever combined with the receiving directory.
+        sealed class FolderNode {
+            public string Path,Name;
+            public long Size;
+            public int Parent;
+        }
+        sealed class FolderPlan {
+            public readonly List<FolderNode> Nodes=new List<FolderNode>();
+            public long Total;
+        }
+        static FolderPlan PlanFolder(string source) {
+            DiskPath(source,true);
+            var root=new DirectoryInfo(source);
+            if(root.Parent==null || !ValidFileName(root.Name))throw new InvalidDataException();
+            var plan=new FolderPlan();
+            plan.Nodes.Add(new FolderNode {Path=root.FullName,Name=root.Name,Size=-1,Parent=-1});
+            for(int i=0;i<plan.Nodes.Count;i++) {
+                var parent=plan.Nodes[i];
+                if(parent.Size>=0)continue;
+                DiskPath(parent.Path,true);
+                foreach(var entry in new DirectoryInfo(parent.Path).EnumerateFileSystemInfos()) {
+                    if(plan.Nodes.Count>=DiskLimit || !ValidFileName(entry.Name) ||
+                        (entry.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
+                    long size=entry is DirectoryInfo?-1:((FileInfo)entry).Length;
+                    if(size>=0)plan.Total=checked(plan.Total+size);
+                    plan.Nodes.Add(new FolderNode {Path=entry.FullName,Name=entry.Name,Size=size,Parent=i});
+                }
+            }
+            return plan;
+        }
+        sealed class FolderProgress {
+            public readonly byte[] Buffer=new byte[262144];
+            public readonly System.Diagnostics.Stopwatch Clock=System.Diagnostics.Stopwatch.StartNew();
+            public long Done,Total,Last;
+            public string Name;
+            public int Op;
+        }
+        void FolderBytes(Stream input,Stream output,long size,bool sending,FolderProgress progress) {
+            while(size>0) {
+                if(progress.Op!=0&&!Allows(progress.Op,false))throw new IOException();
+                int n=input.Read(progress.Buffer,0,(int)Math.Min(progress.Buffer.Length,size));
+                if(n<=0)throw new EndOfStreamException();
+                output.Write(progress.Buffer,0,n);
+                size-=n;progress.Done+=n;
+                long now=progress.Clock.ElapsedMilliseconds;
+                if(now-progress.Last>=200 || progress.Done==progress.Total) {
+                    UpdateFileProgress(sending,progress.Name,progress.Done,progress.Total,progress.Clock,
+                        (int)(100.0*progress.Done/progress.Total));
+                    progress.Last=now;
+                }
+            }
+        }
+        void SendFolder(BinaryWriter w,FolderPlan plan,int op) {
+            var progress=new FolderProgress {Name=plan.Nodes[0].Name,Total=plan.Total,Op=op};
+            BeginFileProgress(true,progress.Name,progress.Total);
+            w.Write(plan.Nodes.Count);w.Write(plan.Total);
+            foreach(var item in plan.Nodes) {
+                if(op!=0 && !Allows(op,false))throw new IOException();
+                w.Write(item.Parent);PutText(w,item.Name);w.Write(item.Size);
+                if(item.Size<0)continue;
+                DiskPath(item.Path,false);
+                using(var file=new FileStream(item.Path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan)) {
+                    if(file.Length!=item.Size)throw new IOException();
+                    FolderBytes(file,w.BaseStream,item.Size,true,progress);
+                }
+            }
+        }
+        string ReceiveFolder(BinaryReader r,string destination,string expected,int op) {
+            DiskPath(destination,true);
+            int count=r.ReadInt32();
+            long total=r.ReadInt64();
+            if(count<1||count>DiskLimit||total<0)throw new InvalidDataException();
+            var progress=new FolderProgress {Total=total,Op=op};
+            var folders=new string[count];
+            string stage=Path.Combine(destination,".hub-"+Guid.NewGuid().ToString("N"));
+            bool staged=false;
+            try {
+                for(int i=0;i<count;i++) {
+                    if(op!=0 && !Allows(op,false))throw new IOException();
+                    int parent=r.ReadInt32();
+                    string name=GetText(r,960);
+                    long size=r.ReadInt64();
+                    if(!ValidFileName(name)||size< -1||size>total-progress.Done)throw new InvalidDataException();
+                    if(i==0) {
+                        if(parent!=-1||size!=-1||expected!=null && name!=expected)throw new InvalidDataException();
+                        progress.Name=name;
+                        BeginFileProgress(false,name,total);
+                        if(Directory.Exists(stage)||File.Exists(stage))throw new IOException();
+                        Directory.CreateDirectory(stage);
+                        staged=true;folders[0]=stage;
+                        continue;
+                    }
+                    if(parent<0||parent>=i||folders[parent]==null)throw new InvalidDataException();
+                    DiskPath(folders[parent],true);
+                    string path=Path.Combine(folders[parent],name);
+                    if(size<0) {
+                        if(Directory.Exists(path))throw new InvalidDataException();
+                        Directory.CreateDirectory(path);
+                        folders[i]=path;
+                    } else using(var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.SequentialScan)) {
+                        FolderBytes(r.BaseStream,file,size,false,progress);
+                    }
+                }
+                if(progress.Done!=total)throw new InvalidDataException();
+                DiskPath(stage,true);
+                for(int i=1;i<10000;i++) {
+                    if(op!=0 && !Allows(op,false))throw new IOException();
+                    string name=progress.Name+(i==1?"":" ("+i+")");
+                    if(!ValidFileName(name))throw new IOException();
+                    string path=Path.Combine(destination,name);
+                    if(File.Exists(path)||Directory.Exists(path))continue;
+                    Directory.Move(stage,path);
+                    staged=false;
+                    return path;
+                }
+                throw new IOException();
+            } finally {
+                if(staged)try{DiskPath(stage,true);Directory.Delete(stage,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }
+        // Wire 19/20 are advertised independently. Never send a tree to an old peer.
+        void ServeFolder(BinaryReader r,BinaryWriter w,int op,bool agent) {
+            var q=new WorkspaceRequest {Action=op,FolderTransfer=true,Agent=agent,RemotePath=GetText(r,4096)};
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            FolderPlan plan=null;
+            lock(gate){serving=true;q.Accepted=!updateReserved&&!agent&&Allows(op,false);}
+            q.Result=FileDenied(agent);
+            if(q.Accepted)try {
+                if(op==8)DiskPath(q.RemotePath,true);
+                else plan=PlanFolder(q.RemotePath);
+                q.Accepted=Allows(op,false);
+            } catch(Exception ex) {
+                LogLink("transfer.prepare","failed",ex);
+                q.Accepted=false;
+                q.Result="请检查计算端目录、访问权限、链接及条目数量。";
+            }
+            w.Write(q.Accepted);
+            if(!q.Accepted)PutText(w,q.Result);
+            else if(op==8) {
+                // Client scans after the handshake, under the longer transfer timeout.
+                q.Accepted=r.ReadBoolean();
+                if(q.Accepted) {
+                    string saved=ReceiveFolder(r,q.RemotePath,null,op);
+                    PutText(w,"已保存到计算端："+saved);
+                }
+            } else SendFolder(w,plan,op);
+            LogRequest(q,watch.Elapsed.TotalMilliseconds);
+            lock(gate)if(stage=="busy")Ready(q.Accepted?"文件夹传输完成":"文件夹传输失败");
+        }
+        void ExchangeFolder(BinaryReader r,BinaryWriter w,WorkspaceRequest q) {
+            w.Write((byte)(q.Action+11));
+            PutText(w,q.RemotePath);
+            if(!r.ReadBoolean()) { q.Result=GetText(r,4096);return; }
+            if(q.Action==8) {
+                FolderPlan plan;
+                try { plan=PlanFolder(q.LocalFile); }
+                catch(Exception ex) {
+                    LogLink("transfer.prepare","failed",ex);
+                    q.Result="请检查本机目录、访问权限、链接及条目数量。";
+                    w.Write(false);return;
+                }
+                w.Write(true);
+                SendFolder(w,plan,0);
+                q.Result=GetText(r,4096);
+            } else {
+                q.LocalFolder=ReceiveFolder(r,q.LocalFolder,Path.GetFileName(q.RemotePath),0);
+                q.Result="已保存到本机："+q.LocalFolder;
+            }
+            q.Accepted=true;
+        }
+        // Disk operations (16..20) never enter the job dispatcher or Agent API.
         const int DiskLimit=65536;
         static bool LocalDrive(DriveInfo d){
             return d.DriveType==DriveType.Fixed||d.DriveType==DriveType.Removable||
@@ -680,7 +867,9 @@ namespace ComsolCli {
             int wire=r.ReadByte();
             r.BaseStream.ReadTimeout=TransferTimeout;
             bool agent=(wire&8)!=0;if(agent)wire-=8;
-            if(wire>=16&&wire<=18){
+            if(wire==19||wire==20) {
+                ServeFolder(r,w,wire-11,agent);
+            }else if(wire>=16&&wire<=18){
                 ServeDisk(r,w,wire-9,agent);
             }else if(wire<0||wire>7||wire==VersionWire&&agent||wire==UpdateWire&&!agent)throw new InvalidDataException();
             else if(wire==VersionWire){

@@ -54,7 +54,15 @@ namespace ComsolCli
             readonly RailButton[] nav=new RailButton[7];
             readonly Label brand=Caption("COMSOL",Snow), version=Caption("",Stroke);
             readonly HostPicker targets=new HostPicker(true);
-            readonly Form popup=new Form {Text="设置",ShowInTaskbar=false,MinimizeBox=false,MaximizeBox=false,
+            sealed class SettingsWindow : Form {
+                protected override bool ProcessCmdKey(ref Message msg,Keys data) {
+                    if(data!=Keys.Escape) return base.ProcessCmdKey(ref msg,data);
+                    // Holding Escape while a nested modal closes must not close settings.
+                    if((msg.LParam.ToInt64()&(1L<<30))==0 && Enabled) Hide();
+                    return true;
+                }
+            }
+            readonly Form popup=new SettingsWindow {Text="设置",ShowInTaskbar=false,MinimizeBox=false,MaximizeBox=false,
                 StartPosition=FormStartPosition.Manual,KeyPreview=true,BackColor=Snow};
             readonly Label popupStatus=Caption("",Slate);
             int returnPage=-1, lastIndex=-1;
@@ -151,7 +159,7 @@ namespace ComsolCli
                     if(e.KeyCode==Keys.F1 || e.Control && (e.KeyCode==Keys.OemQuestion || e.KeyCode==Keys.Divide)) {
                         e.Handled=e.SuppressKeyPress=true; preferences.OpenKeys(); return;
                     }
-                    if(e.KeyCode==Keys.Escape || e.KeyCode==Keys.F2 || (e.Control && e.KeyCode==Keys.Oemcomma)) {
+                    if(e.KeyCode==Keys.F2 || (e.Control && e.KeyCode==Keys.Oemcomma)) {
                         e.Handled=e.SuppressKeyPress=true; popup.Hide();
                     }
                 };
@@ -257,7 +265,13 @@ namespace ComsolCli
             }
             void ShowFeedback() {
                 if(ui.renaming || ui.pendingConfirmation!=null || ui.installing) return;
-                using(var dialog=new FeedbackDialog(ui.version,scale)) dialog.ShowDialog(popup.Visible?popup:this);
+                Form owner=popup.Visible?popup:(Form)this;
+                Control focus=owner.ActiveControl;
+                using(var dialog=new FeedbackDialog(ui.version,scale)) dialog.ShowDialog(owner);
+                if(!owner.IsDisposed && owner.Visible && owner.WindowState!=FormWindowState.Minimized) {
+                    owner.Activate();
+                    if(focus!=null && focus.CanFocus) focus.Focus();
+                }
             }
             void ShowKeys() {
                 ShowSettings();

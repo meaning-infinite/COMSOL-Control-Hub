@@ -38,6 +38,20 @@ namespace ComsolCli {
                 link.Permissions();link.ChangePermission(link.choices.Length-2);link.Home();
             }
         }
+        public static bool IncompleteTreeFixture(TerminalLink link,string folder) {
+            using(var bytes=new MemoryStream()) {
+                var w=new BinaryWriter(bytes);
+                w.Write(2);w.Write(10L);w.Write(-1);PutText(w,"Incomplete");w.Write(-1L);
+                w.Write(0);PutText(w,"data.bin");w.Write(10L);w.Write((byte)1);
+                bytes.Position=0;
+                try {link.ReceiveFolder(new BinaryReader(bytes),folder,"Incomplete",0);}
+                catch(EndOfStreamException) {
+                    return !Directory.Exists(Path.Combine(folder,"Incomplete")) &&
+                        Directory.GetDirectories(folder,".hub-*").Length==0;
+                }
+                return false;
+            }
+        }
         public static bool RejectsIncomingFixture(string folder,string name){
             string path;
             try { using(var stream=CreateIncomingFile(folder,name,out path)){} return false; }
@@ -319,6 +333,18 @@ try {
         if ($a.Snapshot() -like '*DiskMask*') {break}
         Start-Sleep -Milliseconds 20
     }
+    $cleanup=[ComsolCli.TerminalLink]::new($control,(Join-Path $control 'temp.pair'),$false)
+    try { Assert ([ComsolCli.TerminalLink]::IncompleteTreeFixture($cleanup,$control)) 'aborted folder leaves no visible or partial tree' }
+    finally { $cleanup.Dispose() }
+    $oldFolder=[ComsolCli.WorkspaceRequest]@{Action=8;FolderTransfer=$true;RemotePath=$compute;LocalFile=$control}
+    Assert (!$a.Queue($oldFolder)) 'old peer never receives a folder opcode'
+    $b.Publish('{"DiskMask":7,"FolderTransfer":1}')
+    for ($i=0;$i -lt 200;$i++) {
+        if ($a.Snapshot() -like '*FolderTransfer*') {break}
+        Start-Sleep -Milliseconds 20
+    }
+    $oldFolder.Agent=$true
+    Assert (!$a.Queue($oldFolder)) 'folder transfers are unavailable to Agent'
     foreach($action in 7,8,9){
         $disk.Action=$action;$disk.Agent=$true
         Assert (!$a.Queue($disk) -and !$b.Allows($action,$true)) "no Agent disk operation $action"
@@ -336,11 +362,34 @@ try {
     Assert ($listed.Accepted -and $listed.DiskRows.Length -eq 2) 'list files in selected remote folder'
     $get=Invoke-DiskFixture 9 $copy
     Assert ($get.Accepted -and (Hash-File $get.LocalFolder) -eq $srcHash) 'receive remote file without compute-side picker'
+    function Invoke-FolderFixture($kind,$localPath,$remotePath) {
+        $cmd=@{Kind=$kind;Name=$localPath;JobDir=$remotePath;Policy='folder'}
+        Invoke-WorkspaceClient $a @{Frame=@{Protocol=28;DiskMask=7;RemoteMask=7;FolderTransfer=1}} $cmd @{Remote=$true} $null
+        Finish-Request $a
+    }
+    $tree=Join-Path $control '实验 01'
+    [void][IO.Directory]::CreateDirectory((Join-Path $tree '子目录\空目录'))
+    [IO.File]::Copy($src,(Join-Path $tree '子目录\样品.bin'))
+    [IO.File]::WriteAllText((Join-Path $tree '空文件.txt'),'')
+    $remoteTree=Join-Path $folder '实验 01'
+    Assert (!(Invoke-FolderFixture DiskPut $src $folder).Accepted) 'failed folder scan leaves the link usable'
+    $uploaded=Invoke-FolderFixture DiskPut $tree $folder
+    Assert ($uploaded.Accepted -and [IO.Directory]::Exists((Join-Path $remoteTree '子目录\空目录')) -and
+        (Hash-File (Join-Path $remoteTree '子目录\样品.bin')) -eq $srcHash) 'upload folder preserves nested data and empty directories'
+    $downloaded=Invoke-FolderFixture DiskGet $control $remoteTree
+    $returned=Join-Path $control '实验 01 (2)'
+    Assert ($downloaded.Accepted -and $downloaded.LocalFolder -eq $returned -and
+        (Hash-File (Join-Path $returned '子目录\样品.bin')) -eq $srcHash -and
+        (Get-Item -LiteralPath (Join-Path $returned '空文件.txt')).Length -eq 0) 'download folder avoids collisions and preserves empty files'
+    Assert ((Invoke-FolderFixture DiskPut (Join-Path $tree '子目录\空目录') $folder).Accepted -and
+        [IO.Directory]::Exists((Join-Path $folder '空目录'))) 'empty root folder'
+    Assert (!(Invoke-FolderFixture DiskGet $control $dst).Accepted) 'wrong source kind rejected'
     foreach($bad in '\\host\share','C:relative','\\?\C:\',($folder+'\..'),($dst+':ads'),($folder+'\NUL.txt')){
         Assert (!(Invoke-DiskFixture 7 $bad).Accepted) 'reject network, device or ambiguous path'
     }
     [ComsolCli.TerminalLink]::SetPeerMask($b,1,31)
     Assert (!(Invoke-DiskFixture 8 $folder).Accepted -and !(Invoke-DiskFixture 9 $copy).Accepted) 'server independently enforces upload and download bits'
+    Assert (!(Invoke-FolderFixture DiskPut $tree $folder).Accepted -and !(Invoke-FolderFixture DiskGet $control $remoteTree).Accepted) 'server independently enforces folder permissions'
     [ComsolCli.TerminalLink]::SetPeerMask($b,7,0)
     [ComsolCli.TerminalLink]::ToggleDiskFixture($b)
     Assert (!$b.DiskMask -and !(Invoke-DiskFixture 7 $folder).Accepted) 'revocation stops stale client before listing'

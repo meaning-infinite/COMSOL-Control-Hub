@@ -75,6 +75,19 @@ $left.Go($driver,0)
 Wait-Folder
 $right.Go('D:\',0)
 Reply-Folder 'D:\'
+$left.Go($PWD.Path,0)
+Wait-Folder
+$directory=(Field 'local').Items | Where-Object Text -eq 'driver'
+$directory.Selected=$true
+if(!(Field 'send').Enabled){throw 'folder selection'}
+$page.GetType().GetMethod('QueueFile',$flags).Invoke($page,@($directory.PSObject.BaseObject))
+$queued=(Field 'history').Items[0].Tag
+if($queued.Command.Policy -ne 'folder' -or $queued.Command.Name -ne $driver){throw 'folder queue'}
+$remove=$page.GetType().GetMethod('Remove',$flags)
+$remove.Invoke($page,[object[]]@($queued))
+$remove.Invoke($page,[object[]]@($queued))
+$left.Go($driver,0)
+Wait-Folder
 $right.Go('D:\missing',0)
 Reply-Folder 'D:\missing' '目录不存在'
 if($right.Current.Location -ne 'D:\'){throw 'failed path'}

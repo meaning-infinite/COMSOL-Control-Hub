@@ -19,7 +19,7 @@ namespace ComsolCli {
                 heading=new Font(Font.FontFamily,23*value,FontStyle.Bold,GraphicsUnit.Pixel);
                 subheading=new Font(Font.FontFamily,18*value,FontStyle.Bold,GraphicsUnit.Pixel);
                 foreach(Control block in blocks) if(block is Label)
-                    block.Font=block.Tag!=null?subheading:block.Font.Bold?heading:Font;
+                    block.Font=Object.Equals(block.Tag,"section")?subheading:block.Font.Bold?heading:Font;
                 if(oldTitle!=null) {before.Dispose();oldTitle.Dispose();oldSection.Dispose();}
                 Arrange();
             }
@@ -41,9 +41,14 @@ namespace ComsolCli {
                             } catch(IOException) {}
                             continue;
                         }
+                        bool question=line.StartsWith("- **") && line.EndsWith("**");
+                        bool answer=raw.StartsWith("  ") && blocks.Count>0 && bullets.ContainsKey(blocks[blocks.Count-1]);
                         string clean=Regex.Replace(line,@"\[(.*?)\]\([^)]+\)","$1").Trim('#',' ','|')
                             .Replace("**","").Replace("`","").Replace(" | ","    ·    ");
-                        if(clean!="") Add(clean,line.StartsWith("#"),line.StartsWith("###"));
+                        if(clean!="") {
+                            Add(clean,line.StartsWith("#"),question || line.StartsWith("###"));
+                            if(answer)blocks[blocks.Count-1].Tag="answer";
+                        }
                     }
                 } catch(IOException) { Add("无法读取安装目录中的 README.md。",false); }
                 var open=Tool("在 GitHub 阅读完整文档",delegate {
@@ -76,13 +81,15 @@ namespace ComsolCli {
                     foreach(Control block in blocks) {
                         var pic=block as PictureBox;
                         Label dot;
-                        int indent=bullets.TryGetValue(block,out dot)?Font.Height:0;
+                        bool answer=Object.Equals(block.Tag,"answer");
+                        int indent=bullets.TryGetValue(block,out dot) || answer?Font.Height:0;
                         int left=(ClientSize.Width-width)/2;
+                        if(block.Font.Bold)y+=block.Tag==null?12:9;
                         if(dot!=null)dot.SetBounds(left,y+AutoScrollPosition.Y,indent,Font.Height+4);
                         int height=pic!=null?width*pic.Image.Height/pic.Image.Width:block is Button?40:
                             TextRenderer.MeasureText(block.Text,block.Font,new Size(width-indent-5,0),
                             TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height+10;
-                        if(block.Font.Bold)y+=block.Tag==null?12:9;
+                        if(dot!=null && block.Font.Bold)height-=6;
                         block.SetBounds(left+indent,y+AutoScrollPosition.Y,block is Button?250:width-indent,height);
                         y+=height+(block.Tag==null?5:0);
                     }

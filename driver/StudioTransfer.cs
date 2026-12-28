@@ -869,9 +869,10 @@ namespace ComsolCli {
                         !reading && pending==null && requested==null && !left.Address.Visible && !right.Address.Visible &&
                         target.Current.Location!=Computer && files>0;
                     if(send.Enabled) foreach(ListViewItem chosen in source.SelectedItems) {
-                        if(((Entry)chosen.Tag).Folder) { send.Enabled=false; break; }
+                        var entry=(Entry)chosen.Tag;
+                        if(entry.Folder && Path.GetPathRoot(entry.Path)==entry.Path) { send.Enabled=false; break; }
                     }
-                    string label=files>1?files+" 个文件":"文件";
+                    string label=files>1?files+" 项":files==1 && ((Entry)source.SelectedItems[0].Tag).Folder?"文件夹":"文件";
                     string hint=fromRight?"接收"+label+"到本机":"发送"+label+"到计算端";
                     if(send.AccessibleName!=hint) {send.AccessibleName=hint; tips.SetToolTip(send,hint);}
                     send.BackColor=send.Enabled?ink:Color.FromArgb(225,233,243);
@@ -892,10 +893,11 @@ namespace ComsolCli {
                 error=null; Sync(); refresh();
             }
             void QueueFile(ListViewItem item) {
-                var source=((Entry)item.Tag).Path;
-                var cmd=new UiCommand {DeviceId=device,Kind=fromRight?"DiskGet":"DiskPut",
+                var entry=(Entry)item.Tag;
+                var source=entry.Path;
+                var cmd=new UiCommand {DeviceId=device,Kind=fromRight?"DiskGet":"DiskPut", Policy=entry.Folder?"folder":null,
                     Name=fromRight?left.Current.Location:source, JobDir=fromRight?source:right.Current.Location};
-                var row=new ListViewItem(new[]{(fromRight?"← ":"→ ")+item.Text,"排队中",item.SubItems[1].Text,
+                var row=new ListViewItem(new[]{(fromRight?"← ":"→ ")+item.Text,"排队中",entry.Folder?"文件夹":item.SubItems[1].Text,
                     cmd.Name,cmd.JobDir,"","取消"});
                 var transfer=new Transfer {Command=cmd,Row=row};
                 row.Tag=transfer; row.ToolTipText=cmd.Name+Environment.NewLine+cmd.JobDir;
@@ -1001,9 +1003,9 @@ namespace ComsolCli {
                     int pct=selection.Running==null?-1:ui.transferPercent;
                     int waiting=selection.History.FindAll(t=>t.Waiting).Count;
                     string line=selection.Running!=null?selection.Running.Row.Text+"   "+(pct<0?"传输中":pct+"%"):
-                        error??(waiting>0?(selection.Paused?"已暂停":"等待传输")+"   "+waiting+" 个文件":
+                        error??(waiting>0?(selection.Paused?"已暂停":"等待传输")+"   "+waiting+" 项":
                         history.Items.Count>0?history.Items[0].SubItems[1].Text+"   "+history.Items[0].Text:
-                        "选择文件，将其传输到另一侧当前目录");
+                        "选择文件或文件夹，传输到另一侧当前目录");
                     if(selection.Running!=null && waiting>0)
                         line+="   ·   "+waiting+" 个等待"+(selection.Paused?"（队列已暂停）":"");
                     status.Text=line;
