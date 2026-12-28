@@ -11,10 +11,9 @@ try {
     $entries='ComsolHub.exe','CPU-Check.bat','run.bat','update.bat','update-offline.bat'
     foreach ($entry in $entries) { Copy-Item -LiteralPath (Join-Path $repo $entry) -Destination $app }
     Install-HubLayout $app
-    $shell=New-Object -ComObject WScript.Shell
     foreach ($entry in $entries) {
-        $shortcut=$shell.CreateShortcut((Join-Path $work ($entry+'.lnk')))
-        if ($shortcut.TargetPath -ne (Join-Path $app $entry) -or $shortcut.WorkingDirectory -ne $app) { throw $entry }
+        $shortcut=[ComsolInstall.Shortcut]::Read((Join-Path $work ($entry+'.lnk')))
+        if ($shortcut[0] -ne (Join-Path $app $entry) -or $shortcut[1] -ne $app) { throw $entry }
     }
     foreach ($name in 'models','output') { if (!(Test-Path -LiteralPath (Join-Path $work $name) -PathType Container)){throw $name} }
     $existing=Join-Path $work 'run.bat.lnk'
