@@ -14,12 +14,15 @@ try {
     foreach ($rel in @($layout.Files) + @($layout.Directories)) {
         Copy-Item -LiteralPath (Join-Path $repo $rel) -Destination $source -Recurse
     }
-    & (Join-Path $source 'pack.ps1')
-    $zip = (Get-ChildItem -LiteralPath (Join-Path $source 'dist') -Filter '*.zip').FullName
+    & (Join-Path $source 'pack.ps1') -LegacyCopy
+    $zip = (Get-ChildItem -LiteralPath (Join-Path $source 'dist') -Filter 'COMSOL-Hub-*.zip').FullName
     $hash = (Get-FileHash $zip).Hash
     $cli = [IO.File]::ReadAllText((Join-Path $source 'cli.ps1'))
     if ($cli -notmatch '(?m)^\s*\$script:CliVersion\s*=\s*''(v\d+\.\d+\.\d+)''') { throw 'missing version' }
     $version = $Matches[1]
+    $legacy = Get-Item -LiteralPath (Join-Path $source "dist\comsol-export-$version-COMSOL-Hub.zip")
+    if ($legacy.Name -notmatch '^comsol-export-v(\d+\.\d+\.\d+)(?:-[\w-]+)?\.zip$' -or
+        (Get-FileHash $legacy.FullName).Hash -ne $hash) { throw 'incompatible legacy filename or ZIP' }
     if ([IO.Path]::GetFileName($zip) -cne "COMSOL-Hub-$version.zip") { throw 'unexpected offline package name' }
     & (Join-Path $source 'pack.ps1')
     $repeat = @(Get-ChildItem -LiteralPath (Join-Path $source 'dist') -Filter "COMSOL-Hub-$version-*.zip")
@@ -64,8 +67,7 @@ try {
         try { $process.WaitForExit(); return $process.ExitCode } finally { $process.Dispose() }
     }
     if ((Invoke-Launcher) -eq 0) { throw 'empty dist was accepted' }
-    $packageName = [IO.Path]::GetFileName($zip)
-    $currentZip = Join-Path $dist $packageName
+    $currentZip = Join-Path $dist "COMSOL-Hub-$version (1).zip"
     Copy-Item -LiteralPath $zip -Destination $currentZip
     $old = Join-Path $dist 'COMSOL导出CLI_v1.9.99.zip'
     [IO.File]::WriteAllText($old,'older version uploaded later')

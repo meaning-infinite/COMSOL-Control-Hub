@@ -1,6 +1,6 @@
 # COMSOL Hub · 命令行与 API
 
-> 最后更新 2026-12-30 · 对应 v5.1.0 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
+> 最后更新 2026-12-30 · 对应 v5.1.1 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
 > 接口与内部约定的参考手册，随版本持续更新。使用说明见 [README.md](../README.md)，配方写法见 [recipes/README.md](../recipes/README.md)。
 
 ## 1. 分层与调用链
@@ -491,7 +491,7 @@ static void exportFoo(Job j, int i) throws Exception {
 
 `pack.ps1` 根据 `release.psd1` 在工具目录的 `dist/` 生成 `COMSOL-Hub-vX.Y.Z.zip`，包内含逐文件 SHA-256 清单。同版本重复打包会附加时间戳和随机标识，保留已有文件。
 
-**从 v5.0.2 及更早版本升级**　旧安装器无法自动识别新包名。首次升级可在原安装目录打开 PowerShell，运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Offline .\dist\COMSOL-Hub-v5.0.3.zip`。请按实际版本填写包名。升级后可直接双击离线更新。
+**从 v5.0.2 及更早版本升级**　旧安装器只认旧前缀。发布时用 `pack.ps1 -LegacyCopy` 同时生成内容相同的 `comsol-export-vX.Y.Z-COMSOL-Hub.zip`。旧版只需下载这份兼容包放入原安装目录的 `dist/`，双击 `update-offline.bat`。若已有标准包，将文件名开头的 `COMSOL-Hub-` 改为 `comsol-export-`，保留版本号与扩展名。升级后使用标准包。
 
 双击 `update-offline.bat`（或调用 `update.ps1 -AutoOffline`）只扫描同级 `dist/`。支持新文件名及旧版的 `comsol-export-vX.Y.Z.zip`、旧版提交号后缀及 `COMSOL导出CLI_vX.Y.Z.zip`。旧式 `comsol-export-<时间戳>[-<标识>].zip` 从包内读取版本。按主、次、修订号的数值选最高版，同版本优先取修改时间较新的包，再按文件名降序。自动更新核对包内版本和文件清单，拒绝降级。校验失败时显示原因，保留原包。
 
@@ -709,6 +709,7 @@ v5.1.0 通过团队快照的 `TeamJoin=1` 和 `RootSelected` 判断是否可以�
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v5.1.1 | 2026-12-30 | 为旧安装器提供同内容兼容包。新版能识别重复下载的 (1) 等数字后缀，区分找不到包和版本不高于本机。 |
 | v5.1.0 | 2026-12-30 | 管理中控可邀请计算端、邀请成员直连在线计算端，统一发起更新。计算端先选根目录，控制端版本旁新增更新入口。成员和权限改为行内编辑。团队设置明确离线授权、登录启动、趋势共享和备份，并提供解散入口。 |
 | v5.0.3 | 2026-12-30 | 离线包改用 `COMSOL-Hub-vX.Y.Z.zip`。更新程序同时识别新旧包名，同版本重复打包保留已有文件。 |
 | v5.0.2 | 2026-12-30 | 团队标题后分设改名与设置图标。成员资料改为页内增改，恢复独立的权限管理页，可按计算端和控制端调整授权。固定表头高度，修复团队弹窗开关残影与黑块。 |

@@ -43,7 +43,7 @@ function Find-OfflinePackage([string]$dist, [switch]$Optional) {
     if (-not [IO.Directory]::Exists($dist)) { throw "请将离线发布包放入 $dist 后重试。" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $packages = foreach ($file in Get-ChildItem -LiteralPath $dist -Filter '*.zip' -File) {
-        if ($file.Name -match '^(?:COMSOL-Hub-v|comsol-export-v|COMSOL导出CLI_v)(\d+\.\d+\.\d+)(?:-[\w-]+)?\.zip$') {
+        if ($file.Name -match '^(?:COMSOL-Hub-v|comsol-export-v|COMSOL导出CLI_v)(\d+\.\d+\.\d+)(?:-[\w-]+)?(?: ?\(\d+\))?\.zip$') {
             $version = [version]$Matches[1]
         } elseif ($file.Name -match '^comsol-export-\d{12,14}(?:-[0-9a-f]{8})?\.zip$') {
             # 旧 pack.ps1 只在文件名写时间戳。从包中读版本，无需展开。
@@ -66,6 +66,7 @@ function Find-OfflinePackage([string]$dist, [switch]$Optional) {
 function Get-AvailableUpdate {
     $installed = Get-CliVersion ([IO.File]::ReadAllText((Join-Path $ScriptDir 'cli.ps1')))
     $result = [pscustomobject]@{ Version=''; Offline=''; Commit=''; RepoState='未检测'; Message='已是最新版' }
+    $offlineHint = ''
     if (-not $SkipOffline) {
         $package = Find-OfflinePackage (Join-Path $ScriptDir 'dist') -Optional
         if ($package -and $package.Version -gt $installed) {
@@ -75,9 +76,11 @@ function Get-AvailableUpdate {
             $result.Message = '已找到新版离线包'
             return $result
         }
+        $offlineHint = if ($package) { "离线包 v$($package.Version) 不高于本机 v$installed" }
+            else { '未找到离线包，请将 COMSOL-Hub-vX.Y.Z.zip 放入 ' + (Join-Path $ScriptDir 'dist') }
     }
     if ($SkipOnline) {
-        $result.Message = '未发现新版离线包'
+        $result.Message = if ($offlineHint) { $offlineHint } else { '已跳过更新检查' }
         return $result
     }
     try {
@@ -97,7 +100,7 @@ function Get-AvailableUpdate {
         }
     } catch {
         $result.RepoState = '连接失败'
-        $result.Message = '未能检查在线版本'
+        $result.Message = if ($offlineHint) { $offlineHint + '。未能检查在线版本' } else { '未能检查在线版本' }
     }
     return $result
 }

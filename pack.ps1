@@ -1,6 +1,6 @@
 ﻿# 生成离线安装包和包内逐文件校验清单。
 [CmdletBinding()]
-param()
+param([switch]$LegacyCopy)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $layout = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'release.psd1')
@@ -28,6 +28,13 @@ try {
     [IO.File]::WriteAllText((Join-Path $root 'PACKAGE_FILES.json'), (ConvertTo-Json -InputObject $entries))
     Compress-Archive -LiteralPath $root -DestinationPath $zip -CompressionLevel Optimal
     Write-Host ('离线包 ' + $zip)
+    # Pre-5.0.3 scanners only recognize the old prefix. Keep the archive byte-identical.
+    if ($LegacyCopy) {
+        $legacy = Join-Path $dist "comsol-export-$version-COMSOL-Hub.zip"
+        if (Test-Path -LiteralPath $legacy) { $legacy = Join-Path $dist "comsol-export-$version-COMSOL-Hub-$key.zip" }
+        [IO.File]::Copy($zip,$legacy,$false)
+        Write-Host ('旧版兼容包 ' + $legacy)
+    }
 } finally {
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($stage)) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
         [IO.Path]::GetFileName($stage) -eq "TEMP_comsol_pack_$key" -and [IO.Directory]::Exists($stage)) {

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.1.0" src="https://img.shields.io/badge/version-v5.1.0-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.1.1" src="https://img.shields.io/badge/version-v5.1.1-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -17,6 +17,8 @@
   <a href="recipes/README.md">配方指南</a>　·　
   <a href="docs/API.md">命令行参考</a>
 </p>
+
+**离线升级**　v5.0.2 及更早版本请下载 `comsol-export-` 开头的兼容包，其他版本下载 `COMSOL-Hub-` 开头的标准包。任选对应的一份放到 `update-offline.bat` 同级的 `dist/`，双击该脚本。
 
 ## 团队模式
 
