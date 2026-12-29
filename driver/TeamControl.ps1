@@ -92,6 +92,18 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
         $view.Quotas=@($c.Quotas)
         $view.Root=$c.Root
         $view.Pairs=@($script:TeamPairs)
+        $view.CanBind=$managed -and $actor.Id -in 'center',$c.Local
+        if ($view.CanBind) {
+            # Never put the trusted management connection in the editable list.
+            $view.Access=@(foreach($p in $script:TeamPairs) {
+                if (!$p.Id -or $p.Id -ceq $c.CenterPair) {continue}
+                $binding=$c.Bindings | Where-Object Pair -CEQ $p.Id | Select-Object -First 1
+                $origin=$c.PairOwners | Where-Object Pair -CEQ $p.Id | Select-Object -First 1
+                @{Pair=$p.Id;Name=$(if ($binding) {$binding.Name} else {$p.Name});Host=$c.Host
+                  Member=$binding.Member;Owner=$origin.Member;Mask=[int]$binding.Mask;Agent=[int]$binding.Agent
+                  Version=$c.Revision;Target=''}
+            })
+        }
         $view.Log=@($script:TeamDb.History(0) | ForEach-Object { $_.Substring(0,[math]::Min($_.Length,320)) })
         $view.Storage=@($script:DiskRows)
         $view.Stats=@(foreach($entry in ($q | Group-Object ownerId)) {
@@ -152,33 +164,46 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
     }
     if ($c.Revision -ne $cmd.Version) {throw '设置已变化，请重试'}
     switch($op) {
+        '改名' {
+            $label=[ComsolCli.TeamStore]::Label($cmd.Name)
+            if ($c.CenterPair) {$c.Host=$label}
+            elseif ($actor.Id -ceq $c.Local) {$c.Name=$label}
+            else {throw '请在管理中心修改团队名称'}
+        }
         '成员' {
             if ($c.CenterPair -or $actor.Role -ne '管理员') {throw '请在管理中心管理成员'}
             $label=[ComsolCli.TeamStore]::Label($cmd.Name)
             if ($label -in '团队共享','管理中心','本机负责人') {throw '此名称已用于系统目录或角色'}
             if (@($c.Members | Where-Object {$_.Id -ne $cmd.Id -and $_.Name -eq $label}).Count){throw '成员重名'}
-            if (!$cmd.Id) {$c.Members+=@([pscustomobject]@{Id=[guid]::NewGuid().ToString('N');Name=$label;Role='成员';Enabled=$true})}
+            if (!$cmd.Id) {
+                $role=if ($cmd.Role) {[string]$cmd.Role} else {'成员'}
+                if ($role -notin '成员','管理员'){throw '未知角色'}
+                $c.Members+=@([pscustomobject]@{Id=[guid]::NewGuid().ToString('N');Name=$label;Role=$role;Enabled=($cmd.Enabled -ne $false)})
+            }
             else {
                 $m=$c.Members | Where-Object Id -CEQ $cmd.Id
                 if (!$m -or $cmd.Role -notin '管理员','成员') {throw '未知成员或角色'}
+                if (!$cmd.Enabled -or $cmd.Role -ne '管理员') {
+                    if ($m.Id -eq $c.Local) {throw '请先迁移管理中心'}
+                    if (!@($c.Members | Where-Object {$_.Id -ne $m.Id -and $_.Enabled -and $_.Role -eq '管理员'}).Count) {throw '须保留管理员'}
+                }
                 $m.Name=$label;$m.Role=$cmd.Role;$m.Enabled=[bool]$cmd.Enabled
-                if ($m.Id -eq $c.Local -and (!$m.Enabled -or $m.Role -ne '管理员')){throw '请先迁移管理中心'}
-                if (!@($c.Members | Where-Object {$_.Enabled -and $_.Role -eq '管理员'}).Count) {throw '须保留管理员'}
             }
         }
         '绑定' {
             if (!$c.CenterPair -or $actor.Id -notin 'center',$c.Local -or $cmd.Pair -ceq $c.CenterPair -or $cmd.Pair -cnotin @($script:TeamPairs.Id)) {throw '请选择本机已配对的控制端'}
-            $c.Bindings=@($c.Bindings | Where-Object Pair -CNE $cmd.Pair)
+            $bindings=@($c.Bindings | Where-Object Pair -CNE $cmd.Pair)
             if ($cmd.Member) {
                 $m=$c.Members | Where-Object Id -CEQ $cmd.Member
                 if (!$m -or $m.Id -ceq $c.Local) {throw '成员不存在'}
                 $previous=$c.PairOwners | Where-Object Pair -CEQ $cmd.Pair
                 if ($previous -and $previous.Member -cne $m.Id) {throw '为保护已有文件，请先解除设备配对并重新配对'}
-                if (!$previous) {$c.PairOwners+=@([pscustomobject]@{Pair=$cmd.Pair;Member=$m.Id})}
                 $device=[ComsolCli.TeamStore]::Label($cmd.Name)
-                if ($device -in $c.Bindings.Name) {throw '设备名称重复'}
-                $c.Bindings+=@([pscustomobject]@{Pair=$cmd.Pair;Member=$m.Id;Name=$device;Mask=(Test-TeamNumber $cmd.Mask 0 7);Agent=(Test-TeamNumber $cmd.Agent 0 31)})
+                if ($device -in $bindings.Name) {throw '设备名称重复'}
+                $bindings+=@([pscustomobject]@{Pair=$cmd.Pair;Member=$m.Id;Name=$device;Mask=(Test-TeamNumber $cmd.Mask 0 7);Agent=(Test-TeamNumber $cmd.Agent 0 31)})
+                if (!$previous) {$c.PairOwners+=@([pscustomobject]@{Pair=$cmd.Pair;Member=$m.Id})}
             }
+            $c.Bindings=$bindings
         }
         '配额' {
             if (!$c.CenterPair -or $cmd.Id -cnotin $c.Members.Id) {throw '请选择计算端成员'}
@@ -193,14 +218,13 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
             $c.GroupPolicy=@($c.GroupPolicy | Where-Object Id -NE $cmd.Group)+@([pscustomobject]@{Id=[int]$cmd.Group;Limit=(Test-TeamNumber $cmd.Limit 0 64);Extra=(Test-TeamNumber $cmd.Extra 0 64)})
         }
         '设置' {
-            if (!$c.CenterPair){$c.Name=[ComsolCli.TeamStore]::Label($cmd.Name);$c.Hours=Test-TeamNumber $cmd.Hours 1 168}
+            if (!$c.CenterPair){$c.Hours=Test-TeamNumber $cmd.Hours 1 168}
             if (!$c.CenterPair) {
                 $c.Notify=[bool]$cmd.Notify
                 $c | Add-Member -NotePropertyName ShareActivity -NotePropertyValue ($cmd.ShareActivity -ne $false) -Force
                 Save-Team $c "$($actor.Name)  管理中心设置"
                 return
             }
-            $c.Host=[ComsolCli.TeamStore]::Label($cmd.Host)
             foreach ($field in 'Maintenance','Approval','AllowRush','Notify') {$c.$field=[bool]$cmd.$field}
             foreach ($field in 'Licenses','MinMemoryMB','MinDiskMB') {$c.$field=Test-TeamNumber $cmd.$field 0 100000000}
             foreach ($field in 'Burst','Protect','RushLimit') {$c.$field=Test-TeamNumber $cmd.$field 1 10000}

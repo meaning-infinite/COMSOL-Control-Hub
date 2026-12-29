@@ -181,6 +181,19 @@ function Step-TeamDesktop($hub,$ui) {
                     $q.LocalFolder=Get-WorkspaceDownloadRoot $device.Link $false
                     if (!$device.Link.Queue($q)){throw '设备正在传输，请稍后重试'}
                 }
+                '绑定' {
+                    if ($cmd.Target) {
+                        $worker=$hub.Devices[$cmd.Target]
+                        $frame=$worker.State.Frame.Team
+                        if ($remote -or !$c -or $c.CenterPair -or !$worker.Link.Online -or !$worker.Link.Personal -or
+                            $frame.TeamId -cne $c.Id -or $frame.Me -cne 'center' -or !$frame.CanBind -or
+                            $cmd.Pair -cnotin @($frame.Access.Pair) -or $frame.Version -ne $cmd.Version) {
+                            throw '授权目标已变化或离线，请刷新后重试'
+                        }
+                        Send-TeamAction $worker $cmd
+                    } elseif ($remote) {Send-TeamAction $device $cmd}
+                    else {Invoke-TeamAction $c $actor $cmd $local}
+                }
                 default {
                     if ($remote){Send-TeamAction $device $cmd}
                     else { Invoke-TeamAction $c $actor $cmd $local }
@@ -242,6 +255,15 @@ function Step-TeamDesktop($hub,$ui) {
                     if (!$d.Online){continue}
                     foreach($g in $d.Groups) {
                         @{Device=$d.Id;Host=$d.Name;Id=$g.Id;Logical=$g.Logical;Physical=$g.Physical;Slots=$g.Slots;Busy=$g.Busy;Extra=$g.Extra}
+                    }
+                })
+                $v.CanBind=$true
+                $v.Access=@(foreach($e in $hub.Devices.Values){
+                    $peer=$e.State.Frame.Team
+                    if (!$e.Link.Personal -or !$e.Link.Online -or $peer.TeamId -cne $c.Id -or $peer.Me -cne 'center' -or !$peer.CanBind) {continue}
+                    foreach($pair in $peer.Access){
+                        @{Target=$e.Id;Host=$peer.Host;Version=$peer.Version;Pair=$pair.Pair;Name=$pair.Name
+                          Member=$pair.Member;Owner=$pair.Owner;Mask=$pair.Mask;Agent=$pair.Agent}
                     }
                 })
                 $v.Stats=@(foreach($e in $hub.Devices.Values){

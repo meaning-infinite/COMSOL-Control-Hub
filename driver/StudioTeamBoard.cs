@@ -47,6 +47,7 @@ namespace ComsolCli {
                     case "设备与可见性":return "\uE7F8";
                     case "排队与加急":return "\uE945";
                     case "资源保护":return "\uEA18";
+                    case "权限管理":return "\uE72E";
                     case "团队概览":return "\uE9D2";
                     case "成员与用量":case "全部":return "\uE716";
                     case "计算与存储":return "\uE7F8";
@@ -81,18 +82,40 @@ namespace ComsolCli {
             sealed class TeamCanvas : Panel {
                 public TeamCanvas(){DoubleBuffered=true;ResizeRedraw=true;}
             }
-            sealed class TeamToggle : CheckBox {
-                public TeamToggle(){
-                    DoubleBuffered=true;Cursor=Cursors.Hand;AutoSize=false;
-                    SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);
+            // A switch owns its entire surface. ButtonBase can paint native checkbox
+            // fragments underneath a partial invalidation at fractional scaling.
+            sealed class TeamToggle : Control {
+                bool value;
+                public bool Checked {
+                    get{return value;}
+                    set{if(this.value==value)return;this.value=value;Invalidate();}
                 }
+                public TeamToggle(){
+                    SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|
+                        ControlStyles.ResizeRedraw|ControlStyles.Opaque|ControlStyles.Selectable,true);
+                    BackColor=Snow;Cursor=Cursors.Hand;TabStop=true;AccessibleRole=AccessibleRole.CheckButton;
+                }
+                protected override void OnClick(EventArgs e){
+                    Checked=!Checked;base.OnClick(e);
+                    AccessibilityNotifyClients(AccessibleEvents.StateChange,-1);
+                }
+                protected override void OnKeyDown(KeyEventArgs e){
+                    if(e.KeyCode==Keys.Space){e.SuppressKeyPress=true;OnClick(EventArgs.Empty);return;}
+                    base.OnKeyDown(e);
+                }
+                protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+                protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
                 protected override void OnPaint(PaintEventArgs e){
+                    var g=e.Graphics;
+                    g.Clear(BackColor);
                     int h=Height*2/3,w=2*h,top=(Height-h)/2;
                     if(h<6)return;
-                    var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
-                    DrawSurface(g,Checked?Ocean:Slate,0,top,w,h,h/2,Color.Empty);
-                    g.FillEllipse(Brushes.White,(Checked?h:0)+2,top+2,h-5,h-5);
-                    WriteLine(g,Checked?"开启":"关闭",Font,Checked?Ocean:Slate,new Rectangle(w+10,0,Width-w-10,Height));
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
+                    var ink=Enabled?(Checked?Ocean:Slate):Color.Gray;
+                    DrawSurface(g,ink,0,top,w,h,h/2,Color.Empty);
+                    int pad=Math.Max(2,h/9);
+                    g.FillEllipse(Brushes.White,(Checked?h:0)+pad,top+pad,h-pad*2-1,h-pad*2-1);
+                    WriteLine(g,Checked?"开启":"关闭",Font,ink,new Rectangle(w+h/2,0,Width-w-h/2,Height));
                     if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
                 }
             }

@@ -104,6 +104,21 @@ try {
         Send-TeamAction $client @{Op='同步';Id=$id;Name='光学组';Hours=24;Members=@(@{Id=[guid]::NewGuid().ToString('N');Name='研究生';Role='成员';Enabled=$true})}
         Wait-Pair {$client.State.Frame.Team.TeamId -eq $id}
         Assert-Update ($client.State.Frame.Team.Members.Count -eq 2) 'roster pushed to compute host'
+        $pair=[guid]::NewGuid().ToString('N')
+        $script:TeamPairs=@(@{Id=$pair;Name='测试控制端'},@{Id=$server.Link.Workspace;Name='中心'})
+        $server.State.Next=[datetime]::MinValue
+        Wait-Pair {$client.State.Frame.Team.Access.Count -eq 1}
+        $policy=$client.State.Frame.Team
+        Assert-Update ($policy.CanBind -and $policy.Access[0].Pair -ceq $pair) 'only editable peers on management link'
+        $member=($policy.Members | Where-Object Role -EQ '成员').Id
+        Send-TeamAction $client @{Op='绑定';Version=$policy.Version;Pair=$pair;Member=$member;Name='实验室 PC';Mask=5;Agent=1}
+        Wait-Pair {$client.State.Frame.Team.Version -gt $policy.Version}
+        $granted=Get-TeamActor (Read-Team) $pair
+        Assert-Update ($granted.Mask -eq 5 -and $granted.Agent -eq 1 -and $client.State.Frame.Team.Access[0].Member -ceq $member) 'membership and access granted over authenticated link'
+        $policy=$client.State.Frame.Team
+        Send-TeamAction $client @{Op='绑定';Version=$policy.Version;Pair=$pair;Member=''}
+        Wait-Pair {$client.State.Frame.Team.Version -gt $policy.Version}
+        Assert-Update (!(Get-TeamActor (Read-Team) $pair)) 'revocation after unbind'
         $policy=$client.State.Frame.Team
         Send-TeamAction $client @{Op='处理器组';Group=0;Limit=2;Extra=1;Version=$policy.Version}
         Wait-Pair {$client.State.Frame.Team.Version -gt $policy.Version}

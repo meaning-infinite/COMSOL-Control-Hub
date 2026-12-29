@@ -71,9 +71,17 @@ try {
     $out=$fakeUi.Payload
     Assert-Team ($out.View.Center -and $out.Devices.Count -eq 1 -and $out.Devices[0].Id -eq 'cpu' -and $out.View.Groups[0].Device -eq 'cpu') 'center aggregates authorized workers only'
     Assert-Team ($out.View.Stats[0].Id -eq $c.Local -and $out.View.Stats[0].Count -eq 4) 'center submissions map to administrator'
+    $priorName=$c.Name
+    Invoke-TeamAction $c $actor ([pscustomobject]@{Op='改名';Name='光学组';Version=$c.Revision})
+    Invoke-TeamAction $c $actor ([pscustomobject]@{Op='设置';Name='旧名称';Notify=$true;Hours=24;Version=$c.Revision})
+    Assert-Team ((Read-Team).Name -eq '光学组') 'settings never rename a team'
+    Invoke-TeamAction $c $actor ([pscustomobject]@{Op='改名';Name=$priorName;Version=$c.Revision})
     $c.CenterPair='f'*32;$c.Authority=$c.Id
     $script:TeamPairs=@(@{Id='a'*32})
-    Invoke-TeamAction $c $actor ([pscustomobject]@{Op='绑定';Pair='a'*32;Member=$c.Members[1].Id;Name='Lab · 01';Version=2;Mask=7;Agent=0})
+    Invoke-TeamAction $c $actor ([pscustomobject]@{Op='绑定';Pair='a'*32;Member=$c.Members[1].Id;Name='Lab · 01';Version=$c.Revision;Mask=7;Agent=0})
+    $rejected=$false
+    try {Invoke-TeamAction $c $actor ([pscustomobject]@{Op='绑定';Pair='a'*32;Member=$c.Members[1].Id;Name='Invalid';Version=$c.Revision;Mask=8;Agent=0})}catch{$rejected=$true}
+    Assert-Team ($rejected -and $c.Bindings.Count -eq 1 -and $c.Bindings[0].Name -eq 'Lab · 01') 'invalid grant preserves previous binding'
     Assert-Team (!(Get-TeamActor $c ('a'*32))) 'lease expired'
     $c.Expires=[datetimeoffset]::UtcNow.AddHours(24).ToString('o')
     $member=Get-TeamActor $c ('a'*32)
@@ -105,20 +113,25 @@ try {
     function ConvertTo-TerminalRow($j) {
         [ComsolCli.UiJob]@{Name=$j.displayName;Group=0;Stage=@{running='求解';pending='排队';done='已完成'}[$j.status];Pct=72;Eta=1500;When='12-29 12:50'}
     }
+    $script:TeamPairs+=@(@{Id=$c.CenterPair;Name='管理中心'})
     $v=Get-TeamSnapshot $c $actor 0
+    Assert-Team ($v.CanBind -and $v.Access.Count -eq 1 -and $v.Access[0].Mask -eq 7 -and $v.Access[0].Member -ceq $member.Id) 'permissions exclude center and reflect saved grants'
+    $denied=$false
+    try {Invoke-TeamAction $c $member ([pscustomobject]@{Op='绑定';Version=$c.Revision;Pair='a'*32})}catch{$denied=$true}
+    Assert-Team $denied 'ordinary member cannot change permissions'
     Assert-Team ($v.Jobs.Count -eq 80 -and $v.Total -eq 1000) 'queue pages'
     $filtered=Get-TeamSnapshot $c $actor 0 @{Search='光栅扫描 279'}
     Assert-Team ($filtered.Total -eq 1 -and $filtered.Jobs[0].Name -eq '光栅扫描 279') 'search all pages'
     $c.Visibility=2
     $private=Get-TeamSnapshot $c $member 3
-    Assert-Team ($private.Total -eq 500 -and !@($private.Jobs | Where-Object {!$_.Mine}).Count -and !$private.Log.Count) 'redaction'
+    Assert-Team (!$private.Access -and $private.Total -eq 500 -and !@($private.Jobs | Where-Object {!$_.Mine}).Count -and !$private.Log.Count) 'redaction'
     Assert-Team ($private.Activity.Count -eq 7 -and !$private.Stats.Count -and !$private.Members.Count) 'public aggregate only'
     $c | Add-Member -NotePropertyName ShareActivity -NotePropertyValue $false -Force
     $restricted=Get-TeamSnapshot $c $member
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.0.1',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.0.2',[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
         $v.Host='计算服务器 A';$v.Storage=@(@{Name='D:\';Total=2TB;Used=1.4TB;Info='剩余 614.4 GB'},@{Name='张三';Total=1.4TB;Used=840GB;Info='输入 12 GB · 解 820 GB · 结果 8 GB'})
@@ -128,6 +141,9 @@ try {
             })
             @{Id="target$i";Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
+        $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
+            @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})
+        $center.Stats=$v.Stats;$center.CanBind=$true
         $v.Today=10
         $teamData=@{Title=$v.Name;View=$v;Device='local';Online=$true;Devices=$devices}
         $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))
@@ -137,7 +153,8 @@ try {
         $type.GetMethod('ScaleFor',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($Dpi))
         $form.ClientSize=[Drawing.Size]::new([int](1280*$Dpi/96),[int](760*$Dpi/96))
         $form.Show()
-        foreach ($i in 0,1,2,3,4,5,8,9,10,11){
+        function Get-BoardControl($name){$type.GetField($name,[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)}
+        foreach ($i in 0,1,2,3,4,5,6,7,8,9,10,11){
             if ($i -eq 5){$teamData.View=$center;$ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))}
             if ($i -eq 8){$teamData.View=$v;$ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))}
             if ($i -ge 9) {
@@ -146,11 +163,43 @@ try {
                 $ui.SetTeam((@{Title=$v.Name;View=$sampleView;Device='local';Online=($i -ne 11)}|ConvertTo-Json -Depth 9 -Compress))
             }
             $type.GetMethod('Navigate',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($(if($i -eq 8 -or $i -ge 10){1}else{8})))
-            if ($i -lt 5) {
-                $tabs=$type.GetField('tabsTeam',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
-                $button=$tabs.Controls[$i]
+            if ($i -lt 8) {
+                $tabs=Get-BoardControl 'tabsTeam'
+                $label=@('团队概览','成员与用量','计算与存储','调度中心','操作记录','团队概览','成员与用量','权限管理')[$i]
+                $button=$tabs.Controls | Where-Object Text -EQ $label | Select-Object -First 1
+                $slot=$tabs.Controls.IndexOf($button)
                 $button.PerformClick()
-                Assert-Team ([object]::ReferenceEquals($tabs.Controls[$i],$button) -and $button.Selected) 'tabs stay mounted during navigation'
+                Assert-Team ([object]::ReferenceEquals($tabs.Controls[$slot],$button) -and $button.Selected) 'tabs stay mounted during navigation'
+                Assert-Team ((Get-BoardControl 'tg').ColumnHeadersHeightSizeMode -eq 'DisableResizing' -and (Get-BoardControl 'disks').ColumnHeadersHeightSizeMode -eq 'DisableResizing') 'fixed headers'
+                if ($i -eq 3) {
+                    $grid=Get-BoardControl 'tg'
+                    $mouse=[Windows.Forms.MouseEventArgs]::new('Left',1,18,10,0)
+                    $grid.GetType().GetMethod('OnMouseDown',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($grid,@($mouse))
+                    Assert-Team ($null -eq (Get-BoardControl 'dragAt')) 'header cannot start queue drag'
+                    $grid.GetType().GetMethod('OnMouseUp',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($grid,@($mouse))
+                }
+                if ($i -eq 6) {
+                    (Get-BoardControl 'addPerson').PerformClick()
+                    Assert-Team ((Get-BoardControl 'teamEditor').Visible -and (Get-BoardControl 'editName').Text -eq '') 'create inline'
+                    (Get-BoardControl 'editName').Text='测试成员'
+                    (Get-BoardControl 'editSave').PerformClick()
+                    $sent=$ui.TakeTeam()|ConvertFrom-Json
+                    Assert-Team ($sent.Op -eq '成员' -and $sent.Name -eq '测试成员' -and !$sent.Id) 'create command'
+                    (Get-BoardControl 'editReset').PerformClick()
+                }
+                if ($i -eq 7) {
+                    (Get-BoardControl 'editSave').PerformClick()
+                    $sent=$ui.TakeTeam()|ConvertFrom-Json
+                    Assert-Team ($sent.Op -eq '绑定' -and $sent.Target -eq 'target1' -and $sent.Mask -eq 7 -and $sent.Agent -eq 5 -and $sent.Version -eq 9) 'exact grant roundtrip'
+                    (Get-BoardControl 'editReset').PerformClick()
+                    (Get-BoardControl 'editName').Text='正在编辑'
+                    $center.Access[0].Version=10
+                    $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))
+                    $ui.Notify('');$form.Render()
+                    (Get-BoardControl 'editSave').PerformClick()
+                    Assert-Team ((Get-BoardControl 'editName').Text -eq '正在编辑' -and !$ui.TakeTeam()) 'preserve edits but refuse stale permission update'
+                    (Get-BoardControl 'editReset').PerformClick()
+                }
             }
             $ui.Notify('');$form.Render();[Windows.Forms.Application]::DoEvents()
             for($n=0;$n -lt 25;$n++){$type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@())}
@@ -159,6 +208,12 @@ try {
             $img.Save((Join-Path $Gallery "team-$Dpi-$i.png"),[Drawing.Imaging.ImageFormat]::Png)
             $img.Dispose()
             if ($i -eq 5 -or $i -eq 0) {
+                $rename=Get-BoardControl 'teamRename'
+                $rename.PerformClick()
+                (Get-BoardControl 'titleInput').Text='测试改名'
+                (Get-BoardControl 'renameOK').PerformClick()
+                $sent=$ui.TakeTeam()|ConvertFrom-Json
+                Assert-Team ($sent.Op -eq '改名' -and $sent.Name -eq '测试改名') 'dedicated rename action'
                 $gear=$type.GetField('gear',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
                 Assert-Team $gear.Visible 'settings accessible on overview'
                 $capture=[Windows.Forms.Timer]::new();$capture.Interval=300
@@ -166,6 +221,25 @@ try {
                     $capture.Stop()
                     $dialog=$form.OwnedForms | Where-Object Visible | Select-Object -First 1
                     if ($dialog) {
+                        $controls=$dialog.Controls | ForEach-Object {$_.Controls} | Where-Object {$_.GetType().Name -eq 'TeamToggle'}
+                        if (@($controls).Count -lt 2){$script:ToggleError=$true}
+                        if ($i -eq 0) {
+                            $sections=@($dialog.Controls | ForEach-Object {$_.Controls} | ForEach-Object {$_.Controls} | Where-Object {$_.Text -in '设备与可见性','排队与加急','资源保护'})
+                            if ($sections.Count -ne 3) {$script:ToggleError=$true}
+                            else {
+                                foreach ($button in $sections) {$button.PerformClick();$dialog.Refresh()}
+                                ($sections | Where-Object Text -EQ '设备与可见性').PerformClick()
+                            }
+                        }
+                        foreach($toggle in $controls){
+                            $initial=$toggle.Checked
+                            $click=$toggle.GetType().GetMethod('OnClick',[Reflection.BindingFlags]'Instance,NonPublic')
+                            foreach($turn in 1..4){
+                                $click.Invoke($toggle,@([EventArgs]::Empty));$toggle.Refresh()
+                                if($turn -eq 1 -and $initial -eq $toggle.Checked){$script:ToggleError=$true}
+                            }
+                            if($initial -ne $toggle.Checked){$script:ToggleError=$true}
+                        }
                         $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
                         $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
                         $shot.Save((Join-Path $Gallery "team-$Dpi-settings-$i.png"),[Drawing.Imaging.ImageFormat]::Png)
@@ -178,7 +252,7 @@ try {
                     $heading=$type.GetField('teamHeading',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
                     $heading.GetType().GetMethod('OnDoubleClick',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($heading,@([EventArgs]::Empty))
                 } else {$gear.PerformClick()}
-                Assert-Team (!$capture.Enabled) 'settings opened'
+                Assert-Team (!$capture.Enabled -and !$script:ToggleError) 'settings opened and switches repainted'
                 $capture.Dispose()
             }
         }

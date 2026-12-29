@@ -22,6 +22,7 @@ namespace ComsolCli {
                 public int Marker=-1;
                 public TeamGrid(){
                     DoubleBuffered=true;ReadOnly=true;BorderStyle=BorderStyle.None;RowHeadersVisible=false;
+                    ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
                     AllowUserToAddRows=AllowUserToDeleteRows=AllowUserToResizeRows=false;
                     BackgroundColor=Snow;GridColor=Stroke;CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;
                     EnableHeadersVisualStyles=false;SelectionMode=DataGridViewSelectionMode.FullRowSelect;
@@ -54,11 +55,11 @@ namespace ComsolCli {
                     System.IO.File.WriteAllLines(hiddenPath,teamHidden);
                 }catch(Exception){status.Text="隐藏设置仅对本次打开有效";}
             }
-            readonly string[] teamTabs={"团队概览","成员与用量","计算与存储","调度中心","操作记录"};
+            readonly string[] teamTabs={"团队概览","成员与用量","计算与存储","调度中心","操作记录","权限管理"};
             int teamTab,shownTab=-1;
             string teamBuilt="",ownerFilter="",teamVersion="";
             bool teamOpen,teamDrag,teamDialog;
-            Point dragAt;
+            Point? dragAt;
             Map TV {get{return ui.teamData.Child("View")??new Map();}}
             static bool Yes(Map m,string key){return m.Text(key)=="True";}
             static double Num(Map m,string key){double n;Double.TryParse(m.Text(key),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out n);return n;}
@@ -84,12 +85,15 @@ namespace ComsolCli {
                 };
                 InitBoard();
                 tg.AllowDrop=true;
-                tg.MouseDown+=delegate(object s,MouseEventArgs e){dragAt=e.Location;};
+                tg.MouseDown+=delegate(object s,MouseEventArgs e){
+                    dragAt=e.Button==MouseButtons.Left&&tg.HitTest(e.X,e.Y).Type==DataGridViewHitTestType.Cell?(Point?)e.Location:null;
+                };
+                tg.MouseUp+=delegate{dragAt=null;};
                 tg.MouseMove+=delegate(object s,MouseEventArgs e){
-                    if(shownTab!=3||e.Button!=MouseButtons.Left||teamDrag||!Yes(TV,"Admin")||Math.Abs(e.Y-dragAt.Y)<6||SelectedTeam.Text("Status")!="pending")return;
+                    if(shownTab!=3||e.Button!=MouseButtons.Left||teamDrag||!Yes(TV,"Admin")||!dragAt.HasValue||Math.Abs(e.Y-dragAt.Value.Y)<6||SelectedTeam.Text("Status")!="pending")return;
                     teamDrag=true;
                     try{tg.DoDragDrop("HubTeamOrder",DragDropEffects.Move);}
-                    finally{teamDrag=false;tg.Marker=-1;tg.Invalidate();}
+                    finally{dragAt=null;teamDrag=false;tg.Marker=-1;tg.Invalidate();}
                 };
                 tg.DragOver+=delegate(object s,DragEventArgs e){
                     if(!teamDrag)return;
@@ -123,7 +127,10 @@ namespace ComsolCli {
                     return;
                 }
                 if(!Yes(TV,"Admin")||!Yes(ui.teamData,"Online"))return;
-                if(shownTab==1)EditTeam(Yes(TV,"Center")?"编辑成员":"绑定控制端");
+                if(shownTab==1&&!Yes(TV,"Center")){GoToAccess();return;}
+                if(shownTab==1||shownTab==5){
+                    addingMember=false;LoadEditor(true);editName.Focus();editName.SelectAll();
+                }
                 if(shownTab==2){
                     if(item.Text("Device")!=""){SwitchTarget(item.Text("Device"));return;}
                     if(Yes(TV,"Center"))return;
@@ -163,6 +170,7 @@ namespace ComsolCli {
                 }
             }
             void InitBoard(){
+                InitTeamEditors();
                 gear.Click+=delegate{EditTeam("设置");};
                 teamHeading.DoubleClick+=delegate{if(gear.Visible)EditTeam("设置");};
                 teamHints.SetToolTip(teamHeading,"");
@@ -192,10 +200,8 @@ namespace ComsolCli {
                 bool overview=shownTab==0,resources=shownTab==2,blank=shownTab<0;
                 teamHeading.Font=headingFont;teamSearch.Font=teamInfo.Font=teamDetail.Font=metaFont;
                 teamSection.Font=diskTitle.Font=sectionFont;teamFind.Font=emptyTeam.Font=bodyFont;
-                int pad=gear.Visible?U(49):0;
-                gear.SetBounds(w-U(40),0,U(40),U(40));gear.Font=sectionFont;
-                teamHeading.SetBounds(0,0,w-pad-(overview||blank?0:U(236)),U(40));
-                teamSearch.SetBounds(w-pad-U(228),U(4),U(42),U(30));teamFind.SetBounds(w-pad-U(184),U(6),U(182),U(30));
+                LayoutTeamTitle();
+                teamSearch.SetBounds(w-U(228),U(4),U(42),U(30));teamFind.SetBounds(w-U(184),U(6),U(182),U(30));
                 tabsTeam.SetBounds(0,U(44),w,U(42));
                 teamInfo.SetBounds(0,U(92),w,U(31));
                 int top=U(131),bottom=h-U(85);
@@ -222,12 +228,23 @@ namespace ComsolCli {
                     top=U(300);
                     cmdTeam.SetBounds(0,U(295),w,U(41));
                 }
+                if(teamEditor.Visible){
+                    int editorHeight=U(shownTab==5?205:141);
+                    teamEditor.SetBounds(0,h-editorHeight,w,editorHeight);
+                    bottom=h-editorHeight-U(12);
+                    LayoutEditor();
+                }
                 int heightGrid=Math.Max(U(82),bottom-top);
                 if(resources){
                     heightGrid=Math.Max(U(76),Math.Min(heightGrid*41/100,U(212)));
                     int sep=top+heightGrid+U(10);
                     diskTitle.SetBounds(0,sep,w,U(34));
                     disks.SetBounds(0,sep+U(40),w,Math.Max(U(70),bottom-sep-U(40)));
+                }
+                if(teamEditor.Visible){
+                    int rows=Math.Max(2,Math.Min(tg.Rows.Count,24));
+                    heightGrid=Math.Min(heightGrid,U(36)+rows*U(44));
+                    teamEditor.Top=top+heightGrid+U(12);
                 }
                 tg.SetBounds(0,top,w,heightGrid);
                 foreach(var grid in new[]{tg,disks}){
@@ -243,10 +260,14 @@ namespace ComsolCli {
             void ApplyTeamFilter(){
                 if(Yes(ui.teamData,"Online"))SendTeam("筛选",new Map{{"Owner",ownerFilter},{"Search",teamFind.Text.Trim()}});
             }
-            void SendTeam(string op,Map fields=null){
-                var m=fields??new Map();m["Op"]=op;m["Device"]=ui.activeId;m["Version"]=teamVersion;m["Rev"]=teamRevision;
-                lock(ui.sync){if(ui.teamCommand!=""){status.Text="请等待上一项操作完成";return;}
-                ui.teamCommand=Data.Encode(m);}
+            bool SendTeam(string op,Map fields=null){
+                var m=fields??new Map();m["Op"]=op;m["Device"]=ui.activeId;
+                if(!m.ContainsKey("Version"))m["Version"]=teamVersion;
+                m["Rev"]=teamRevision;
+                lock(ui.sync){
+                    if(ui.teamCommand!=""){status.Text="请等待上一项操作完成";return false;}
+                    ui.teamCommand=Data.Encode(m);return true;
+                }
             }
             string teamRevision="";
             string[] SelectedKeys(){return tg.SelectedRows.Cast<DataGridViewRow>().OrderBy(r=>r.Index).Select(r=>((Map)r.Tag).Text("Key")).ToArray();}
@@ -284,7 +305,7 @@ namespace ComsolCli {
                 }else {
                     var id=Array.IndexOf(teamTabs,name);
                     if(id<0||id==teamTab)return;
-                    teamTab=id;
+                    accessFocus="";teamTab=id;
                 }
                 RefreshPage();
             }
@@ -296,26 +317,29 @@ namespace ComsolCli {
                     foreach(Control child in teamPane.Controls)child.Visible=false;
                     return;
                 }
-                teamHeading.Visible=true;
                 var v=TV;
                 bool local=ui.activeId=="local",admin=Yes(v,"Admin"),center=Yes(v,"Center"),blank=v.Text("Name")=="";
                 bool controller=Yes(v,"Controller"),online=Yes(ui.teamData,"Online");
                 int tab=progress?3:teamTab;
                 if(blank)tab=-1;
-                else if(controller||!admin&&tab!=3||center&&tab==3||tab>4)tab=0;
+                else if(controller||!admin&&tab!=3||center&&tab==3||tab>5)tab=0;
                 teamProgressPage=progress;
                 var devices=ui.teamData.Rows("Devices").ToArray();
                 string title=blank?"团队模式":progress?"作业进度":v.Text("Name");
                 string role=center?"管理中心":controller?"控制端":local?"计算端":"";
+                var oldTitle=teamHeading.Text;
                 teamHeading.Text=title+(blank?"":center||controller?"    /    "+role:"    /    "+v.Text("Host"));
-                string built=tab+"|"+progress+"|"+ui.activeId+"|"+admin+"|"+center+"|"+controller+"|"+online+"|"+v.Text("Migration")+"|"+scale+"|"+v.Text("Managed");
+                string built=tab+"|"+progress+"|"+ui.activeId+"|"+admin+"|"+center+"|"+controller+"|"+online+"|"+v.Text("Migration")+"|"+scale+"|"+v.Text("Managed")+"|"+v.Text("CanBind");
                 string navigation=progress?"全部 我的 上一页 下一页 恢复隐藏":blank?"":controller?"团队概览":
-                    center?"团队概览 成员与用量 计算与存储 操作记录":admin?String.Join(" ",teamTabs):"团队概览 调度中心";
+                    center?"团队概览 成员与用量 权限管理 计算与存储 操作记录":admin?"团队概览 成员与用量 权限管理 计算与存储 调度中心 操作记录":"团队概览 调度中心";
+                bindingRows=true;
                 if(teamBuilt!=built){
+                    addingMember=false;editKey="";baseline="";titleEditing=false;
                     teamPane.SuspendLayout();
                     teamBuilt=built;shownTab=tab;
                     teamFind.Text="";ownerFilter="";
                     gear.Visible=tab==0&&admin&&online;
+                    teamHints.SetToolTip(teamRename,center?"修改团队名称":"修改计算端名称");
                     teamHints.SetToolTip(teamHeading,gear.Visible?"双击标题打开设置":"");
                     teamHints.SetToolTip(gear,center?"团队设置":"计算端设置");
                     activity.Visible=tab==0;teamSection.Visible=tab==0||tab==2;
@@ -323,11 +347,13 @@ namespace ComsolCli {
                     tg.Visible=!blank||v.Rows("Pairs").Any();
                     teamSearch.Visible=teamFind.Visible=tab>0;
                     tabsTeam.Visible=!blank;
-                    teamDetail.Visible=tab>0;
+                    teamEditor.Visible=online&&admin&&((tab==1&&center)||(tab==5&&Yes(v,"CanBind")));
+                    teamDetail.Visible=tab>0&&!teamEditor.Visible;
                     disks.Visible=diskTitle.Visible=tab==2;
                     string columns,actions="";
                     switch(tab){
-                    case 1:columns="成员|角色|状态|作业数|时长 (h)|核时|等待 (min)|成功率";actions=center?"新增成员 编辑成员":"绑定控制端";break;
+                    case 1:columns="成员|角色|状态|作业数|时长 (h)|核时|等待 (min)|成功率";actions=center?"":"权限管理";break;
+                    case 5:columns="计算端|控制端|成员|作业权限|Agent 与更新";break;
                     case 2:
                         columns=(center?"计算端|":"")+"组|逻辑核|物理核|运行中|常规上限|额外加急";
                         actions=center?"":!local?"处理器组 配额":v.Text("Migration")=="confirm"?"保留 删除原件":v.Text("Migration")=="copy"?"暂停复制":"处理器组 目录 配额 定位";
@@ -341,23 +367,30 @@ namespace ComsolCli {
                     TeamColumns(tg,columns,U(100));
                     if(tab==4){tg.Columns[0].FillWeight=25;tg.Columns[1].FillWeight=100;}
                     if(tab==0)tg.Columns[4].FillWeight=166;
+                    if(tab==5){
+                        tg.Columns[1].FillWeight=180;tg.Columns[3].FillWeight=212;tg.Columns[4].FillWeight=250;
+                    }
+                    tg.MultiSelect=tab==3;
                     TeamBar(cmdTeam,online?actions:tab==3?"隐藏":"","",TeamAction);
                     cmdTeam.Visible=cmdTeam.Controls.Count>0;
                     LayoutTeam();teamPane.ResumeLayout(false);
                 }
+                if(oldTitle!=teamHeading.Text)LayoutTeamTitle();
                 TeamBar(tabsTeam,navigation,progress?(ownerFilter=="#mine"?"我的":"全部"):blank?"":teamTabs[tab],SelectTeamPage);
                 teamRevision=v.Text("Rev");teamVersion=v.Text("Version");
                 string connection=!online?"离线快照  "+v.Text("Time")+"    ":"";
                 teamSection.Text=blank?"开始协作":tab==2?"处理器组":"计算设备";
                 teamInfo.Text=connection+(blank?(local?"在管理电脑上创建团队，计算端通过配对接入。":"此设备尚未接入团队。"):
                     tab==0?"已连接 "+devices.Count(d=>Yes(d,"Online"))+" 台    ·    仅统计在线计算端    ·    双击查看作业进度":
-                    tab==1?v.Rows("Members").Count()+" 位成员    ·    "+(center?"在线计算端累计用量    ·    双击编辑成员":"本机累计用量    ·    双击绑定控制端"):
+                    tab==1?v.Rows("Members").Count()+" 位成员    ·    "+(center?"在线计算端累计用量    ·    选择成员编辑资料":"本机累计用量    ·    双击查看设备授权"):
+                    tab==5?(Yes(v,"CanBind")?"选择计算端与控制端的配对，调整成员和设备权限。":"请在管理中心或计算端本机管理授权。"):
                     tab==2?(center?"在线计算端汇总    ·    双击切换设备":"双击处理器组修改并行数，双击成员用量设置配额"):
                     tab==4?"最近 100 条管理记录":
                     "运行 "+v.Text("Running")+"     排队 "+v.Text("Pending")+"     今日完成 "+v.Text("Today")+"     "+
                     String.Join("      ",v.Rows("Groups").Select(g=>"G"+g.Text("Id")+"   "+g.Text("Busy")+" / "+g.Text("Slots")+(Num(g,"Busy")>Num(g,"Slots")?"  加急并行":""))));
                 string query=teamFind.Text.Trim();
-                int count=0,diskCount=0;
+                int count=0,diskCount=0,previousCount=tg.Rows.Count;
+                string priorKey=teamEditor.Visible?EditorKey(SelectedTeam):"";
                 Action<TeamGrid,Map,string[]> add=delegate(TeamGrid grid,Map row,string[] cells){
                     if(query!=""&&(String.Join(" ",cells)+" "+row.Text("When")+" "+row.Text("Created")+" "+row.Text("Status")+" "+v.Text("Host")).IndexOf(query,StringComparison.OrdinalIgnoreCase)<0)return;
                     int n=grid==tg?count++:diskCount++;
@@ -407,19 +440,39 @@ namespace ComsolCli {
                         cells[5].ToolTipText=r.Text("Dof");
                     }
                 }break;
+                case 5:
+                    foreach(var access in v.Rows("Access").OrderBy(a=>a.Text("Host")).ThenBy(a=>a.Text("Name"))){
+                        var person=v.Rows("Members").FirstOrDefault(m=>m.Text("Id")==access.Text("Member"));
+                        add(tg,access,new[]{access.Text("Host"),access.Text("Name"),person==null?"未绑定":person.Text("Name")+(Yes(person,"Enabled")?"":"（已停用）"),RightsText(access,false),RightsText(access,true)});
+                    }
+                    break;
                 case 4:if(v.ContainsKey("Log"))foreach(var entry in (System.Collections.IEnumerable)v["Log"]){
                     string s=Convert.ToString(entry);
                     add(tg,new Map{{"Detail",s}},new[]{s.Length>=19?s.Substring(0,19):"",s.Length>=19?s.Substring(19).Trim():s});
                 }break;
                 }
                 while(tg.Rows.Count>count)tg.Rows.RemoveAt(tg.Rows.Count-1);
+                if(teamEditor.Visible&&previousCount!=count)LayoutTeam();
+                if(teamEditor.Visible&&count>0){
+                    var rows=tg.Rows.Cast<DataGridViewRow>();
+                    var same=rows.FirstOrDefault(r=>EditorKey((Map)r.Tag)==priorKey);
+                    if(same!=null&&same!=tg.CurrentRow)tg.CurrentCell=same.Cells[0];
+                    if(tab==5&&accessFocus!=""&&editKey==""){
+                        var row=rows.FirstOrDefault(r=>((Map)r.Tag).Text("Member")==accessFocus)
+                            ??rows.FirstOrDefault(r=>((Map)r.Tag).Text("Member")==""&&(((Map)r.Tag).Text("Owner")==""||((Map)r.Tag).Text("Owner")==accessFocus));
+                        tg.CurrentCell=row==null?null:row.Cells[0];
+                    }
+                }
+                bindingRows=false;
+                if(teamEditor.Visible)LoadEditor(false);
                 if(blank)tg.Visible=count>0;
                 emptyTeam.Visible=count==0&&!blank;
-                if(count==0)emptyTeam.Text=blank?"请先在设备管理中配对。":tab==0||tab==2?"暂无已接入的计算端":"暂无匹配记录";
+                if(count==0)emptyTeam.Text=blank?"请先在设备管理中配对。":tab==5?"暂无可管理的配对，请核对计算端连接及控制端配对。":tab==0||tab==2?"暂无已接入的计算端":"暂无匹配记录";
                 TeamDetail();
             }
             void TeamAction(string op){
                 var r=SelectedTeam;
+                if(op=="权限管理"){GoToAccess();return;}
                 if(op=="定位"||op=="配额"){
                     if(disks.CurrentRow==null)return;
                     r=disks.CurrentRow.Tag as Map;
@@ -450,8 +503,8 @@ namespace ComsolCli {
                     var v=TV;var row=op=="配额"&&disks.CurrentRow!=null?disks.CurrentRow.Tag as Map:SelectedTeam;var m=new Map();
                     var read=new List<Action>();
                     using(var d=new Form{Text=op=="设置"?(Yes(v,"Center")?"团队设置":"计算端设置") : op,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterParent,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
-                        var body=new Panel{Dock=DockStyle.Fill,AutoScroll=true};
-                        var footer=new Panel{Dock=DockStyle.Bottom,Height=U(58),BackColor=Paper};
+                        var body=new TeamCanvas{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Snow};
+                        var footer=new TeamCanvas{Dock=DockStyle.Bottom,Height=U(58),BackColor=Paper};
                         d.Controls.Add(body);d.Controls.Add(footer);
                         int y=U(18);
                         string group="";
@@ -466,7 +519,7 @@ namespace ComsolCli {
                             var input=new TextBox{Text=value,AccessibleName=title,BorderStyle=BorderStyle.FixedSingle};add(title,input);read.Add(()=>m[key]=input.Text.Trim());
                         };
                         Action<string,string,bool> check=delegate(string key,string title,bool value){
-                            var input=new TeamToggle{Checked=value,AccessibleName=title};add(title,input);read.Add(()=>m[key]=input.Checked);
+                            var input=new TeamToggle{Checked=value,AccessibleName=title};add(title,input);input.Width=U(108);read.Add(()=>m[key]=input.Checked);
                         };
                         Action<string,string,string[],string[],string> choice=delegate(string key,string title,string[] options,string[] values,string current){
                             var box=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName=title};
@@ -489,17 +542,6 @@ namespace ComsolCli {
                         case "接入":
                             field("Name","团队名称","课题组");
                             choice("Pair","信任的管理中心",peers.Select(p=>p.Text("Name")).ToArray(),peers.Select(p=>p.Text("Id")).ToArray(),row.Text("Id"));break;
-                        case "新增成员":case "编辑成员":
-                            if(op=="新增成员")row=null;
-                            field("Name","姓名",row.Text("Name"));m["Id"]=row.Text("Id");
-                            if(row!=null){
-                                var roles=new[]{"成员","管理员"};choice("Role","角色",roles,roles,row.Text("Role"));check("Enabled","启用",Yes(row,"Enabled"));
-                            }op="成员";break;
-                        case "绑定控制端":
-                            choice("Pair","控制端",peers.Select(p=>p.Text("Name")+" · "+p.Text("Id").Substring(0,6)).ToArray(),peers.Select(p=>p.Text("Id")).ToArray(),"");
-                            choice("Member","绑定成员",members.Select(a=>a.Text("Name")).Concat(new[]{"解除绑定"}).ToArray(),members.Select(a=>a.Text("Id")).Concat(new[]{""}).ToArray(),row.Text("Id"));
-                            field("Name","统一设备名","");check("Inspect","查看",true);check("Submit","提交",true);check("Download","下载本人结果",true);
-                            check("AgentWork","允许 Agent 作业",false);check("Update","允许远程更新",false);op="绑定";break;
                         case "换组":
                             m["Keys"]=SelectedKeys();choice("Group","处理器组",new[]{"自动"}.Concat(v.Rows("Groups").Select(g=>"G"+g.Text("Id"))).ToArray(),new[]{"-1"}.Concat(v.Rows("Groups").Select(g=>g.Text("Id"))).ToArray(),row.Text("Group"));break;
                         case "处理器组":
@@ -517,14 +559,13 @@ namespace ComsolCli {
                         case "启动":check("Enabled","登录后启动管理中心",true);break;
                         case "设置":
                             if(Yes(v,"Center")){
-                                field("Name","团队名称",v.Text("Name"));
                                 field("Hours","离线授权（小时）",v.Text("Hours"));
                                 check("ShareActivity","向全员展示作业趋势",v.Text("ShareActivity")!="False");
                                 check("Notify","作业通知",Yes(v,"Notify"));
                                 break;
                             }
+                            m["Host"]=v.Text("Host"); // v5.0.1 requires the unchanged host name.
                             section("设备与可见性");
-                            field("Host","设备名称",v.Text("Host"));
                             choice("Visibility","可见范围",new[]{"全员可见","隐藏模型名","仅本人"},new[]{"0","1","2"},v.Text("Visibility"));
                             check("Maintenance","暂停接单与启动",Yes(v,"Maintenance"));check("Notify","作业通知",Yes(v,"Notify"));
                             section("排队与加急");
@@ -571,10 +612,6 @@ namespace ComsolCli {
                         if(d.ShowDialog(this)!=DialogResult.OK)return;
                         foreach(var readValue in read)readValue();
                         if(op=="更换中心"&&MessageBox.Show(this,"将撤销原中心的管理权限。请确认新电脑已恢复原团队备份并核对配对身份。继续？","更换管理中心",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
-                        if(op=="绑定"){
-                            m["Mask"]=(Yes(m,"Inspect")?1:0)+(Yes(m,"Submit")?2:0)+(Yes(m,"Download")?4:0);
-                            m["Agent"]=(Yes(m,"AgentWork")?15:0)+(Yes(m,"Update")?16:0);
-                        }
                         if(op=="计算选项"){
                             int n;if(!Int32.TryParse(m.Text("Cores"),out n)||n<0||n>64){MessageBox.Show(this,"请输入 0–64 的整数");return;}
                             ui.TeamCores=n;ui.TeamMode=m.Text("Mode");teamMode.Text=ui.TeamMode;return;
