@@ -55,6 +55,22 @@ try {
     Assert-Team ($failed -and (Read-Team).Members.Count -eq 2) 'SQLite compare and swap'
     $script:TeamDb.Backup((Join-Path $Root 'backup.db'))
     Assert-Team (!(Get-TeamActor $c ('a'*32))) 'anonymous denied'
+    $center=Get-TeamSnapshot $c $actor
+    Assert-Team ($center.Center -and !$center.Worker -and !$center.Groups.Count) 'management host has no processor groups'
+    $fakeUi=[pscustomobject]@{ActiveDeviceId='local';Payload=$null}
+    $fakeUi | Add-Member ScriptMethod TakeTeam {return ''}
+    $fakeUi | Add-Member ScriptMethod SetTeam {param($json) $this.Payload=$json | ConvertFrom-Json}
+    $fakeUi | Add-Member ScriptMethod Notify {param($message) throw $message}
+    $remoteFrame=@{Host='服务器';TeamId=$c.Id;Admin=$true;Groups=@(@{Id=0;Slots=2;Busy=1});Stats=@(@{Id='center';Count=4;Hours=10});Running=1;Today=1}
+    $fixture=@{Devices=@{
+        local=@{Id='local';State=@{}}
+        cpu=@{Id='cpu';Link=@{Personal=$true;Online=$true};State=@{Frame=@{Team=$remoteFrame}}}
+        other=@{Id='other';Link=@{Personal=$true;Online=$true};State=@{Frame=@{Team=@{Host='其他团队';TeamId='other'}}}}
+    }}
+    Step-TeamDesktop $fixture $fakeUi
+    $out=$fakeUi.Payload
+    Assert-Team ($out.View.Center -and $out.Devices.Count -eq 1 -and $out.Devices[0].Id -eq 'cpu' -and $out.View.Groups[0].Device -eq 'cpu') 'center aggregates authorized workers only'
+    Assert-Team ($out.View.Stats[0].Id -eq $c.Local -and $out.View.Stats[0].Count -eq 4) 'center submissions map to administrator'
     $c.CenterPair='f'*32;$c.Authority=$c.Id
     $script:TeamPairs=@(@{Id='a'*32})
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='绑定';Pair='a'*32;Member=$c.Members[1].Id;Name='Lab · 01';Version=2;Mask=7;Agent=0})
@@ -96,33 +112,75 @@ try {
     $c.Visibility=2
     $private=Get-TeamSnapshot $c $member 3
     Assert-Team ($private.Total -eq 500 -and !@($private.Jobs | Where-Object {!$_.Mine}).Count -and !$private.Log.Count) 'redaction'
+    Assert-Team ($private.Activity.Count -eq 7 -and !$private.Stats.Count -and !$private.Members.Count) 'public aggregate only'
+    $c | Add-Member -NotePropertyName ShareActivity -NotePropertyValue $false -Force
+    $restricted=Get-TeamSnapshot $c $member
+    Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.0.0',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.0.1',[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
         $v.Host='计算服务器 A';$v.Storage=@(@{Name='D:\';Total=2TB;Used=1.4TB;Info='剩余 614.4 GB'},@{Name='张三';Total=1.4TB;Used=840GB;Info='输入 12 GB · 解 820 GB · 结果 8 GB'})
-        $ui.SetTeam((@{Title=$v.Name;View=$v;Device='local';Online=$true}|ConvertTo-Json -Depth 9 -Compress))
+        $devices=@(foreach ($i in 1..3) {
+            $days=@(foreach ($d in 0..6) {
+                @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
+            })
+            @{Id="target$i";Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+        })
+        $v.Today=10
+        $teamData=@{Title=$v.Name;View=$v;Device='local';Online=$true;Devices=$devices}
+        $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))
         $type=$ui.GetType().GetNestedType('Window','NonPublic')
         $form=[Activator]::CreateInstance($type,@($ui,[Windows.Forms.Screen]::PrimaryScreen))
         $form.WindowState='Normal';$form.ShowInTaskbar=$false;$form.Opacity=0;$form.FormBorderStyle='None'
         $type.GetMethod('ScaleFor',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($Dpi))
         $form.ClientSize=[Drawing.Size]::new([int](1280*$Dpi/96),[int](760*$Dpi/96))
         $form.Show()
-        foreach ($i in 0..11){
+        foreach ($i in 0,1,2,3,4,5,8,9,10,11){
+            if ($i -eq 5){$teamData.View=$center;$ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))}
+            if ($i -eq 8){$teamData.View=$v;$ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))}
             if ($i -ge 9) {
                 $sampleView=if ($i -eq 9) {@{Name='';Pairs=@()}} else {$private}
                 if ($i -eq 10) {$sampleView.Host='超长计算设备名称 · 测试一二三四五六七八九十';$sampleView.Jobs[0].Name='超长模型文件名_'*16}
                 $ui.SetTeam((@{Title=$v.Name;View=$sampleView;Device='local';Online=($i -ne 11)}|ConvertTo-Json -Depth 9 -Compress))
             }
             $type.GetMethod('Navigate',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($(if($i -eq 8 -or $i -ge 10){1}else{8})))
-            if($i -lt 8){$type.GetField('teamTab',[Reflection.BindingFlags]'Instance,NonPublic').SetValue($form,$i)}
+            if ($i -lt 5) {
+                $tabs=$type.GetField('tabsTeam',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
+                $button=$tabs.Controls[$i]
+                $button.PerformClick()
+                Assert-Team ([object]::ReferenceEquals($tabs.Controls[$i],$button) -and $button.Selected) 'tabs stay mounted during navigation'
+            }
             $ui.Notify('');$form.Render();[Windows.Forms.Application]::DoEvents()
             for($n=0;$n -lt 25;$n++){$type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@())}
             $img=[Drawing.Bitmap]::new($form.Width,$form.Height)
             $form.DrawToBitmap($img,[Drawing.Rectangle]::new(0,0,$form.Width,$form.Height))
             $img.Save((Join-Path $Gallery "team-$Dpi-$i.png"),[Drawing.Imaging.ImageFormat]::Png)
             $img.Dispose()
+            if ($i -eq 5 -or $i -eq 0) {
+                $gear=$type.GetField('gear',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
+                Assert-Team $gear.Visible 'settings accessible on overview'
+                $capture=[Windows.Forms.Timer]::new();$capture.Interval=300
+                $capture.add_Tick({
+                    $capture.Stop()
+                    $dialog=$form.OwnedForms | Where-Object Visible | Select-Object -First 1
+                    if ($dialog) {
+                        $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
+                        $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
+                        $shot.Save((Join-Path $Gallery "team-$Dpi-settings-$i.png"),[Drawing.Imaging.ImageFormat]::Png)
+                        $shot.Dispose()
+                        $dialog.DialogResult='Cancel'
+                    }
+                })
+                $capture.Start()
+                if ($i -eq 5) {
+                    $heading=$type.GetField('teamHeading',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)
+                    $heading.GetType().GetMethod('OnDoubleClick',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($heading,@([EventArgs]::Empty))
+                } else {$gear.PerformClick()}
+                Assert-Team (!$capture.Enabled) 'settings opened'
+                $capture.Dispose()
+            }
         }
         $form.Dispose();$ui.Dispose()
     }

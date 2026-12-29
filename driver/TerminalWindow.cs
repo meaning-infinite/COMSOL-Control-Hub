@@ -43,13 +43,12 @@ namespace ComsolCli
                 int delta=destination-band;
                 timer.Interval=delta==0?25:15;
                 if(delta==0) return;
-                band=band<0 || Math.Abs(delta)<=4 ?
-                    destination : band+(int)Math.Round(delta*.32);
-                for(int i=0;i<nav.Length;i++) {
-                    if(i==5 || i==6)continue;
-                    var b=nav[i]; int old=b.Band; b.Band=band;
-                    if((old<b.Bottom && old+b.Height>b.Top) || (band<b.Bottom && band+b.Height>b.Top))
-                        b.Invalidate();
+                // Animate the accent inside the destination without lighting intermediate pages.
+                int travel=Math.Min(Math.Abs(delta),Math.Max(8,U(18)));
+                band=band<0||travel<=1?destination:destination-Math.Sign(delta)*(int)Math.Floor(travel*.66);
+                foreach(var b in nav)if(b.Top==destination){
+                    b.Band=band;
+                    b.Invalidate(new Rectangle(12,0,Math.Max(14,b.Height/8+6),b.Height));
                 }
             }
             readonly StudioPanel rail=new StudioPanel {BackColor=Navy};
@@ -305,7 +304,7 @@ namespace ComsolCli
                 Modify(delegate {
                     ui.CloseLink(); ui.deviceMenu=ui.settings=false;
                     transfer=index==2;flowOpen=index==7;teamOpen=index==8;
-                    if(teamOpen){teamTab=0;teamBuilt="";return;}
+                    if(teamOpen){teamTab=0;return;}
                     if(flowOpen){if(flows.Controls.Count==0)GuardFlow(()=>FlowHome(-1));return;}
                     if(index==3) ui.OpenDevices(ui.activeId);
                     else if(!transfer) ui.ActivateTab(index==0?View.Workspace:index==1?View.Progress:View.Archive);
@@ -333,6 +332,7 @@ namespace ComsolCli
                                 else if(returnPage==7) flowOpen=true;
                                 else if(returnPage==3) ui.OpenDevices(ui.activeId);
                                 else if(returnPage!=2) {
+                                    flowOpen=teamOpen=false;
                                     ui.Page(returnPage==0?View.Workspace:returnPage==4?View.Archive:View.Progress);
                                     if(openingJob!=null) ui.SelectJob(openingJob);
                                 }
@@ -347,17 +347,19 @@ namespace ComsolCli
                             index==2?(Control)transfers:index==0?(Control)home:jobs;
 
                         bool confirm=ui.pendingConfirmation!=null;
-                        bool layout=page!=nextPage || accept.Visible!=confirm;
+                        bool layout=accept.Visible!=confirm;
                         if(page!=nextPage) {
                             SuspendLayout();
-                            if(page!=null) page.Visible=false;
+                            var previous=page;
                             page=nextPage;
                             LayoutStudio();
+                            page.BringToFront();
                             page.Visible=true;
+                            if(previous!=null)previous.Visible=false;
                             ResumeLayout(false);
                         }
                         destination=nav[index].Top;
-                        if(band<0) MoveIndicator();
+                        if(band!=destination) MoveIndicator();
                         if(lastIndex!=index) {
                             for(int i=0;i<nav.Length;i++) if(nav[i].Selected!=(i==index)) {
                                 nav[i].Selected=i==index; nav[i].Invalidate();

@@ -40,9 +40,8 @@ namespace ComsolCli {
                     }
                 }
             }
-            readonly Panel teamPane=new Panel{BackColor=Paper};
+            readonly Panel teamPane=new TeamCanvas{BackColor=Paper};
             readonly TeamGrid tg=new TeamGrid();
-            readonly FlowLayoutPanel tabsTeam=new FlowLayoutPanel(),cmdTeam=new FlowLayoutPanel();
             readonly Label teamHeading=Caption("",Navy),teamInfo=Caption("",Slate),teamDetail=Caption("",Navy);
             readonly TextBox teamFind=new TextBox{BorderStyle=BorderStyle.FixedSingle};
             readonly Label teamSearch=Caption("搜索",Slate);
@@ -55,7 +54,7 @@ namespace ComsolCli {
                     System.IO.File.WriteAllLines(hiddenPath,teamHidden);
                 }catch(Exception){status.Text="隐藏设置仅对本次打开有效";}
             }
-            readonly string[] teamTabs={"团队概览","成员管理","计算资源","调度中心","存储管理","使用统计","操作记录","团队设置"};
+            readonly string[] teamTabs={"团队概览","成员与用量","计算与存储","调度中心","操作记录"};
             int teamTab,shownTab=-1;
             string teamBuilt="",ownerFilter="",teamVersion="";
             bool teamOpen,teamDrag,teamDialog;
@@ -63,7 +62,7 @@ namespace ComsolCli {
             Map TV {get{return ui.teamData.Child("View")??new Map();}}
             static bool Yes(Map m,string key){return m.Text(key)=="True";}
             static double Num(Map m,string key){double n;Double.TryParse(m.Text(key),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out n);return n;}
-            bool TeamProgress(){return ui.teamData.Text("Device")==ui.activeId&&TV.Text("Name")!=""&&!Yes(TV,"Center");}
+            bool TeamProgress(){return ui.teamData.Text("Device")==ui.activeId&&TV.Text("Name")!=""&&!Yes(TV,"Center")&&!Yes(TV,"Controller");}
             Map SelectedTeam {get{return tg.CurrentRow==null?null:tg.CurrentRow.Tag as Map;}}
             void InitTeam(){
                 try{
@@ -83,22 +82,7 @@ namespace ComsolCli {
                 tg.CellClick+=delegate(object s,DataGridViewCellEventArgs e){
                     if(shownTab==3&&e.ColumnIndex==1&&e.RowIndex>=0){string who=((Map)tg.Rows[e.RowIndex].Tag).Text("OwnerId");ownerFilter=ownerFilter==who?"":who;ApplyTeamFilter();RefreshPage();}
                 };
-                tg.CellDoubleClick+=delegate(object s,DataGridViewCellEventArgs e){
-                    if(e.RowIndex<0)return;
-                    if(shownTab==0&&SelectedTeam.Text("Id")!="")SwitchTarget(SelectedTeam.Text("Id"));
-                    if(shownTab==1)EditTeam("编辑成员");
-                    if(shownTab==2)EditTeam("处理器组");
-                };
-                tg.CellPainting+=delegate(object s,DataGridViewCellPaintingEventArgs e){
-                    if(e.RowIndex<0||e.ColumnIndex!=2||shownTab!=4)return;
-                    var r=tg.Rows[e.RowIndex].Tag as Map;
-                    e.PaintBackground(e.CellBounds,true);
-                    double f=Math.Min(1,Num(r,"Used")/Math.Max(1,Num(r,"Total")));
-                    int w=e.CellBounds.Width-18,y=e.CellBounds.Top+e.CellBounds.Height/2-4;
-                    using(var b=new SolidBrush(Stroke))e.Graphics.FillRectangle(b,e.CellBounds.Left+8,y,w,8);
-                    using(var b=new SolidBrush(f>.9?Color.DarkOrange:Jade))e.Graphics.FillRectangle(b,e.CellBounds.Left+8,y,(int)(w*f),8);
-                    e.Handled=true;
-                };
+                InitBoard();
                 tg.AllowDrop=true;
                 tg.MouseDown+=delegate(object s,MouseEventArgs e){dragAt=e.Location;};
                 tg.MouseMove+=delegate(object s,MouseEventArgs e){
@@ -117,17 +101,144 @@ namespace ComsolCli {
                 };
                 tg.DragDrop+=delegate{if(teamDrag&&tg.Marker>=0)MoveTeam((Map)tg.Rows[tg.Marker].Tag);};
             }
+            static void TeamColumns(TeamGrid grid,string columns,int unit){
+                grid.Columns.Clear();
+                foreach(string col in columns.Split('|')){
+                    bool wide=col=="模型"||col=="明细"||col=="预计时间"||col=="计算端"||col=="存储位置"||col=="成员";
+                    var c=new DataGridViewTextBoxColumn{HeaderText=col,SortMode=DataGridViewColumnSortMode.NotSortable,
+                        MinimumWidth=Math.Max(32,unit*(col=="组"?46:col=="顺序"?52:wide?112:76)/100),
+                        FillWeight=col=="明细"?300:wide?180:col=="组"||col=="顺序"?55:100};
+                    grid.Columns.Add(c);
+                }
+            }
+            void TeamOpenRow(TeamGrid grid){
+                var item=grid.CurrentRow==null?null:grid.CurrentRow.Tag as Map;
+                if(item==null)return;
+                if(shownTab==0){
+                    if(item.Text("Id")=="local"||item.Text("Id")==ui.activeId)Navigate(1);
+                    else if(item.Text("Id")!=""){
+                        SwitchTarget(item.Text("Id"));
+                        if(openingId==item.Text("Id"))returnPage=1;
+                    }
+                    return;
+                }
+                if(!Yes(TV,"Admin")||!Yes(ui.teamData,"Online"))return;
+                if(shownTab==1)EditTeam(Yes(TV,"Center")?"编辑成员":"绑定控制端");
+                if(shownTab==2){
+                    if(item.Text("Device")!=""){SwitchTarget(item.Text("Device"));return;}
+                    if(Yes(TV,"Center"))return;
+                    if(grid==tg)EditTeam("处理器组");
+                    else if(item.Text("Id")!="")EditTeam("配额");
+                }
+            }
+            void PaintTeamCell(object sender,DataGridViewCellPaintingEventArgs e){
+                if(e.RowIndex<0||e.ColumnIndex<0)return;
+                var grid=(TeamGrid)sender;
+                var r=grid.Rows[e.RowIndex].Tag as Map;
+                if(r==null)return;
+                var box=e.CellBounds;
+                var g=e.Graphics;
+                if((grid==disks&&e.ColumnIndex==2)||(grid==tg&&shownTab==0&&e.ColumnIndex==4)){
+                    double den=Num(r,"Total"),n=Num(r,"Used"),f=den>0?Math.Min(1,n/den):0;
+                    e.PaintBackground(box,true);
+                    int end=box.Right-U(57),x=box.Left+U(10),y=box.Top+box.Height/2;
+                    if(end>x&&den>0){
+                        using(var b=new SolidBrush(Stroke))g.FillRectangle(b,x,y-U(3),end-x,U(6));
+                        if(f>0)using(var b=new SolidBrush(f>.9&&grid==disks?Color.DarkOrange:Jade))g.FillRectangle(b,x,y-U(3),(int)((end-x)*f),U(6));
+                    }
+                    WriteLine(g,den>0?f.ToString("0%"):"—",metaFont,Navy,new Rectangle(end,box.Top,U(48),box.Height),true);
+                    e.Handled=true;
+                }else if(grid==tg&&e.ColumnIndex==0&&(shownTab==0||shownTab==1)){
+                    e.PaintBackground(box,true);
+                    int x=box.Left+U(12),mid=box.Top+box.Height/2;
+                    if(shownTab==1){
+                        string name=r.Text("Name");
+                        using(var b=new SolidBrush(Ice))g.FillEllipse(b,x,mid-U(14),U(28),U(28));
+                        if(name!="")TextRenderer.DrawText(g,System.Globalization.StringInfo.GetNextTextElement(name),metaFont,new Rectangle(x,mid-U(14),U(28),U(28)),Ocean,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
+                        x+=U(36);
+                    }else{
+                        DrawTeamIcon(g,"\uE7F8",x,mid-U(9),U(18),Ocean);x+=U(28);
+                    }
+                    WriteLine(g,r.Text("Name"),bodyFont,Navy,new Rectangle(x,box.Top,box.Right-x-U(4),box.Height));e.Handled=true;
+                }
+            }
+            void InitBoard(){
+                gear.Click+=delegate{EditTeam("设置");};
+                teamHeading.DoubleClick+=delegate{if(gear.Visible)EditTeam("设置");};
+                teamHints.SetToolTip(teamHeading,"");
+                onboarding.Paint+=PaintWelcome;
+                teamPane.Controls.Add(onboarding);
+                teamHints.SetToolTip(gear,"团队设置");
+                activity.Paint+=PaintActivity;
+                tabsTeam.Paint+=delegate(object s,PaintEventArgs e){using(var p=new Pen(Stroke))e.Graphics.DrawLine(p,0,tabsTeam.Height-1,tabsTeam.Width,tabsTeam.Height-1);};
+                emptyTeam.BackColor=Snow;emptyTeam.TextAlign=ContentAlignment.MiddleCenter;
+                teamPane.Controls.AddRange(new Control[]{gear,activity,teamSection,disks,diskTitle,emptyTeam});
+                emptyTeam.BringToFront();
+                foreach(var grid in new[]{tg,disks}){
+                    grid.CellDoubleClick+=delegate(object s,DataGridViewCellEventArgs e){if(e.RowIndex>=0)TeamOpenRow((TeamGrid)s);};
+                    grid.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.Handled=e.SuppressKeyPress=true;TeamOpenRow((TeamGrid)s);}};
+                    grid.CellPainting+=PaintTeamCell;
+                    grid.ColumnHeadersDefaultCellStyle.BackColor=Color.FromArgb(231,238,246);
+                    grid.ColumnHeadersDefaultCellStyle.ForeColor=Slate;
+                    grid.DefaultCellStyle.SelectionBackColor=Color.FromArgb(227,239,253);
+                    grid.GridColor=Color.FromArgb(234,239,245);
+                }
+                disks.SelectionChanged+=delegate{if(shownTab==2&&disks.CurrentRow!=null)teamDetail.Text=((Map)disks.CurrentRow.Tag).Text("Info");};
+                teamPane.Disposed+=delegate{teamHints.Dispose();};
+            }
             void LayoutTeam(){
                 int w=teamPane.Width,h=teamPane.Height;
                 if(w<100||h<100)return;
-                teamHeading.Font=headingFont;teamSearch.Font=bodyFont;teamInfo.Font=teamDetail.Font=tg.Font=teamFind.Font=bodyFont;
-                teamHeading.SetBounds(0,0,w-U(248),U(40));teamSearch.SetBounds(w-U(236),U(4),U(44),U(30));teamFind.SetBounds(w-U(191),U(6),U(189),U(30));
-                tabsTeam.SetBounds(0,U(44),w,U(49));
-                teamInfo.SetBounds(0,U(94),w,U(34));
-                int bottom=h-U(104);
-                tg.SetBounds(0,U(133),w,Math.Max(U(85),bottom-U(142)));
-                teamDetail.SetBounds(0,bottom,w,U(42));cmdTeam.SetBounds(0,bottom+U(51),w,U(51));
-                tg.ColumnHeadersHeight=U(39);tg.RowTemplate.Height=U(42);
+                bool overview=shownTab==0,resources=shownTab==2,blank=shownTab<0;
+                teamHeading.Font=headingFont;teamSearch.Font=teamInfo.Font=teamDetail.Font=metaFont;
+                teamSection.Font=diskTitle.Font=sectionFont;teamFind.Font=emptyTeam.Font=bodyFont;
+                int pad=gear.Visible?U(49):0;
+                gear.SetBounds(w-U(40),0,U(40),U(40));gear.Font=sectionFont;
+                teamHeading.SetBounds(0,0,w-pad-(overview||blank?0:U(236)),U(40));
+                teamSearch.SetBounds(w-pad-U(228),U(4),U(42),U(30));teamFind.SetBounds(w-pad-U(184),U(6),U(182),U(30));
+                tabsTeam.SetBounds(0,U(44),w,U(42));
+                teamInfo.SetBounds(0,U(92),w,U(31));
+                int top=U(131),bottom=h-U(85);
+                if(overview){
+                    int height=Math.Max(U(233),Math.Min(U(325),h-U(304)));
+                    top=U(99);
+                    activity.SetBounds(0,top,w,height);
+                    top+=height+U(10);
+                    teamSection.SetBounds(0,top,U(142),U(36));
+                    teamInfo.SetBounds(U(150),top,w-U(150),U(36));
+                    top+=U(42);bottom=h-U(2);
+                }else if(resources){
+                    top=U(97);
+                    teamSection.SetBounds(0,top,U(134),U(35));
+                    teamInfo.SetBounds(U(142),top,w-U(142),U(35));
+                    top+=U(39);
+                }else if(blank){
+                    top=U(117);
+                    teamSection.SetBounds(0,U(52),w,U(34));
+                    teamInfo.SetBounds(0,U(85),w,U(32));
+                }
+                if(blank){
+                    onboarding.SetBounds(0,U(65),w,U(220));
+                    top=U(300);
+                    cmdTeam.SetBounds(0,U(295),w,U(41));
+                }
+                int heightGrid=Math.Max(U(82),bottom-top);
+                if(resources){
+                    heightGrid=Math.Max(U(76),Math.Min(heightGrid*41/100,U(212)));
+                    int sep=top+heightGrid+U(10);
+                    diskTitle.SetBounds(0,sep,w,U(34));
+                    disks.SetBounds(0,sep+U(40),w,Math.Max(U(70),bottom-sep-U(40)));
+                }
+                tg.SetBounds(0,top,w,heightGrid);
+                foreach(var grid in new[]{tg,disks}){
+                    grid.Font=bodyFont;grid.ColumnHeadersDefaultCellStyle.Font=metaFont;
+                    grid.ColumnHeadersHeight=U(35);grid.RowTemplate.Height=U(44);
+                }
+                emptyTeam.SetBounds(0,top+U(35),w,Math.Max(U(30),heightGrid-U(35)));
+                teamDetail.SetBounds(0,h-U(82),w,U(34));
+                if(!blank)cmdTeam.SetBounds(0,h-U(43),w,U(41));
+                else tg.SetBounds(0,U(348),w,Math.Max(U(70),h-U(354)));
+                ArrangeTeamBar(tabsTeam);ArrangeTeamBar(cmdTeam);
             }
             void ApplyTeamFilter(){
                 if(Yes(ui.teamData,"Online"))SendTeam("筛选",new Map{{"Owner",ownerFilter},{"Search",teamFind.Text.Trim()}});
@@ -150,7 +261,10 @@ namespace ComsolCli {
                 if(shownTab==3&&r!=null){
                     string label=r.Text("Status")=="pending"?"前面还有 "+r.Text("Ahead")+" 个模型    ":"";
                     teamDetail.Text=label+r.Text("Name")+"    "+r.Text("Stage")+"    "+r.Text("Rule")+"    "+Timing(r)+(r.Text("Dof")=="—"?"":"    自由度 "+r.Text("Dof"));
-                }else teamDetail.Text=TV.Text("Note")!=""?TV.Text("Note"):r.Text("Info")!=""?r.Text("Info"):shownTab==0?"双击设备切换目标，查看作业进度。":"双击行或选择下方操作。";
+                }else if(TV.Text("Note")!="")teamDetail.Text=TV.Text("Note");
+                else if(shownTab==2&&disks.CurrentRow!=null)teamDetail.Text=((Map)disks.CurrentRow.Tag).Text("Info");
+                else teamDetail.Text=shownTab==1?"等待时间按已启动作业取平均。成功率只统计已完成或失败的作业。":
+                    shownTab==4?r.Text("Detail"):shownTab<0?"在管理电脑上创建团队后，可在计算端选择信任的控制端。":"";
             }
             static string Timing(Map r){
                 if(r.Text("Status")!="running"&&r.Text("Status")!="pending")return r.Text("When");
@@ -160,76 +274,131 @@ namespace ComsolCli {
                 string more=Yes(r,"Plus")?" + 导出":"";
                 return Math.Ceiling(sec/60)+" min"+more+"  ·  "+at.ToString(at.Date==DateTime.Today?"HH:mm":"MM-dd HH:mm")+more;
             }
-            void TeamButtons(FlowLayoutPanel strip,IEnumerable<string> labels,Action<string> action,string chosen){
-                while(strip.Controls.Count>0)strip.Controls[0].Dispose();
-                strip.WrapContents=false;strip.AutoScroll=true;
-                foreach(string item in labels){
-                    string title=item;
-                    var b=Tool(title,delegate{action(title);},title==chosen);
-                    b.Font=bodyFont;b.Width=TextRenderer.MeasureText(title,b.Font).Width+U(22);b.Height=U(32);b.Margin=new Padding(0,2,U(7),0);
-                    strip.Controls.Add(b);
+            void SelectTeamPage(string name){
+                if(teamProgressPage){
+                    if(name=="上一页"||name=="下一页"){
+                        int i=(int)Num(TV,"Page")+(name=="上一页"?-1:1);
+                        if(i>=0&&(i==0||i*80<Num(TV,"Total")))SendTeam("翻页",new Map{{"Page",i}});
+                    }else if(name=="恢复隐藏"){teamHidden.Clear();SaveTeamHidden();}
+                    else {ownerFilter=name=="我的"?"#mine":"";ApplyTeamFilter();}
+                }else {
+                    var id=Array.IndexOf(teamTabs,name);
+                    if(id<0||id==teamTab)return;
+                    teamTab=id;
                 }
+                RefreshPage();
             }
+            bool teamProgressPage;
             void BindTeam(bool progress){
                 if(teamDrag||teamDialog)return;
-                Map v=TV;
-                bool local=ui.activeId=="local",admin=Yes(v,"Admin"),center=Yes(v,"Center"),blank=v.Text("Name")=="";
-                int tab=progress?3:teamTab;
-                if(!admin&&!blank&&tab!=3)tab=0;
-                if(blank)tab=-1;
-                string built=tab+"|"+progress+"|"+ui.activeId+"|"+admin+"|"+center+"|"+v.Text("Migration")+"|"+scale;
-                teamHeading.Text=(progress?"作业进度":blank?"团队模式":v.Text("Name"))+(blank?"":"    /    "+v.Text("Host"));
-                teamInfo.Text=blank?(local?"创建团队，或将这台电脑接入已有管理中心。":"此设备尚未提供团队信息，请切换到本机或已接入的计算端。"):
-                    (!Yes(ui.teamData,"Online")?"离线    "+v.Text("Time")+"    ":"")+v.Text("Role")+"     运行 "+v.Text("Running")+"     排队 "+v.Text("Pending")+"     今日完成 "+v.Text("Today")+"     "+
-                    String.Join("      ",v.Rows("Groups").Select(g=>"G"+g.Text("Id")+"   "+g.Text("Busy")+" / "+g.Text("Slots")+(Num(g,"Busy")>Num(g,"Slots")?"  加急并行":"")));
-                if(teamBuilt!=built){
-                    teamBuilt=built;shownTab=tab;ownerFilter="";tg.Columns.Clear();
-                    var labels=progress?new[]{"全部","我的","上一页","下一页","恢复隐藏"}:blank?new string[0]:admin?teamTabs:new[]{"团队概览","调度中心"};
-                    TeamButtons(tabsTeam,labels,delegate(string x){
-                        if(progress){
-                            if(x=="上一页"||x=="下一页"){int i=(int)Num(TV,"Page")+(x=="上一页"?-1:1);if(i>=0&&(i==0||i*80<Num(TV,"Total")))SendTeam("翻页",new Map{{"Page",i}});}
-                            else if(x=="恢复隐藏"){teamHidden.Clear();SaveTeamHidden();}
-                            else {ownerFilter=x=="我的"?"#mine":"";ApplyTeamFilter();}
-                        }else teamTab=Array.IndexOf(teamTabs,x);
-                        RefreshPage();
-                    },progress?"全部":blank?"":teamTabs[tab]);
-                    string columns,actions;
-                    switch(tab){
-                    case 1: columns="成员|角色|状态|成员 ID";actions=center?"新增成员 编辑成员":"绑定控制端";break;
-                    case 2: columns="处理器组|逻辑处理器|物理核|运行中|常规上限|额外加急";actions=center?"":"处理器组 设置";break;
-                    case 3: columns="顺序|成员|模型|组|状态|自由度|预计时间|调度";
-                        actions="加急 撤回 换组 取消 "+(local?"":"下载 ")+"隐藏"+(admin?" 批准 暂停 恢复 置顶 置底":"");break;
-                    case 4: columns="存储|已使用|占比|明细";actions=center?"":!local?"配额":v.Text("Migration")=="confirm"?"保留 删除原件":v.Text("Migration")=="copy"?"暂停复制":"目录 配额 定位";break;
-                    case 5: columns="成员|作业数|小时|核时|平均等待 (min)|成功率";actions="";break;
-                    case 6: columns="最近操作";actions="";break;
-                    case 7: columns="设置项|当前值";actions=local?(center?"设置 备份 启动":"设置 备份 启动 更换中心"):"设置";break;
-                    default:columns=blank?"控制端|配对标识":"计算端|连接|运行|排队|处理器组";actions=blank&&local?"创建 接入":"";break;
-                    }
-                    foreach(string col in columns.Split('|'))tg.Columns.Add(new DataGridViewTextBoxColumn{HeaderText=col,SortMode=DataGridViewColumnSortMode.NotSortable,
-                        MinimumWidth=U(col=="组"?48:col=="顺序"?58:74),FillWeight=col=="模型"||col=="明细"?220:col=="预计时间"?205:col=="组"||col=="顺序"?55:100});
-                    TeamButtons(cmdTeam,actions.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries),TeamAction,actions.Split(' ')[0]);
-                    LayoutTeam();
+                if(ui.teamData.Text("Device")!=ui.activeId){
+                    teamBuilt="";
+                    foreach(Control child in teamPane.Controls)child.Visible=false;
+                    return;
                 }
+                teamHeading.Visible=true;
+                var v=TV;
+                bool local=ui.activeId=="local",admin=Yes(v,"Admin"),center=Yes(v,"Center"),blank=v.Text("Name")=="";
+                bool controller=Yes(v,"Controller"),online=Yes(ui.teamData,"Online");
+                int tab=progress?3:teamTab;
+                if(blank)tab=-1;
+                else if(controller||!admin&&tab!=3||center&&tab==3||tab>4)tab=0;
+                teamProgressPage=progress;
+                var devices=ui.teamData.Rows("Devices").ToArray();
+                string title=blank?"团队模式":progress?"作业进度":v.Text("Name");
+                string role=center?"管理中心":controller?"控制端":local?"计算端":"";
+                teamHeading.Text=title+(blank?"":center||controller?"    /    "+role:"    /    "+v.Text("Host"));
+                string built=tab+"|"+progress+"|"+ui.activeId+"|"+admin+"|"+center+"|"+controller+"|"+online+"|"+v.Text("Migration")+"|"+scale+"|"+v.Text("Managed");
+                string navigation=progress?"全部 我的 上一页 下一页 恢复隐藏":blank?"":controller?"团队概览":
+                    center?"团队概览 成员与用量 计算与存储 操作记录":admin?String.Join(" ",teamTabs):"团队概览 调度中心";
+                if(teamBuilt!=built){
+                    teamPane.SuspendLayout();
+                    teamBuilt=built;shownTab=tab;
+                    teamFind.Text="";ownerFilter="";
+                    gear.Visible=tab==0&&admin&&online;
+                    teamHints.SetToolTip(teamHeading,gear.Visible?"双击标题打开设置":"");
+                    teamHints.SetToolTip(gear,center?"团队设置":"计算端设置");
+                    activity.Visible=tab==0;teamSection.Visible=tab==0||tab==2;
+                    onboarding.Visible=blank;teamInfo.Visible=!blank;
+                    tg.Visible=!blank||v.Rows("Pairs").Any();
+                    teamSearch.Visible=teamFind.Visible=tab>0;
+                    tabsTeam.Visible=!blank;
+                    teamDetail.Visible=tab>0;
+                    disks.Visible=diskTitle.Visible=tab==2;
+                    string columns,actions="";
+                    switch(tab){
+                    case 1:columns="成员|角色|状态|作业数|时长 (h)|核时|等待 (min)|成功率";actions=center?"新增成员 编辑成员":"绑定控制端";break;
+                    case 2:
+                        columns=(center?"计算端|":"")+"组|逻辑核|物理核|运行中|常规上限|额外加急";
+                        actions=center?"":!local?"处理器组 配额":v.Text("Migration")=="confirm"?"保留 删除原件":v.Text("Migration")=="copy"?"暂停复制":"处理器组 目录 配额 定位";
+                        TeamColumns(disks,"存储位置|已使用|占比|明细",U(100));break;
+                    case 3:columns="顺序|成员|模型|组|状态|自由度|预计时间|调度";
+                        actions="加急 撤回 换组 取消 "+(local?"":"下载 ")+"隐藏"+(admin?" 批准 暂停 恢复 置顶 置底":"");break;
+                    case 4:columns="时间|操作记录";break;
+                    case 0:columns="计算端|状态|运行中|排队|并行占用|运行 / 上限|今日完成";break;
+                    default:columns="已配对的控制端";actions=local?(Yes(v,"Managed")?"接入":"创建"):"";break;
+                    }
+                    TeamColumns(tg,columns,U(100));
+                    if(tab==4){tg.Columns[0].FillWeight=25;tg.Columns[1].FillWeight=100;}
+                    if(tab==0)tg.Columns[4].FillWeight=166;
+                    TeamBar(cmdTeam,online?actions:tab==3?"隐藏":"","",TeamAction);
+                    cmdTeam.Visible=cmdTeam.Controls.Count>0;
+                    LayoutTeam();teamPane.ResumeLayout(false);
+                }
+                TeamBar(tabsTeam,navigation,progress?(ownerFilter=="#mine"?"我的":"全部"):blank?"":teamTabs[tab],SelectTeamPage);
                 teamRevision=v.Text("Rev");teamVersion=v.Text("Version");
-                int count=0;
+                string connection=!online?"离线快照  "+v.Text("Time")+"    ":"";
+                teamSection.Text=blank?"开始协作":tab==2?"处理器组":"计算设备";
+                teamInfo.Text=connection+(blank?(local?"在管理电脑上创建团队，计算端通过配对接入。":"此设备尚未接入团队。"):
+                    tab==0?"已连接 "+devices.Count(d=>Yes(d,"Online"))+" 台    ·    仅统计在线计算端    ·    双击查看作业进度":
+                    tab==1?v.Rows("Members").Count()+" 位成员    ·    "+(center?"在线计算端累计用量    ·    双击编辑成员":"本机累计用量    ·    双击绑定控制端"):
+                    tab==2?(center?"在线计算端汇总    ·    双击切换设备":"双击处理器组修改并行数，双击成员用量设置配额"):
+                    tab==4?"最近 100 条管理记录":
+                    "运行 "+v.Text("Running")+"     排队 "+v.Text("Pending")+"     今日完成 "+v.Text("Today")+"     "+
+                    String.Join("      ",v.Rows("Groups").Select(g=>"G"+g.Text("Id")+"   "+g.Text("Busy")+" / "+g.Text("Slots")+(Num(g,"Busy")>Num(g,"Slots")?"  加急并行":""))));
                 string query=teamFind.Text.Trim();
-                Action<Map,string[]> add=delegate(Map row,string[] cells){
+                int count=0,diskCount=0;
+                Action<TeamGrid,Map,string[]> add=delegate(TeamGrid grid,Map row,string[] cells){
                     if(query!=""&&(String.Join(" ",cells)+" "+row.Text("When")+" "+row.Text("Created")+" "+row.Text("Status")+" "+v.Text("Host")).IndexOf(query,StringComparison.OrdinalIgnoreCase)<0)return;
-                    if(tg.Rows.Count==count)tg.Rows.Add();
-                    var target=tg.Rows[count++];target.Tag=row;
+                    int n=grid==tg?count++:diskCount++;
+                    if(grid.Rows.Count==n)grid.Rows.Add();
+                    var target=grid.Rows[n];target.Tag=row;
                     for(int i=0;i<cells.Length;i++)if(!Object.Equals(target.Cells[i].Value,cells[i]))target.Cells[i].Value=cells[i];
                 };
                 switch(tab){
-                case -1:foreach(var r in v.Rows("Pairs"))add(r,new[]{r.Text("Name"),r.Text("Id")});break;
+                case -1:foreach(var r in v.Rows("Pairs"))add(tg,r,new[]{r.Text("Name")});break;
                 case 0:
-                    foreach(var r in ui.teamData.Rows("Devices"))add(r,new[]{r.Text("Name"),Yes(r,"Online")?"在线":"离线",r.Text("Running"),r.Text("Pending"),String.Join("  ",r.Rows("Groups").Select(g=>"G"+g.Text("Id")+"  "+g.Text("Busy")+"/"+g.Text("Slots")))});
-                    if(local&&!center)add(v,new[]{v.Text("Host"),"本机",v.Text("Running"),v.Text("Pending"),v.Rows("Groups").Count().ToString()});
+                    var stamp=Data.Encode(new Map{{"devices",devices}});
+                    if(activityStamp!=stamp){activityStamp=stamp;activity.Invalidate();}
+                    foreach(var r in devices){
+                        bool live=Yes(r,"Online");
+                        int cap=(int)r.Rows("Groups").Sum(g=>Num(g,"Slots"));
+                        int used=(int)r.Rows("Groups").Sum(g=>Math.Min(Num(g,"Busy"),Num(g,"Slots")));
+                        var model=new Map(r){{"Total",live?cap:0},{"Used",used}};
+                        add(tg,model,new[]{r.Text("Name"),!live?"离线":Yes(r,"Maintenance")?"维护中":"在线",live?r.Text("Running"):"—",live?r.Text("Pending"):"—",
+                            used+"/"+cap,live?r.Text("Running")+" / "+cap:"—",live&&r.Text("Today")!=""?r.Text("Today"):"—"});
+                    }
                     break;
-                case 1:foreach(var r in v.Rows("Members"))add(r,new[]{r.Text("Name"),r.Text("Role"),Yes(r,"Enabled")?"正常":"已停用",r.Text("Id")});break;
-                case 2:foreach(var r in v.Rows("Groups"))add(r,new[]{"G"+r.Text("Id"),r.Text("Logical"),r.Text("Physical"),r.Text("Busy"),r.Text("Slots"),r.Text("Extra")});break;
+                case 1:
+                    var usage=v.Rows("Stats").ToLookup(s=>s.Text("Id"));
+                    foreach(var r in v.Rows("Members")){
+                        var stats=usage[r.Text("Id")];
+                        double started=stats.Sum(s=>Num(s,"Started")),done=stats.Sum(s=>Num(s,"Done")),finished=done+stats.Sum(s=>Num(s,"Failed"));
+                        add(tg,r,new[]{r.Text("Name"),r.Text("Role"),Yes(r,"Enabled")?"正常":"已停用",stats.Sum(s=>Num(s,"Count")).ToString("N0"),stats.Sum(s=>Num(s,"Hours")).ToString("N1"),
+                            stats.Sum(s=>Num(s,"Cores")).ToString("N1"),started==0?"—":(stats.Sum(s=>Num(s,"WaitMinutes"))/started).ToString("N1"),finished==0?"—":(done/finished).ToString("0%")});
+                    }break;
+                case 2:
+                    foreach(var r in v.Rows("Groups")){
+                        var fields=new[]{"G"+r.Text("Id"),r.Text("Logical"),r.Text("Physical"),r.Text("Busy"),r.Text("Slots"),r.Text("Extra")};
+                        add(tg,r,center?new[]{r.Text("Host")}.Concat(fields).ToArray():fields);
+                    }
+                    foreach(var r in v.Rows("Storage"))add(disks,r,new[]{r.Text("Name"),(Num(r,"Used")/1073741824).ToString("N2")+" GB",r.Text("Used"),r.Text("Info")});
+                    while(disks.Rows.Count>diskCount)disks.Rows.RemoveAt(disks.Rows.Count-1);
+                    diskTitle.Text=diskCount==0?"磁盘与成员存储    ·    暂无统计":"磁盘与成员存储";
+                    break;
                 case 3:foreach(var r in v.Rows("Jobs")){
                     if(teamHidden.Contains(r.Text("Key"))||(ownerFilter=="#mine"?!Yes(r,"Mine"):ownerFilter!=""&&ownerFilter!=r.Text("OwnerId")))continue;
-                    add(r,new[]{Num(r,"Position")==0?"—":r.Text("Position"),r.Text("Owner"),r.Text("Name"),Num(r,"Group")<0?"自动":"G"+r.Text("Group"),
+                    add(tg,r,new[]{Num(r,"Position")==0?"—":r.Text("Position"),r.Text("Owner"),r.Text("Name"),Num(r,"Group")<0?"自动":"G"+r.Text("Group"),
                         r.Text("Stage")+(r.Text("Status")=="running"&&Num(r,"Pct")>=0?" "+r.Text("Pct")+"%":""),r.Text("Dof").Split(' ')[0],Timing(r).Replace(" + 导出  ·  ","  ·  "),r.Text("Rule")});
                     if(count>0&&tg.Rows[count-1].Tag==r){
                         var cells=tg.Rows[count-1].Cells;
@@ -238,20 +407,24 @@ namespace ComsolCli {
                         cells[5].ToolTipText=r.Text("Dof");
                     }
                 }break;
-                case 4:foreach(var r in v.Rows("Storage"))add(r,new[]{r.Text("Name"),(Num(r,"Used")/1073741824).ToString("N2")+" GB","",r.Text("Info")});break;
-                case 5:foreach(var r in v.Rows("Stats"))add(r,new[]{r.Text("Name"),r.Text("Count"),r.Text("Hours"),r.Text("Cores"),r.Text("Wait"),r.Text("Rate")});break;
-                case 6:if(v.ContainsKey("Log"))foreach(var s in (System.Collections.IEnumerable)v["Log"])add(new Map(),new[]{Convert.ToString(s)});break;
-                case 7:
-                    add(v,new[]{"计算端",v.Text("Host")});add(v,new[]{"可见范围",new[]{"全员可见","隐藏模型名称","仅本人"}[(int)Num(v,"Visibility")]});
-                    add(v,new[]{"加急",!Yes(v,"AllowRush")?"已关闭":Yes(v,"Approval")?"需审批":"无需审批"});
-                    add(v,new[]{"等待保护",v.Text("Protect")+" 小时"});add(v,new[]{"离线授权",v.Text("Hours")+" 小时"});break;
+                case 4:if(v.ContainsKey("Log"))foreach(var entry in (System.Collections.IEnumerable)v["Log"]){
+                    string s=Convert.ToString(entry);
+                    add(tg,new Map{{"Detail",s}},new[]{s.Length>=19?s.Substring(0,19):"",s.Length>=19?s.Substring(19).Trim():s});
+                }break;
                 }
                 while(tg.Rows.Count>count)tg.Rows.RemoveAt(tg.Rows.Count-1);
+                if(blank)tg.Visible=count>0;
+                emptyTeam.Visible=count==0&&!blank;
+                if(count==0)emptyTeam.Text=blank?"请先在设备管理中配对。":tab==0||tab==2?"暂无已接入的计算端":"暂无匹配记录";
                 TeamDetail();
-                if(count==0&&v.Text("Note")=="")teamDetail.Text=blank?"请先在设备管理中配对。":tab==0?"连接计算端后，资源概况将在这里显示。":"暂无匹配记录";
             }
             void TeamAction(string op){
                 var r=SelectedTeam;
+                if(op=="定位"||op=="配额"){
+                    if(disks.CurrentRow==null)return;
+                    r=disks.CurrentRow.Tag as Map;
+                }
+                if(op=="处理器组"&&r==null)return;
                 if(op=="定位"){SendTeam(op,new Map{{"Name",r.Text("Name")}});return;}
                 if(op=="删除原件"&&MessageBox.Show(this,"仅删除复制后再次校验一致的原文件。继续删除？","保留原文件为默认选择",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                 if(op=="删除原件"||op=="保留"||op=="暂停复制"){SendTeam(op);return;}
@@ -274,27 +447,34 @@ namespace ComsolCli {
                 if(teamDialog)return;
                 teamDialog=true;
                 try{
-                    var v=TV;var row=SelectedTeam;var m=new Map();
+                    var v=TV;var row=op=="配额"&&disks.CurrentRow!=null?disks.CurrentRow.Tag as Map:SelectedTeam;var m=new Map();
                     var read=new List<Action>();
-                    using(var d=new Form{Text=op,StartPosition=FormStartPosition.CenterParent,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
+                    using(var d=new Form{Text=op=="设置"?(Yes(v,"Center")?"团队设置":"计算端设置") : op,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterParent,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
                         var body=new Panel{Dock=DockStyle.Fill,AutoScroll=true};
                         var footer=new Panel{Dock=DockStyle.Bottom,Height=U(58),BackColor=Paper};
                         d.Controls.Add(body);d.Controls.Add(footer);
                         int y=U(18);
+                        string group="";
+                        var sections=new Dictionary<string,List<Control>>();
                         Action<string,Control> add=delegate(string title,Control input){
                             var label=Caption(title,Navy);label.SetBounds(U(18),y,U(198),U(31));
-                            input.SetBounds(U(220),y,U(255),U(31));body.Controls.AddRange(new[]{label,input});y+=U(43);
+                            input.SetBounds(U(220),y,U(255),U(31));body.Controls.AddRange(new[]{label,input});
+                            if(group!="")sections[group].AddRange(new[]{label,input});
+                            y+=U(43);
                         };
                         Action<string,string,string> field=delegate(string key,string title,string value){
-                            var input=new TextBox{Text=value};add(title,input);read.Add(()=>m[key]=input.Text.Trim());
+                            var input=new TextBox{Text=value,AccessibleName=title,BorderStyle=BorderStyle.FixedSingle};add(title,input);read.Add(()=>m[key]=input.Text.Trim());
                         };
                         Action<string,string,bool> check=delegate(string key,string title,bool value){
-                            var input=new CheckBox{Checked=value};add(title,input);read.Add(()=>m[key]=input.Checked);
+                            var input=new TeamToggle{Checked=value,AccessibleName=title};add(title,input);read.Add(()=>m[key]=input.Checked);
                         };
                         Action<string,string,string[],string[],string> choice=delegate(string key,string title,string[] options,string[] values,string current){
-                            var box=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
+                            var box=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName=title};
                             box.Items.AddRange(options);if(values.Length>0)box.SelectedIndex=Math.Max(0,Array.IndexOf(values,current));
                             add(title,box);read.Add(()=>m[key]=box.SelectedIndex<0?"":values[box.SelectedIndex]);
+                        };
+                        Action<string> section=delegate(string title){
+                            group=title;sections[title]=new List<Control>();y=U(68);
                         };
                         var members=v.Rows("Members").Where(o=>o.Text("Role")!="负责人").ToList();
                         var peers=v.Rows("Pairs").ToList();
@@ -336,13 +516,52 @@ namespace ComsolCli {
                             field("Path","新目录（绝对路径）","");check("Migrate","同时复制并校验原文件",false);break;
                         case "启动":check("Enabled","登录后启动管理中心",true);break;
                         case "设置":
-                            if(Yes(v,"Center")){field("Name","团队名称",v.Text("Name"));field("Hours","离线授权（小时）",v.Text("Hours"));}
+                            if(Yes(v,"Center")){
+                                field("Name","团队名称",v.Text("Name"));
+                                field("Hours","离线授权（小时）",v.Text("Hours"));
+                                check("ShareActivity","向全员展示作业趋势",v.Text("ShareActivity")!="False");
+                                check("Notify","作业通知",Yes(v,"Notify"));
+                                break;
+                            }
+                            section("设备与可见性");
                             field("Host","设备名称",v.Text("Host"));
                             choice("Visibility","可见范围",new[]{"全员可见","隐藏模型名","仅本人"},new[]{"0","1","2"},v.Text("Visibility"));
-                            check("Maintenance","暂停接单与启动",Yes(v,"Maintenance"));check("AllowRush","允许加急",Yes(v,"AllowRush"));
-                            check("Approval","加急需要审批",Yes(v,"Approval"));check("Notify","作业通知",Yes(v,"Notify"));
+                            check("Maintenance","暂停接单与启动",Yes(v,"Maintenance"));check("Notify","作业通知",Yes(v,"Notify"));
+                            section("排队与加急");
+                            check("AllowRush","允许加急",Yes(v,"AllowRush"));
+                            check("Approval","加急需要审批",Yes(v,"Approval"));
                             field("RushLimit","每人加急上限",v.Text("RushLimit"));field("Burst","连续加急上限",v.Text("Burst"));field("Protect","等待保护（小时）",v.Text("Protect"));
+                            section("资源保护");
                             field("Licenses","许可证并发，0 不限",v.Text("Licenses"));field("MinMemoryMB","内存下限 (MB)",v.Text("MinMemoryMB"));field("MinDiskMB","磁盘下限 (MB)",v.Text("MinDiskMB"));break;
+                        }
+                        if(sections.Count!=0){
+                            var categories=new TeamCanvas{BackColor=Paper};
+                            categories.SetBounds(U(12),U(10),U(474),U(40));
+                            body.Controls.Add(categories);
+                            Action<string> show=delegate(string which){
+                                body.SuspendLayout();
+                                foreach(var part in sections)foreach(var input in part.Value)input.Visible=part.Key==which;
+                                foreach(TeamButton button in categories.Controls){
+                                    button.Tab=true;button.Selected=button.Text==which;button.Invalidate();
+                                }
+                                body.ResumeLayout(false);
+                            };
+                            TeamBar(categories,"设备与可见性 排队与加急 资源保护","设备与可见性",show);
+                            show("设备与可见性");
+                            y=U(68+43*5);
+                        }
+                        if(op=="设置"){
+                            var ops=ui.activeId!="local"?"":Yes(v,"Center")?"备份 启动":"备份 启动 更换中心";
+                            if(ops!=""){
+                                var tools=new TeamCanvas{BackColor=Paper};
+                                tools.SetBounds(U(12),y+U(6),U(474),U(40));
+                                body.Controls.Add(tools);
+                                TeamBar(tools,ops,"",delegate(string name){
+                                    d.DialogResult=DialogResult.Cancel;
+                                    BeginInvoke(new Action(delegate{TeamAction(name);}));
+                                });
+                                y+=U(58);
+                            }
                         }
                         d.ClientSize=new Size(U(520),Math.Min(Screen.FromControl(this).WorkingArea.Height-U(90),y+U(68)));
                         var ok=Tool("确定",delegate{d.DialogResult=DialogResult.OK;},true);

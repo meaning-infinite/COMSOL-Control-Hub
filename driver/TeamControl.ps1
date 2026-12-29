@@ -36,15 +36,28 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
     $view=@{TeamId=$c.Authority;Name=$c.Name;Host=$c.Host;Me=$actor.Id;Role=$actor.Role;Admin=$admin
         Rev=Get-TeamRevision $q;Version=$c.Revision;Running=@($active | Where-Object status -EQ running).Count
         Pending=$plan.Count;Page=$page;Total=$sorted.Count;Today=0;Notify=$c.Notify;Bound=[bool]$c.Authority
-        Center=(!$managed);Members=@();Pairs=@();Log=@();Storage=@();Stats=@();Groups=@()
+        Center=(!$managed);ShareActivity=($c.ShareActivity -ne $false);Members=@();Pairs=@();Log=@();Storage=@();Stats=@();Groups=@()
         Maintenance=$c.Maintenance;Approval=$c.Approval;Visibility=$c.Visibility;AllowRush=$c.AllowRush
         Licenses=$c.Licenses;MinMemoryMB=$c.MinMemoryMB;MinDiskMB=$c.MinDiskMB;Hours=$c.Hours;Burst=$c.Burst
         Protect=$c.Protect;RushLimit=$c.RushLimit;Time=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')}
-    $view.Groups=@(foreach($g in Get-TeamGroups $c){
+    $view.Worker=$managed -and [bool]$c.Authority
+    if (!$managed) {$view.TeamId=$c.Id}
+    $view.Groups=@(if ($view.Worker) {foreach($g in Get-TeamGroups $c){
         $busy=@($active | Where-Object {$_.status -eq 'running' -and $_.cpuGroup -eq $g.Id}).Count
         @{Id=$g.Id;Logical=$g.Logical;Physical=$g.Physical;Slots=$g.Slots;Extra=$g.Extra;Busy=$busy}
-    })
-    $view.Today=@($ended | Where-Object {$_.status -eq 'done' -and $_.started -and [datetimeoffset]::Parse($_.started).LocalDateTime.AddSeconds($_.duration).Date -eq [datetime]::Today}).Count
+    }})
+    # The public timeline contains counts only. Build it before page and owner filters.
+    $today=[datetime]::Today
+    $view.Activity=@(foreach($i in 6..0){@{Day=$today.AddDays(-$i).ToString('yyyy-MM-dd');Done=0;Failed=0}})
+    foreach ($item in $ended) {
+        if (!$item.started -or $item.status -notin 'done','failed') {continue}
+        $end=[datetimeoffset]::Parse($item.started).LocalDateTime.AddSeconds($item.duration)
+        $dayIndex=6-($today-$end.Date).Days
+        if ($dayIndex -lt 0 -or $dayIndex -gt 6) {continue}
+        if ($item.status -eq 'done') {$view.Activity[$dayIndex].Done++} else {$view.Activity[$dayIndex].Failed++}
+    }
+    $view.Today=$view.Activity[6].Done
+    if (!$admin -and !$view.ShareActivity) {$view.Activity=@();$view.Today=$null}
     $view.Jobs=@(foreach ($j in ($sorted | Select-Object -Skip ($page*80) -First 80)) {
         $t=$index[$j.teamKey];$r=$rows[$j.teamKey]
         if (!$r) {$r=ConvertTo-TerminalRow $j}
@@ -93,7 +106,7 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
                 if ($j.status -eq 'done') {$ok++}
                 if ($j.status -eq 'failed') {$failed++}
             }
-            @{Name=$entry.Group[-1].ownerName;Count=$entry.Count;Hours=[math]::Round($hours,2);Cores=[math]::Round($cores,2)
+            @{Id=$entry.Name;Started=$started;Done=$ok;Failed=$failed;WaitMinutes=$wait;Name=$entry.Group[-1].ownerName;Count=$entry.Count;Hours=[math]::Round($hours,2);Cores=[math]::Round($cores,2)
               Wait=[math]::Round($wait/[math]::Max(1,$started),1);Rate=$(if($ok+$failed){'{0:P0}' -f ($ok/($ok+$failed))}else{'—'})}
         })
     }
@@ -125,6 +138,7 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
     if ($actor.Role -notin '管理员','负责人','待同步') {throw '需要管理权限'}
     if ($op -eq '同步') {
         if (!$c.CenterPair -or $actor.Id -cne 'center' -or $cmd.Id -cnotmatch '^[0-9a-f]{32}$' -or ($c.Authority -and $c.Authority -cne $cmd.Id)) {throw '管理中心不匹配'}
+        $c | Add-Member -NotePropertyName ShareActivity -NotePropertyValue ($cmd.ShareActivity -ne $false) -Force
         $c.Authority=$cmd.Id;$c.Name=[ComsolCli.TeamStore]::Label($cmd.Name)
         $c.Members=@($c.Members | Where-Object Id -CEQ $c.Local)
         foreach($m in $cmd.Members){
@@ -180,6 +194,12 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
         }
         '设置' {
             if (!$c.CenterPair){$c.Name=[ComsolCli.TeamStore]::Label($cmd.Name);$c.Hours=Test-TeamNumber $cmd.Hours 1 168}
+            if (!$c.CenterPair) {
+                $c.Notify=[bool]$cmd.Notify
+                $c | Add-Member -NotePropertyName ShareActivity -NotePropertyValue ($cmd.ShareActivity -ne $false) -Force
+                Save-Team $c "$($actor.Name)  管理中心设置"
+                return
+            }
             $c.Host=[ComsolCli.TeamStore]::Label($cmd.Host)
             foreach ($field in 'Maintenance','Approval','AllowRush','Notify') {$c.$field=[bool]$cmd.$field}
             foreach ($field in 'Licenses','MinMemoryMB','MinDiskMB') {$c.$field=Test-TeamNumber $cmd.$field 0 100000000}

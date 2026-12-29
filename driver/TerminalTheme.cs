@@ -353,9 +353,10 @@ namespace ComsolCli
                 Graphics g=e.Graphics;
                 g.Clear(Navy);
                 if(hot && !Selected) DrawSurface(g,Color.FromArgb(36,67,99),8,3,Width-16,Height-6,9,Color.Empty);
-                if((kind<5 || kind==7 || kind==8) && Band<Bottom && Band+Height>Top) {
-                    DrawSurface(g,Ocean,8,Band-Top+3,Width-16,Height-6,9,Color.Empty);
-                    DrawSurface(g,Color.FromArgb(91,218,231),14,Band-Top+10,Math.Max(6,Height/8),Height-20,4,Color.Empty);
+                if(Selected) {
+                    int accentOffset=Math.Max(-6,Math.Min(6,(Band-Top)/2));
+                    DrawSurface(g,Ocean,8,3,Width-16,Height-6,9,Color.Empty);
+                    DrawSurface(g,Color.FromArgb(91,218,231),14,accentOffset+10,Math.Max(6,Height/8),Height-20,4,Color.Empty);
                 }
                 Color ink=Selected?Snow:Color.FromArgb(211,225,242);
                 float scale=Height/46f;

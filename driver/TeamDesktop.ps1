@@ -200,6 +200,7 @@ function Step-TeamDesktop($hub,$ui) {
             }
         }
         if ($script:MigrationPhase -eq 'confirm') {$note="已校验 $($script:Migration.Files) 个文件，原文件仍保留"}
+        $scope=if ($device.Id -ne 'local') {$device.State.Frame.Team.TeamId} elseif ($c.CenterPair) {$c.Authority} else {$c.Id}
         $devices=@(foreach($entry in $hub.Devices.Values) {
             if (!$entry.Link.Personal -or $entry.Id -eq 'local') {continue}
             $frame=$entry.State.Frame.Team
@@ -211,26 +212,51 @@ function Step-TeamDesktop($hub,$ui) {
                 $frame=$entry.TeamCache
             }
             if (!$frame){continue}
+            if ($device.Id -eq $entry.Id -and !$scope) {$scope=$frame.TeamId}
             if ($c -and !$c.CenterPair -and $entry.Link.Online -and $frame.Me -eq 'center' -and
                 (!$frame.TeamId -or $frame.TeamId -ceq $c.Id) -and ($entry.SentRev -ne $c.Revision -or $now -gt $entry.TeamRenew)){
                 try {
-                    Send-TeamAction $entry @{Op='同步';Id=$c.Id;Name=$c.Name;Members=$c.Members;Hours=$c.Hours}
+                    Send-TeamAction $entry @{Op='同步';Id=$c.Id;Name=$c.Name;Members=$c.Members;Hours=$c.Hours;ShareActivity=($c.ShareActivity -ne $false)}
                     $entry.TeamRenew=$now.AddMinutes(5);$entry.SentRev=$c.Revision
                 } catch {$entry.TeamRenew=$now}
             }
-            @{Id=$entry.Id;Name=$frame.Host;Running=$frame.Running;Pending=$frame.Pending;Online=$entry.Link.Online;Groups=$frame.Groups}
+            if (!$frame.TeamId -or ($scope -and $frame.TeamId -cne $scope) -or $frame.Center) {continue}
+            @{Id=$entry.Id;Name=$frame.Host;Running=$frame.Running;Pending=$frame.Pending;Online=$entry.Link.Online
+              Team=$frame.Name;Groups=$frame.Groups;ShareActivity=($frame.Admin -or $frame.ShareActivity -ne $false);Activity=$frame.Activity;Today=$frame.Today;Maintenance=$frame.Maintenance}
         })
         if ($c.CenterPair) {Get-TeamDiskRows $c}
         if ($ui.ActiveDeviceId -eq 'local') {
             if ($c) {
                 $v=Get-TeamSnapshot $c $actor $local.Page $local.Filter
             }else{$v=@{Name='';Pairs=$script:TeamPairs;Managed=$script:TeamManaged}}
+            if ($v.Worker) {
+                $devices+=@(@{Id='local';Name=$v.Host;Running=$v.Running;Pending=$v.Pending;Online=$true;Groups=$v.Groups
+                    Team=$v.Name;Activity=$v.Activity;Today=$v.Today;Maintenance=$v.Maintenance})
+            }
+            if (!$c -and $devices.Count) {
+                $v.Name=if (@($devices.Team | Sort-Object -Unique).Count -eq 1) {$devices[0].Team} else {'我的团队'}
+                $v.Role='控制端';$v.Controller=$true
+            }
             if ($c -and !$c.CenterPair) {
+                $v.Groups=@(foreach($d in $devices) {
+                    if (!$d.Online){continue}
+                    foreach($g in $d.Groups) {
+                        @{Device=$d.Id;Host=$d.Name;Id=$g.Id;Logical=$g.Logical;Physical=$g.Physical;Slots=$g.Slots;Busy=$g.Busy;Extra=$g.Extra}
+                    }
+                })
+                $v.Stats=@(foreach($e in $hub.Devices.Values){
+                    $peer=$e.State.Frame.Team
+                    if (!$e.Link.Online -or $peer.TeamId -cne $c.Id -or !$peer.Admin) {continue}
+                    foreach ($s in $peer.Stats) {
+                        $owner=if ($s.Id -eq 'center') {$c.Local}else{$s.Id}
+                        @{Id=$owner;Count=$s.Count;Hours=$s.Hours;Cores=$s.Cores;WaitMinutes=$s.WaitMinutes;Started=$s.Started;Done=$s.Done;Failed=$s.Failed}
+                    }
+                })
                 $v.Storage=@(foreach ($e in $hub.Devices.Values) {
                     $remoteView=$e.State.Frame.Team
-                    if ($remoteView.TeamId -cne $c.Id -or !$remoteView.Admin) {continue}
+                    if (!$e.Link.Online -or $remoteView.TeamId -cne $c.Id -or !$remoteView.Admin) {continue}
                     foreach($disk in $remoteView.Storage) {
-                        @{Name=($remoteView.Host+' / '+$disk.Name);Kind=$disk.Kind;Used=$disk.Used;Total=$disk.Total;Info=$disk.Info}
+                        @{Device=$e.Id;Name=($remoteView.Host+' / '+$disk.Name);Kind=$disk.Kind;Used=$disk.Used;Total=$disk.Total;Info=$disk.Info}
                     }
                 })
             }
@@ -324,7 +350,7 @@ function Save-TeamCache($link,$data,$state) {
     }
     if ($state.LastTeamCache -and ([datetime]::UtcNow-$state.LastTeamCache).TotalSeconds -lt 60 -and $state.LastViewer -ceq $data.Team.Me -and $state.LastVersion -eq $data.Team.Version){return}
     $state.LastTeamCache=[datetime]::UtcNow;$state.LastViewer=$data.Team.Me;$state.LastVersion=$data.Team.Version
-    $value=$data.Team | Select-Object Name,Host,Me,Time,Groups,Jobs,Running,Pending,Total,Page,TeamId,Expires
+    $value=$data.Team | Select-Object Name,Host,Me,Time,Groups,Jobs,Running,Pending,Total,Page,TeamId,Expires,Activity,Today,Worker,Maintenance,ShareActivity
     $json=$value | ConvertTo-Json -Depth 6 -Compress
     $bytes=[Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($json),[Text.Encoding]::UTF8.GetBytes($id),'CurrentUser')
     [IO.File]::WriteAllBytes($path,$bytes)
