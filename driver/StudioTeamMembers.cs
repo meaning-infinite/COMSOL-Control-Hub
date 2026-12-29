@@ -40,7 +40,7 @@ namespace ComsolCli {
                 titleInput.Visible=renameOK.Visible=renameCancel.Visible=titleEditing;
                 gear.Visible=teamRename.Visible=editable&&!titleEditing;
                 teamHeading.Visible=!titleEditing;
-                int limit=w-(editable?U(91):shownTab>0?U(236):0);
+                int limit=w-(editable?U(Yes(TV,"Center")?334:91):shownTab>0?U(236):Yes(TV,"Controller")?U(116):0);
                 int measured=TextRenderer.MeasureText(teamHeading.Text,headingFont,Size.Empty,TextFormatFlags.NoPadding).Width+U(12);
                 int end=Math.Max(1,Math.Min(measured,limit));
                 teamHeading.SetBounds(0,0,end,U(40));
@@ -51,169 +51,198 @@ namespace ComsolCli {
                 renameOK.SetBounds(width+U(6),0,U(38),U(40));renameCancel.SetBounds(width+U(45),0,U(38),U(40));
             }
 
-            readonly TeamCanvas teamEditor=new TeamCanvas{BackColor=Snow};
-            readonly Label editorHeading=Caption("",Navy),editorHint=Caption("",Slate),
-                editorName=Caption("",Slate),editorChoice=Caption("",Slate),editorEnabled=Caption("账号状态",Slate);
-            readonly TextBox editName=new TextBox{BorderStyle=BorderStyle.FixedSingle};
-            readonly ComboBox editChoice=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
-            readonly TeamToggle editEnabled=new TeamToggle{AccessibleName="账号状态"};
-            readonly TeamButton addPerson=new TeamButton{Text="新增成员",Symbol="\uE710"},
-                editReset=new TeamButton{Symbol="\uE7A7",Text="重置"},
-                editSave=new TeamButton{Symbol="\uE74E",Text="保存",Selected=true},
-                editAccess=new TeamButton{Symbol="\uE72E",Text="权限管理"},
-                unbind=new TeamButton{Symbol="\uE711",Text="解除绑定"};
-            readonly string[] rightLabels={"查看作业","提交与管理","下载本人结果","远程更新","Agent 查看","Agent 提交","Agent 下载","Agent 读取结果"};
+            // The editor lives inside the active grid row. Scroll and resize use
+            // the grid's display coordinates, never a second form under the table.
+            readonly TeamCanvas teamEditor=new TeamCanvas{BackColor=Ice,Visible=false};
+            readonly TextBox editName=new TextBox{BorderStyle=BorderStyle.None,BackColor=Snow,ForeColor=Navy};
+            readonly ComboBox editChoice=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat};
+            readonly TeamToggle editEnabled=new TeamToggle{AccessibleName="账号状态",BackColor=Ice};
+            readonly TeamButton addPerson=new TeamButton{Text="新增成员",Symbol="\uE710",Selected=true},
+                editReset=new TeamButton{Symbol="\uE711",AccessibleName="取消编辑"},
+                editSave=new TeamButton{Symbol="\uE73E",AccessibleName="保存",Selected=true},
+                unbind=new TeamButton{Text="解除绑定",Symbol="\uE8C7"};
+            readonly TeamButton roleMember=new TeamButton{Text="成员",Symbol="\uE8AB",Selected=true};
+            readonly string[] rightLabels={"查看作业","管理作业","下载结果","远程更新","Agent 查看","Agent 提交","Agent 下载","Agent 读表"};
             readonly int[] rightBits={1,2,4,16,1,2,4,8};
-            readonly CheckBox[] accessRights=new CheckBox[8];
+            readonly TeamButton[] accessRights=new TeamButton[8];
             readonly List<string> memberValues=new List<string>();
-            bool bindingRows,addingMember;
-            string editKey="",editVersion="",accessFocus="",baseline="";
+            bool bindingRows,addingMember,canEditRows;
+            string editKey="",editVersion="",accessFocus="";
             Map editSource;
+            int editingRow=-1;
+            bool Editing {get{return editKey!="";}}
             void InitTeamEditors(){
-                teamPane.Controls.AddRange(new Control[]{teamRename,titleInput,renameOK,renameCancel,teamEditor});
-                teamHints.SetToolTip(renameOK,"保存名称 (Enter)");teamHints.SetToolTip(renameCancel,"取消 (Esc)");
+                teamPane.Controls.AddRange(new Control[]{teamRename,titleInput,renameOK,renameCancel,addPerson});
+                teamHints.SetToolTip(renameOK,"保存名称 (Enter)");teamHints.SetToolTip(renameCancel,"取消改名 (Esc)");
+                teamHints.SetToolTip(editSave,"保存 (Enter)");teamHints.SetToolTip(editReset,"取消 (Esc)");
                 teamRename.Click+=delegate{BeginTeamRename();};
                 renameOK.Click+=delegate{EndTeamRename(true);};renameCancel.Click+=delegate{EndTeamRename(false);};
                 titleInput.KeyDown+=delegate(object s,KeyEventArgs e){
                     if(e.KeyCode==Keys.Enter||e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;EndTeamRename(e.KeyCode==Keys.Enter);}
                 };
-                teamEditor.Controls.AddRange(new Control[]{editorHeading,editorHint,editorName,editorChoice,editorEnabled,
-                    editName,editChoice,editEnabled,addPerson,editReset,editSave,editAccess,unbind});
+                tg.Controls.Add(teamEditor);
+                teamEditor.Controls.AddRange(new Control[]{editName,editChoice,editEnabled,editReset,editSave,unbind,roleMember});
+                teamEditor.Paint+=delegate(object s,PaintEventArgs e){
+                    using(var b=new SolidBrush(Ocean))e.Graphics.FillRectangle(b,0,0,U(3),teamEditor.Height);
+                    if(shownTab==1&&editingRow>=0&&editingRow<tg.Rows.Count){
+                        for(int i=3;i<tg.Columns.Count-1;i++){
+                            var cell=tg.GetCellDisplayRectangle(i,editingRow,false);
+                            WriteLine(e.Graphics,Convert.ToString(tg.Rows[editingRow].Cells[i].Value),bodyFont,Navy,
+                                new Rectangle(cell.Left+U(8),0,cell.Width-U(12),teamEditor.Height));
+                        }
+                    }
+                    var r=editName.Bounds;r.Inflate(U(7),U(5));
+                    DrawSurface(e.Graphics,Snow,r.X,r.Y,r.Width,r.Height,U(4),editName.Focused?Ocean:Stroke);
+                };
+                editName.GotFocus+=delegate{teamEditor.Invalidate();};editName.LostFocus+=delegate{teamEditor.Invalidate();};
                 for(int i=0;i<accessRights.Length;i++){
-                    var c=accessRights[i]=new CheckBox{Text=rightLabels[i],AutoSize=false,BackColor=Snow,ForeColor=Navy,UseVisualStyleBackColor=false};
+                    var c=accessRights[i]=new TeamButton{Text=rightLabels[i]};
                     teamEditor.Controls.Add(c);
+                    c.Click+=delegate{SetRight(c,!c.Selected);};
                 }
-                addPerson.Click+=delegate{addingMember=true;LoadEditor(true);editName.Focus();};
-                editReset.Click+=delegate{addingMember=false;LoadEditor(true);};
+                roleMember.Click+=delegate{SetRole(roleMember.Text=="成员");};
+                teamHints.SetToolTip(roleMember,"切换成员与管理员角色");
+                addPerson.Click+=delegate{BeginRow(true);};
+                editReset.Click+=delegate{EndRow();};
                 editSave.Click+=delegate{CommitEditor(false);};
                 unbind.Click+=delegate{CommitEditor(true);};
-                editAccess.Click+=delegate{GoToAccess();};
-                tg.SelectionChanged+=delegate{
-                    if(bindingRows||!teamEditor.Visible)return;
-                    addingMember=false;LoadEditor(false);
+                foreach(Control c in teamEditor.Controls)c.KeyDown+=delegate(object s,KeyEventArgs e){
+                    if(e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;EndRow();}
+                    if(e.KeyCode==Keys.Enter&&s==editName){e.SuppressKeyPress=true;CommitEditor(false);}
                 };
-                tg.CellClick+=delegate(object s,DataGridViewCellEventArgs e){
-                    if(addingMember&&e.RowIndex>=0){addingMember=false;LoadEditor(true);}
+                tg.Scroll+=delegate{PlaceRow();};
+                tg.ColumnWidthChanged+=delegate{PlaceRow();};
+                tg.SizeChanged+=delegate{PlaceRow();};
+                tg.CellMouseMove+=delegate(object s,DataGridViewCellMouseEventArgs e){
+                    tg.Cursor=canEditRows&&e.RowIndex>=0&&e.ColumnIndex==tg.Columns.Count-1?Cursors.Hand:Cursors.Default;
                 };
-                editName.KeyDown+=delegate(object s,KeyEventArgs e){
-                    if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;CommitEditor(false);}
-                    if(e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;addingMember=false;LoadEditor(true);}
+                tg.CellMouseClick+=delegate(object s,DataGridViewCellMouseEventArgs e){
+                    if(!canEditRows||e.RowIndex<0||e.ColumnIndex!=tg.Columns.Count-1||e.Button!=MouseButtons.Left)return;
+                    var r=(Map)tg.Rows[e.RowIndex].Tag;
+                    if(Editing){teamInfo.Text="请先保存或取消本行修改";return;}
+                    int zone=(tg.Columns[e.ColumnIndex].Width-e.X)/U(34);
+                    if(shownTab==1&&zone==0)GoToAccess();
+                    else if(shownTab==1&&zone==1){
+                        if(Yes(r,"Enabled"))OfferDialog(true,r);
+                        else teamInfo.Text="请先启用该成员";
+                    }else BeginRow(false);
                 };
+                tg.CellToolTipTextNeeded+=delegate(object s,DataGridViewCellToolTipTextNeededEventArgs e){
+                    if(canEditRows&&e.RowIndex>=0&&e.ColumnIndex==tg.Columns.Count-1)
+                        e.ToolTipText=shownTab==1?"编辑成员   /   复制成员邀请   /   权限管理":"编辑设备授权";
+                };
+            }
+            void PaintRowTools(DataGridViewCellPaintingEventArgs e){
+                e.PaintBackground(e.CellBounds,true);
+                var icons=shownTab==1?new[]{"\uE72E","\uE715","\uE70F"}:new[]{"\uE70F"};
+                for(int k=0;k<icons.Length;k++)DrawTeamIcon(e.Graphics,icons[k],e.CellBounds.Right-U(25+34*k),e.CellBounds.Top+(e.CellBounds.Height-U(16))/2,U(16),Ocean);
+                e.Handled=true;
+            }
+            void SetRole(bool admin){
+                roleMember.Text=admin?"管理员":"成员";roleMember.Invalidate();
+            }
+            static void SetRight(TeamButton b,bool enabled){
+                b.Symbol=enabled?"\uE73E":"\uE739";b.Selected=enabled;
+                b.AccessibleName=b.Text+(enabled?"，已授权":"，未授权");b.Invalidate();
             }
             void GoToAccess(){
                 accessFocus=SelectedTeam.Text("Id");teamTab=5;RefreshPage();
             }
-            void LayoutEditor(){
-                if(!teamEditor.Visible)return;
-                bool access=shownTab==5;
-                int w=teamEditor.Width,p=U(17),size=U(31);
-                teamEditor.Font=bodyFont;
-                editorHeading.Font=sectionFont;editorHint.Font=editorName.Font=editorChoice.Font=editorEnabled.Font=metaFont;
-                addPerson.Font=editAccess.Font=editReset.Font=editSave.Font=unbind.Font=bodyFont;
-                editorHeading.SetBounds(p,U(7),w-U(428),size);
-                editSave.SetBounds(w-U(92),U(6),U(80),size);
-                editReset.SetBounds(w-U(174),U(6),U(78),size);
-                addPerson.SetBounds(w-U(420),U(6),U(116),size);
-                editAccess.SetBounds(w-U(298),U(6),U(116),size);
-                unbind.SetBounds(w-U(304),U(6),U(122),size);
-                int col=access?(w-p*3)/2:(w-p*4)/3;
-                editorName.SetBounds(p,U(44),col,U(22));
-                editName.SetBounds(p,U(69),col,size);
-                editorChoice.SetBounds(p*2+col,U(44),col,U(22));
-                editChoice.SetBounds(p*2+col,U(68),col,size);
-                editorEnabled.SetBounds(p*3+col*2,U(44),col,U(22));
-                editEnabled.SetBounds(p*3+col*2,U(66),U(115),size);
-                editorHint.SetBounds(p,teamEditor.Height-U(34),w-p*2,U(28));
-                addPerson.Visible=editAccess.Visible=editEnabled.Visible=editorEnabled.Visible=!access;
-                unbind.Visible=access;
-                for(int i=0;i<accessRights.Length;i++){
-                    int width=(w-2*p)/4;
-                    var c=accessRights[i];c.Visible=access;c.Font=metaFont;
-                    c.SetBounds(p+(i%4)*width,U(106+(i/4)*30),width,U(28));
-                }
-            }
             string EditorKey(Map r){
                 return shownTab==5?r.Text("Target")+"/"+r.Text("Pair"):r.Text("Id");
             }
-            string EditorContents(){
-                return editName.Text+"|"+editChoice.SelectedIndex+"|"+editEnabled.Checked+"|"+
-                    String.Join("",accessRights.Select(c=>c.Checked?"1":"0"));
-            }
-            void LoadEditor(bool force){
-                if(!teamEditor.Visible||bindingRows)return;
-                var r=addingMember?null:SelectedTeam;
-                string key=addingMember?"new":EditorKey(r);
-                bool access=shownTab==5,exists=r!=null;
-                string version=access?r.Text("Version"):teamVersion;
-                if(!force&&key==editKey&&baseline!=""){
-                    if(version==editVersion)return;
-                    if(EditorContents()!=baseline){editorHint.Text="数据已更新，请重置后核对修改。";return;}
+            void PlaceRow(){
+                if(!Editing||bindingRows||editingRow<0||editingRow>=tg.Rows.Count||tg.Columns.Count<4)return;
+                var box=tg.GetRowDisplayRectangle(editingRow,false);
+                if(box.Top<tg.ColumnHeadersHeight||box.Height==0){teamEditor.Visible=false;return;}
+                int w=tg.ClientSize.Width-(tg.Controls.OfType<VScrollBar>().Any(b=>b.Visible)?SystemInformation.VerticalScrollBarWidth:0);
+                bool access=shownTab==5;
+                teamEditor.SetBounds(0,box.Top,w,box.Height-1);teamEditor.Visible=true;teamEditor.BringToFront();
+                editName.Font=editChoice.Font=editEnabled.Font=bodyFont;roleMember.Font=metaFont;
+                editReset.Font=editSave.Font=unbind.Font=bodyFont;
+                int input=access?w/3:tg.GetCellDisplayRectangle(1,editingRow,false).Left;
+                teamEditor.Invalidate();
+                editName.SetBounds(U(19),(U(50)-editName.PreferredHeight)/2,input-U(34),U(25));
+                roleMember.SetBounds(input,U(8),tg.Columns[1].Width,U(34));
+                editEnabled.SetBounds(input+tg.Columns[1].Width+U(3),U(11),tg.Columns[2].Width-U(3),U(28));
+                editChoice.SetBounds(input+U(8),U(12),w-input-U(246),U(29));
+                unbind.SetBounds(w-U(212),U(8),U(122),U(34));
+                editSave.SetBounds(w-U(84),U(6),U(37),U(37));
+                editReset.SetBounds(w-U(44),U(6),U(37),U(37));
+                for(int i=0;i<8;i++){
+                    var b=accessRights[i];b.Visible=access;b.Font=metaFont;
+                    b.SetBounds(U(10)+i%4*((w-U(20))/4),U(51+31*(i/4)),(w-U(20))/4,U(29));
                 }
-                editSource=r;editKey=key;editVersion=version;
-                bool locked=!access&&exists&&r.Text("Id")==TV.Text("Me");
-                editName.Text=r.Text("Name");editName.Enabled=exists||addingMember;
-                editChoice.Enabled=(exists||addingMember)&&!locked;
-                editEnabled.Checked=addingMember||Yes(r,"Enabled");editEnabled.Enabled=editChoice.Enabled;
-                editChoice.Items.Clear();memberValues.Clear();
-                editorName.Text=editName.AccessibleName=access?"控制端名称":"成员姓名";
-                editorChoice.Text=editChoice.AccessibleName=access?"绑定到成员":"角色";
-                editSave.Enabled=editName.Enabled;editAccess.Enabled=exists;
+            }
+            void TrackEditor(){
+                if(!Editing)return;
+                var row=tg.Rows.Cast<DataGridViewRow>().FirstOrDefault(r=>addingMember?Yes((Map)r.Tag,"Draft"):EditorKey((Map)r.Tag)==editKey);
+                if(row==null){EndRow(false);return;}
+                if(editingRow!=row.Index&&editingRow>=0&&editingRow<tg.Rows.Count)tg.Rows[editingRow].Height=U(44);
+                editingRow=row.Index;
+                int height=U(shownTab==5?120:51);
+                if(row.Height!=height)row.Height=height;
+                PlaceRow();
+            }
+            void EndRow(bool refresh=true){
+                if(editingRow>=0&&editingRow<tg.Rows.Count)tg.Rows[editingRow].Height=U(44);
+                teamEditor.Visible=false;addingMember=false;editKey="";editSource=null;editingRow=-1;
+                teamFind.Enabled=addPerson.Enabled=true;
+                if(refresh){RefreshPage();tg.Focus();}
+            }
+            void BeginRow(bool create){
+                if(!canEditRows||Editing||!create&&SelectedTeam==null)return;
+                addingMember=create;
+                var r=create?null:SelectedTeam;
+                bool access=shownTab==5;
+                editSource=r;editKey=create?"new":EditorKey(r);editVersion=access?r.Text("Version"):teamVersion;
+                bool locked=!access&&!create&&r.Text("Id")==TV.Text("Me");
+                editName.Text=r.Text("Name");editName.AccessibleName=access?"控制端名称":"成员姓名";
+                editChoice.Visible=unbind.Visible=access;
+                roleMember.Visible=editEnabled.Visible=!access;
+                roleMember.Enabled=editEnabled.Enabled=!locked;
+                editEnabled.Checked=create||Yes(r,"Enabled");SetRole(r.Text("Role")=="管理员");
                 if(access){
-                    editorHeading.Text=exists?"设备授权    /    "+r.Text("Host"):"设备授权";
-                    var owner=r.Text("Owner");
+                    editChoice.Items.Clear();memberValues.Clear();
+                    string owner=r.Text("Owner");
                     foreach(var m in TV.Rows("Members")){
                         if(m.Text("Role")=="负责人"||owner!=""&&m.Text("Id")!=owner)continue;
                         memberValues.Add(m.Text("Id"));editChoice.Items.Add(m.Text("Name")+(Yes(m,"Enabled")?"":"（已停用）"));
                     }
-                    int selected=memberValues.IndexOf(r.Text("Member"));
                     bool bound=r.Text("Member")!="";
-                    if(!bound&&accessFocus!="")selected=memberValues.IndexOf(accessFocus);
-                    editChoice.SelectedIndex=selected;
-                    unbind.Enabled=exists&&bound;
-                    for(int i=0;i<accessRights.Length;i++){
-                        int mask=i<3?(bound?(int)Num(r,"Mask"):7):(int)Num(r,"Agent");
-                        accessRights[i].Checked=exists&&(mask&rightBits[i])!=0;
-                        accessRights[i].Enabled=exists;
-                    }
-                    editorHint.Text=exists?"权限按控制端分别保存，同时受设备管理中的配对权限限制。换人需重新配对。":"请先连接计算端，并在计算端配对成员的控制端。";
-                }else{
-                    editorHeading.Text=addingMember?"新增成员":"成员资料";
-                    editChoice.Items.AddRange(new object[]{"成员","管理员"});
-                    editChoice.SelectedIndex=r.Text("Role")=="管理员"?1:0;
-                    editorHint.Text=locked?"管理中心账户须保持启用和管理员角色。":"停用后，成员在下一次授权同步时失去访问权限。历史记录和文件保留。";
+                    editChoice.SelectedIndex=memberValues.IndexOf(bound?r.Text("Member"):accessFocus);
+                    unbind.Enabled=bound;
+                    for(int i=0;i<8;i++)SetRight(accessRights[i],((i<3?(bound?(int)Num(r,"Mask"):7):(int)Num(r,"Agent"))&rightBits[i])!=0);
                 }
-                baseline=EditorContents();
+                teamFind.Enabled=addPerson.Enabled=false;
+                if(create){teamFind.Text="";RefreshPage();tg.CurrentCell=tg.Rows[0].Cells[0];}
+                tg.FirstDisplayedScrollingRowIndex=Math.Max(0,tg.CurrentCell.RowIndex-Math.Max(0,tg.DisplayedRowCount(false)-4));
+                TrackEditor();editName.Focus();editName.SelectAll();
             }
             void CommitEditor(bool remove){
-                if(!teamEditor.Visible||!editSave.Enabled)return;
-                bool access=shownTab==5;
+                if(!Editing||editingRow<0||editingRow>=tg.Rows.Count)return;
                 var r=editSource;
-                if(!addingMember&&EditorKey(SelectedTeam)!=editKey){editorHint.Text="选择已变化，请重新选择。";return;}
-                string name=editName.Text.Trim();
-                if(!remove&&!ValidLabel(name)){editorHint.Text="请输入 1 至 32 个可见字符。";return;}
+                bool access=shownTab==5;
+                var current=(Map)tg.Rows[editingRow].Tag;
+                if(!addingMember&&EditorKey(current)!=editKey||(access?current.Text("Version"):teamVersion)!=editVersion){
+                    teamInfo.Text="资料已在另一端更新，请取消后重新核对。";return;
+                }
+                var name=editName.Text.Trim();
+                if(!remove&&!ValidLabel(name)){teamInfo.Text="请输入 1 至 32 个可见字符";return;}
                 var args=new Map{{"Name",name},{"Version",editVersion}};
                 if(access){
-                    if(r==null||!Yes(TV,"CanBind"))return;
-                    if(!remove&&editChoice.SelectedIndex<0){editorHint.Text="请选择要绑定的成员。";return;}
-                    if(remove&&!unbind.Enabled)return;
-                    if(r.Text("Version")!=SelectedTeam.Text("Version")){editorHint.Text="权限已刷新，请重置后再编辑。";return;}
-                    for(int i=0;i<8;i++)if(accessRights[i].Checked){
-                        string id=i<3?"Mask":"Agent";
-                        args[id]=(int)Num(args,id)|rightBits[i];
-                    }
-                    if(!args.ContainsKey("Mask"))args["Mask"]=0;
-                    if(!args.ContainsKey("Agent"))args["Agent"]=0;
-                    args["Pair"]=r.Text("Pair");args["Target"]=r.Text("Target");
+                    if(!Yes(TV,"CanBind"))return;
+                    if(!remove&&editChoice.SelectedIndex<0){teamInfo.Text="请选择绑定成员";return;}
+                    if(remove&&(!unbind.Enabled||MessageBox.Show(this,"解除该设备的团队授权？已有文件将保留。","解除绑定",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK))return;
+                    int mask=0,agent=0;
+                    for(int i=0;i<8;i++)if(accessRights[i].Selected){if(i<3)mask|=rightBits[i];else agent|=rightBits[i];}
+                    args["Mask"]=mask;args["Agent"]=agent;args["Pair"]=r.Text("Pair");args["Target"]=r.Text("Target");
                     args["Member"]=remove?"":memberValues[editChoice.SelectedIndex];
                 }else{
                     if(!Yes(TV,"Center"))return;
-                    if(editVersion!=teamVersion){editorHint.Text="成员资料已刷新，请重置后再编辑。";return;}
-                    args["Id"]=r.Text("Id");args["Role"]=editChoice.Text;args["Enabled"]=editEnabled.Checked;
+                    args["Id"]=r.Text("Id");args["Role"]=roleMember.Text;args["Enabled"]=editEnabled.Checked;
                 }
-                if(SendTeam(access?"绑定":"成员",args)){
-                    addingMember=false;editKey="";accessFocus="";baseline="";
-                    editorHint.Text="已提交，等待同步。";
-                }
+                if(SendTeam(access?"绑定":"成员",args)){accessFocus="";EndRow();}
             }
             static string RightsText(Map r,bool agent){
                 var names=agent?new[]{"查看","提交","下载","读表","更新"}:new[]{"查看","提交","下载"};

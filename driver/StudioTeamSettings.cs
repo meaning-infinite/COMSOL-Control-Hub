@@ -1,0 +1,185 @@
+namespace ComsolCli {
+    using System.Collections.Generic;
+    using System.Linq;
+    using System.Drawing;
+    using System.Windows.Forms;
+    using ComsolCli.Workflows;
+    using Map=System.Collections.Generic.Dictionary<string,object>;
+    public sealed partial class Terminal {
+        sealed partial class Window {
+            readonly TeamButton connectNode=new TeamButton{Text="接入计算端",Symbol="\uE710",Selected=true};
+            readonly TeamButton updateNodes=new TeamButton{Text="更新全部",Symbol="\uE895"};
+            void LayoutTeamActions(){
+                bool show=shownTab==0&&Yes(TV,"Center")&&Yes(TV,"Admin")&&Yes(ui.teamData,"Online")&&ui.activeId=="local";
+                connectNode.Visible=updateNodes.Visible=show;
+                if(!show){
+                    if(shownTab==0&&Yes(TV,"Controller")&&ui.activeId=="local"){
+                        connectNode.Visible=true;connectNode.Text="加入团队";connectNode.Font=bodyFont;
+                        connectNode.SetBounds(teamPane.Width-U(110),U(3),U(110),U(34));
+                        teamHints.SetToolTip(connectNode,"粘贴新的成员邀请，连接团队计算端");
+                    }
+                    return;
+                }
+                connectNode.Text="接入计算端";teamHints.SetToolTip(connectNode,"为新计算端生成一次性邀请");
+                connectNode.Font=updateNodes.Font=bodyFont;
+                connectNode.SetBounds(teamPane.Width-U(236),U(3),U(126),U(34));
+                updateNodes.SetBounds(teamPane.Width-U(109),U(3),U(109),U(34));
+            }
+            void DialogNote(Control body,ref int y,string text){
+                var hint=Caption(text,Slate);hint.Font=metaFont;
+                hint.SetBounds(U(18),y,U(486),U(32));body.Controls.Add(hint);
+                teamHints.SetToolTip(hint,text);y+=U(40);
+            }
+            void RootPicker(Control body,ref int y,List<Action> read,Map values){
+                var path=new TextBox{AccessibleName="团队根目录",BorderStyle=BorderStyle.None,BackColor=Paper,ForeColor=Navy};
+                var label=Caption("团队根目录",Navy);
+                var pick=new TeamButton{Symbol="\uED25",AccessibleName="选择目录",Font=bodyFont};
+                label.SetBounds(U(18),y,U(174),U(31));path.SetBounds(U(228),y+U(5),U(203),U(28));pick.SetBounds(U(442),y-U(2),U(36),U(32));
+                body.Paint+=delegate(object sender,PaintEventArgs e){
+                    var rect=path.Bounds;rect.Inflate(U(8),U(5));
+                    DrawSurface(e.Graphics,Paper,rect.X,rect.Y,rect.Width,rect.Height,U(5),path.Focused?Ocean:Stroke);
+                };
+                path.GotFocus+=delegate{body.Invalidate();};path.LostFocus+=delegate{body.Invalidate();};
+                teamHints.SetToolTip(pick,"浏览根目录");
+                body.Controls.AddRange(new Control[]{label,path,pick});
+                pick.Click+=delegate{
+                    using(var d=new FolderBrowserDialog{Description="选择本计算端专用的空目录",SelectedPath=path.Text}){
+                        if(d.ShowDialog(body)==DialogResult.OK)path.Text=d.SelectedPath;
+                    }
+                };
+                read.Add(()=>values["Root"]=path.Text.Trim());y+=U(45);
+            }
+            void DialogLink(Control body,ref int y,string title,string detail,Form d){
+                var button=new TeamButton{Text=title,Symbol=TeamSymbol(title),Font=bodyFont};
+                button.SetBounds(U(12),y,U(157),U(37));
+                var note=Caption(detail,Slate);note.Font=metaFont;note.SetBounds(U(172),y,U(322),U(37));
+                body.Controls.AddRange(new Control[]{button,note});
+                button.Click+=delegate{d.DialogResult=DialogResult.Cancel;BeginInvoke(new Action(()=>TeamAction(title)));};
+                y+=U(41);
+            }
+            Form TeamSheet(string caption,int height){
+                return new Form{Text=caption,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
+                    AutoScaleMode=AutoScaleMode.None,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,
+                    ShowInTaskbar=false,ClientSize=new Size(U(508),Math.Min(height,Screen.FromControl(this).WorkingArea.Height-U(70)))};
+            }
+            void WorkerGuide(){
+                using(var d=TeamSheet("部署计算端",U(308))){
+                    var body=new TeamCanvas{Dock=DockStyle.Fill,BackColor=Snow};d.Controls.Add(body);
+                    int y=U(16);
+                    foreach(string line in new[]{"1    根据部署指南安装团队调度服务，完成旧版本限制验证。","2    请管理员在「团队概览 → 接入计算端」生成邀请。","3    重启本机 Hub，进入「团队模式 → 接入」。","4    选择独立空目录，填入计算端名称并粘贴邀请。"})
+                        DialogNote(body,ref y,line);
+                    DialogNote(body,ref y,"需要 Windows 管理员权限。打开指南不会修改本机配置。");
+                    var open=Tool("查看部署指南",delegate{
+                        try{System.Diagnostics.Process.Start("notepad.exe","\""+System.IO.Path.Combine(ui.installation,"docs","团队模式.md")+"\"");}
+                        catch{MessageBox.Show(d,"请打开安装目录内的 docs\\团队模式.md");}
+                    },true);
+                    open.SetBounds(U(20),U(235),U(462),U(40));body.Controls.Add(open);
+                    d.ShowDialog(this);
+                }
+            }
+            void TeamPreferences(){
+                if(teamDialog)return;
+                teamDialog=true;
+                try{
+                    var v=TV;string revision=teamVersion;
+                    using(var d=TeamSheet("团队设置",U(446))){
+                        var body=new TeamCanvas{Dock=DockStyle.Fill,BackColor=Snow,AutoScroll=true};
+                        d.Controls.Add(body);
+                        var title=Caption("管理中控",Navy);title.Font=headingFont;title.SetBounds(U(24),U(11),U(175),U(38));
+                        body.Controls.Add(title);
+                        var host=Caption(v.Text("Name"),Slate);host.Font=metaFont;host.TextAlign=ContentAlignment.MiddleRight;
+                        host.SetBounds(U(203),U(15),U(276),U(33));body.Controls.Add(host);
+                        var hours=new TextBox{BorderStyle=BorderStyle.None,TextAlign=HorizontalAlignment.Center,ForeColor=Ocean,BackColor=Paper,MaxLength=3};
+                        int current;hours.Text=Int32.TryParse(v.Text("Hours"),out current)?Math.Max(1,Math.Min(168,current)).ToString():"24";
+                        var share=new TeamToggle{Checked=v.Text("ShareActivity")!="False",AccessibleName="共享作业趋势"};
+                        var start=new TeamToggle{Checked=Yes(v,"AutoStart"),AccessibleName="登录 Windows 时打开 Hub"};
+                        var backup=new TeamButton{Text="导出备份",Selected=true,Font=bodyFont};
+                        var close=new TeamButton{Text="解散团队",Font=bodyFont};
+                        int y=55;
+                        Action<string,string,string,Control> item=delegate(string glyph,string label,string detail,Control action){
+                            int top=y;
+                            var text=Caption(label,Navy);text.Font=bodyFont;text.SetBounds(U(61),U(top+8),U(310),U(24));
+                            var note=Caption(detail,Slate);note.Font=metaFont;note.SetBounds(U(61),U(top+32),U(309),U(23));
+                            action.SetBounds(U(385),U(top+14),U(106),U(32));
+                            if(action==hours){action.SetBounds(U(392),U(top+21),U(80),U(26));hours.AccessibleName=label;}
+                            body.Controls.AddRange(new[]{text,note,action});
+                            body.Paint+=delegate(object s,PaintEventArgs e){
+                                int scroll=body.AutoScrollPosition.Y;
+                                DrawTeamIcon(e.Graphics,glyph,U(25),U(top+20)+scroll,U(19),action==close?Color.Firebrick:Ocean);
+                                using(var p=new Pen(Stroke))e.Graphics.DrawLine(p,U(24),U(top)+scroll,U(482),U(top)+scroll);
+                                if(action==hours)DrawSurface(e.Graphics,Paper,U(383),U(top+13)+scroll,U(98),U(35),U(5),Stroke);
+                            };
+                            y+=64;
+                        };
+                        item("\uE823","离线授权时长（小时）","中控离线后，成员仍可提交和取回作业。",hours);
+                        item("\uE9D2","向成员展示作业趋势","在团队概览显示近七天的完成与失败数量。",share);
+                        item("\uE7E8","登录 Windows 时打开 Hub","仅影响本机，便于中控上线后自动同步。",start);
+                        item("\uE74E","备份管理数据","保存成员、策略和管理记录，不含模型文件。",backup);
+                        item("\uE74D","停止团队协作","停止续期并撤销在线授权，保留已有文件。",close);
+                        backup.Click+=delegate{TeamAction("备份");};
+                        close.Click+=delegate{d.DialogResult=DialogResult.Cancel;BeginInvoke(new Action(()=>EditTeam("解散")));};
+                        var save=Tool("保存设置",delegate{
+                            if(!Int32.TryParse(hours.Text,out current)||current<1||current>168){
+                                hours.Focus();hours.SelectAll();title.Text="请输入 1–168 小时";title.ForeColor=Color.Firebrick;return;
+                            }
+                            d.DialogResult=DialogResult.OK;
+                        },true);
+                        save.SetBounds(U(24),U(y+12),U(458),U(38));body.Controls.Add(save);d.AcceptButton=save;
+                        if(d.ShowDialog(this)==DialogResult.OK)
+                            SendTeam("设置",new Map{{"Version",revision},{"Hours",current},{"ShareActivity",share.Checked},{"AutoStart",start.Checked},{"ChangeStartup",start.Checked!=Yes(v,"AutoStart")}});
+                    }
+                }finally{teamDialog=false;}
+            }
+            void OfferDialog(bool member,Map person){
+                if(teamDialog||!Yes(TV,"Center"))return;
+                string request=Guid.NewGuid().ToString("N"),prior=ui.teamOffer.Split('|')[0];
+                if(prior!=""&&MessageBox.Show(this,"上一份邀请仍在等待使用。撤销它并生成新邀请？","生成邀请",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
+                teamDialog=true;
+                try{
+                    string op=member?"邀请成员":"接入计算端";
+                    using(var d=TeamSheet(op,U(266))){
+                        var title=Caption(member?"邀请 "+person.Text("Name"):"添加一台计算端",Navy);
+                        title.Font=headingFont;title.SetBounds(U(22),U(12),U(460),U(38));
+                        var hint=Caption(member?"把邀请私发给本人。在成员电脑点「团队模式 → 加入团队」。":"在已部署团队服务的计算端点「团队模式 → 接入」，选择根目录。",Slate);
+                        hint.Font=metaFont;hint.SetBounds(U(22),U(53),U(468),U(30));
+                        var label=Caption("中控网卡",Navy);label.SetBounds(U(22),U(96),U(115),U(32));
+                        var ips=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=Paper,AccessibleName="中控网卡"};
+                        ips.Items.AddRange(TV.Rows("Adapters").Select(a=>a.Text("Address")).ToArray());
+                        if(ips.Items.Count>0)ips.SelectedIndex=0;
+                        ips.SetBounds(U(142),U(99),U(342),U(32));
+                        var note=Caption(ips.Items.Count==0?"未找到可用网卡，请检查网络。":"请选择对方可访问的地址。邀请仅限一次使用，3 分钟内有效。",Slate);
+                        note.Font=metaFont;note.SetBounds(U(22),U(144),U(466),U(32));
+                        var make=Tool("生成邀请",delegate{},true);
+                        make.SetBounds(U(22),U(196),U(462),U(40));make.Enabled=ips.Items.Count>0;
+                        d.Controls.AddRange(new Control[]{title,hint,label,ips,note,make});
+                        bool sent=false,copied=false;
+                        using(var timer=new Timer{Interval=250}){
+                            var until=DateTime.UtcNow;
+                            timer.Tick+=delegate{
+                                if(!sent)return;
+                                if(ui.teamOffer.StartsWith(request+"|",StringComparison.Ordinal)){make.Text="复制邀请";make.Enabled=true;note.Text="邀请已生成。仅发送给指定的可信设备。";}
+                                else if(DateTime.UtcNow>until){note.Text=String.IsNullOrEmpty(ui.notice)?"邀请已失效，请重新生成。":ui.notice;make.Text="重新生成";make.Enabled=true;sent=false;ips.Enabled=true;}
+                            };
+                            make.Click+=delegate{
+                                if(!sent){
+                                    sent=SendTeam(op,new Map{{"Request",request},{"Replace",prior},{"Address",ips.Text},{"Id",person.Text("Id")}});
+                                    if(sent){make.Enabled=ips.Enabled=false;until=DateTime.UtcNow.AddSeconds(10);make.Text="正在准备邀请…";timer.Start();}
+                                    return;
+                                }
+                                var current=ui.teamOffer;
+                                if(!current.StartsWith(request+"|",StringComparison.Ordinal))return;
+                                try{
+                                    var data=new DataObject();data.SetText(current.Substring(request.Length+1),TextDataFormat.UnicodeText);
+                                    data.SetData("ExcludeClipboardContentFromMonitorProcessing",false,new System.IO.MemoryStream(new byte[4]));
+                                    Clipboard.SetDataObject(data,true,3,60);copied=true;d.DialogResult=DialogResult.OK;
+                                }catch{note.Text="剪贴板暂时不可用，请重试。";}
+                            };
+                            d.ShowDialog(this);
+                            if(sent&&!copied)SendTeam("取消邀请",new Map{{"Request",request}});
+                        }
+                    }
+                }finally{teamDialog=false;}
+            }
+        }
+    }
+}

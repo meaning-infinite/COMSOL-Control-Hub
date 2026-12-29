@@ -29,7 +29,7 @@ function Wait-Pair([scriptblock]$until) {
         Step-WorkspaceClient $client.Link $client.State $ui @{} $false
         if (& $until) { return }
         if ([datetime]::UtcNow -gt $timeout) {
-            throw "timeout waiting for $until [$($client.Link.Read(-1).Stage), $($server.Link.Read(-1).Stage), $($updates.Message)]"
+            throw "timeout waiting for $until [offer=$($clients.Offer.Link.TeamError) guest=$($guest.Joining.Link.TeamError) replies=$($clients.Offer.Link.TeamReply.Count) workers=$($workers.Devices.Count) incoming=$([bool]$script:IncomingTeamLink) $($client.Link.Read(-1).Stage), $($server.Link.Read(-1).Stage), $($updates.Message)]"
         }
         Start-Sleep -Milliseconds 50
     } while ($true)
@@ -38,6 +38,7 @@ $source=(@('TerminalLink.cs','PairedWorkspace.cs','LinkAccess.cs','LinkRoutes.cs
     [IO.File]::ReadAllText((Join-Path $repo "driver/$_"))
 }) -join [Environment]::NewLine
 $source=$source.Replace('if(!ValidAddress(ip)||port<1024)','if(!IPAddress.IsLoopback(ip)||port<1024)')
+$source=$source.Replace('if(!ValidAddress(ip)||count','if(!IPAddress.IsLoopback(ip)||count')
 $source+=@'
 namespace ComsolCli {
     using System;
@@ -96,7 +97,7 @@ try {
         $Root=$box
         $script:TeamManaged=$true
         [ComsolCli.TerminalLink]::TeamManaged=$true
-        $worker=New-TeamProfile '服务器' '负责人' $server.Link.Workspace
+        $worker=New-TeamProfile '服务器' '负责人' $server.Link.Workspace (Join-Path $box 'TeamData')
         $server.State.Next=[datetime]::MinValue
         Wait-Pair {$client.State.Frame.Team.Me -eq 'center'}
         Assert-Update (!$client.State.Frame.DiskMask -and !$client.State.Frame.AgentMask) 'team link starts without disk or Agent access'
@@ -123,7 +124,54 @@ try {
         Send-TeamAction $client @{Op='处理器组';Group=0;Limit=2;Extra=1;Version=$policy.Version}
         Wait-Pair {$client.State.Frame.Team.Version -gt $policy.Version}
         Assert-Update ($client.State.Frame.Team.Groups[0].Slots -eq 2) 'admin changes remote group capacity'
-        $script:TeamDb.Dispose()
+        $batch=[ComsolCli.TerminalLink]::new($modelsHome)
+        $redeem=[ComsolCli.TerminalLink]::new($modelsHome)
+        $personal=@(foreach ($num in 1..2){[ComsolCli.TerminalLink]::new($modelsHome,(Join-Path $box "guest-$num.pair"),$false)})
+        $workersTest=@(foreach ($num in 1..2){[ComsolCli.TerminalLink]::new($modelsHome,(Join-Path $box "server-$num.pair"),$false)})
+        try {
+            $batch.OfferTeam('127.0.0.1',2)
+            Wait-Pair {$batch.TeamCode}
+            $redeem.JoinTeam($batch.TeamCode,[ComsolCli.TerminalLink[]]$personal)
+            Wait-Pair {$batch.TeamReply.Count -eq 2}
+            foreach ($num in 0,1){$workersTest[$num].AcceptNode($batch.TeamReply[$num])}
+            Wait-Pair {$workersTest[0].Online -and $workersTest[1].Online -and $personal[0].Online -and $personal[1].Online}
+            Assert-Update ($personal[0].Workspace -cne $personal[1].Workspace -and !$batch.TeamCode -and !$batch.Paired) 'two independent direct compute connections from one consumed invitation'
+        } finally {
+            foreach($item in @($batch,$redeem)+$workersTest+$personal){$item.Dispose();$item.WaitForClose()}
+        }
+        $center=[pscustomobject]@{Id=$id;Revision=5;Members=$policy.Members}
+        $guest=New-DeviceHub $modelsHome ([IO.Directory]::CreateDirectory((Join-Path $box 'guest')).FullName)
+        $guestUi=[ComsolCli.Terminal]::new($current,$groups)
+        $priorCount=$workers.Devices.Count
+        Start-TeamOffer $clients $center @{Op='邀请成员';Version=5;Address='127.0.0.1';Id=$member}
+        Wait-Pair {$clients.Offer.Link.TeamCode}
+        $ticket=$clients.Offer.Link.TeamCode
+        Assert-Update ([ComsolCli.TerminalLink]::TeamSize($ticket) -eq 1) 'one ticket per authorized online worker'
+        Start-TeamJoin $guest @{Code=$ticket}
+        $guestNode=$guest.Joining.Nodes[0]
+        Wait-Pair {
+            Step-TeamLinks $clients $ui $center
+            Step-TeamLinks $workers $computeUi (Read-Team)
+            $workers.Devices.Count -gt $priorCount
+        }
+        $inbound=$workers.Devices.Values | Where-Object Enroll | Select-Object -First 1
+        Wait-Pair {
+            Step-TeamLinks $workers $computeUi (Read-Team)
+            $inbound.Link.Paired -and !$inbound.Enroll
+        }
+        $joined=Get-TeamActor (Read-Team) $inbound.Link.Workspace
+        Assert-Update ($guestNode.Link.Paired -and $joined.Id -ceq $member -and $joined.Mask -eq 7 -and !$joined.Agent -and !$inbound.Link.DiskMask) 'member auto-connected with job-only grant'
+        Assert-Update (!$clients.Offer -and !$guest.Joining.Link.Paired) 'ticket cannot create a persistent management pairing'
+        $client.Link.GrantForUpdate($true);$server.Link.GrantForUpdate($true)
+        $server.State.Next=[datetime]::MinValue
+        Wait-Pair {($client.State.Frame.AgentMask -band 16) -ne 0}
+        Request-TeamUpdates $clients $center $ui
+        Wait-Pair {$updates.Request -and !$client.State.BatchUpdate}
+        Assert-Update ($updates.Request.Link -eq $server.Link -and $updates.Request.Stage -eq 'queued') 'management center requests authorized update through existing updater'
+        $updates.Request=$null
+        Send-TeamAction $client @{Op='解散';Id=$id}
+        Wait-Pair {(Read-Team).Dissolved -and $client.State.ClosedTeam -ceq $id}
+        Assert-Update (!(Get-TeamActor (Read-Team) $inbound.Link.Workspace) -and [IO.Directory]::Exists($worker.Root)) 'disband revokes access and preserves storage'
         return
     }
     Sync-HubDisplay $clients $ui
@@ -210,8 +258,10 @@ try {
     Assert-Update ($client.Id -in $paused.Paused -and $retained.Link.Read(-1).Stage -eq 'saved' -and
         !$retained.Link.Read(-1).Active) 'explicit disconnect stays paused across an update'
 } finally {
+    if ($script:TeamDb){$script:TeamDb.Dispose()}
     if ($updates.Worker) { $updates.Worker.Stop(); $updates.Worker.Dispose() }
     if ($updates) { Release-TerminalInstall $updates }
+    if ($guest) {Close-DeviceHub $guest;$guestUi.Dispose()}
     if ($clients) { Close-DeviceHub $clients }
     if ($workers) { Close-DeviceHub $workers }
     if ($ui) { $ui.Dispose() }

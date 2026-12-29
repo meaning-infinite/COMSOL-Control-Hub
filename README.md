@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.0.3" src="https://img.shields.io/badge/version-v5.0.3-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.1.0" src="https://img.shields.io/badge/version-v5.1.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -20,7 +20,7 @@
 
 ## 团队模式
 
-管理员在「设备管理 → 团队模式」创建课题组，配对计算端后集中管理成员。每台计算端独立排队，成员可以查看进度、加急和取回结果。个人模式仍可单独使用。
+管理员在「团队模式」创建团队后，本机成为管理中控。点「接入计算端」生成邀请，每台计算端先选择自己的根目录。再从「成员与用量」邀请成员，成员在「加入团队」粘贴一次邀请即可直连在线计算端。
 
 计算端接入前须验证专用账户、调度服务及旧版限制。请先阅读[团队模式部署与使用](docs/团队模式.md)。
 

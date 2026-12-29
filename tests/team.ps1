@@ -46,6 +46,11 @@ try {
     Assert-Team ([ComsolCli.DofReader]::Read($log) -eq '776,724') 'Chinese DOF'
     [IO.File]::AppendAllText($log,"Number of degrees of freedom solved for: 123456 (plus 3 internal DOFs)."+[Environment]::NewLine)
     Assert-Team ([ComsolCli.DofReader]::Read($log) -like '123,456*3 内部') 'English DOF'
+    foreach ($invalid in @('', 'relative', $StateDir, $Root)) {
+        $failed=$false
+        try {Initialize-TeamRoot $invalid}catch{$failed=$true}
+        Assert-Team $failed 'reject missing, relative, state and non-empty roots'
+    }
     $c=New-TeamProfile '光子学课题组' '张三'
     $actor=Get-TeamActor $c ''
     $old=Read-Team
@@ -76,7 +81,9 @@ try {
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='设置';Name='旧名称';Notify=$true;Hours=24;Version=$c.Revision})
     Assert-Team ((Read-Team).Name -eq '光学组') 'settings never rename a team'
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='改名';Name=$priorName;Version=$c.Revision})
+    Assert-Team (!$c.Root) 'management host has no implicit worker directory'
     $c.CenterPair='f'*32;$c.Authority=$c.Id
+    $c.Root=Initialize-TeamRoot (Join-Path $Root 'TeamData');$c.RootSelected=$true
     $script:TeamPairs=@(@{Id='a'*32})
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='绑定';Pair='a'*32;Member=$c.Members[1].Id;Name='Lab · 01';Version=$c.Revision;Mask=7;Agent=0})
     $rejected=$false
@@ -131,7 +138,7 @@ try {
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.0.2',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.1.0',[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
         $v.Host='计算服务器 A';$v.Storage=@(@{Name='D:\';Total=2TB;Used=1.4TB;Info='剩余 614.4 GB'},@{Name='张三';Total=1.4TB;Used=840GB;Info='输入 12 GB · 解 820 GB · 结果 8 GB'})
@@ -139,10 +146,11 @@ try {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
             })
-            @{Id="target$i";Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+            @{Id="target$i";Version="v5.1.0";Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})
+        $center.Adapters=@(@{Address='192.0.2.1'})
         $center.Stats=$v.Stats;$center.CanBind=$true
         $v.Today=10
         $teamData=@{Title=$v.Name;View=$v;Device='local';Online=$true;Devices=$devices}
@@ -187,11 +195,19 @@ try {
                     Assert-Team ($sent.Op -eq '成员' -and $sent.Name -eq '测试成员' -and !$sent.Id) 'create command'
                     (Get-BoardControl 'editReset').PerformClick()
                 }
+                if ($i -in 6,7) {
+                    $grid=Get-BoardControl 'tg'
+                    $grid.CurrentCell=$grid.Rows[$(if($i -eq 6){1}else{0})].Cells[0]
+                    $beginRow=$type.GetMethod('BeginRow',[Reflection.BindingFlags]'Instance,NonPublic')
+                    $beginRow.Invoke($form,@($false))
+                    $editor=Get-BoardControl 'teamEditor'
+                    Assert-Team ($editor.Visible -and $editor.Parent -eq $grid -and $editor.Top -eq $grid.GetRowDisplayRectangle($grid.CurrentCell.RowIndex,$false).Top) 'inline editor follows selected row'
+                }
                 if ($i -eq 7) {
                     (Get-BoardControl 'editSave').PerformClick()
                     $sent=$ui.TakeTeam()|ConvertFrom-Json
                     Assert-Team ($sent.Op -eq '绑定' -and $sent.Target -eq 'target1' -and $sent.Mask -eq 7 -and $sent.Agent -eq 5 -and $sent.Version -eq 9) 'exact grant roundtrip'
-                    (Get-BoardControl 'editReset').PerformClick()
+                    $beginRow.Invoke($form,@($false))
                     (Get-BoardControl 'editName').Text='正在编辑'
                     $center.Access[0].Version=10
                     $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))
@@ -199,6 +215,7 @@ try {
                     (Get-BoardControl 'editSave').PerformClick()
                     Assert-Team ((Get-BoardControl 'editName').Text -eq '正在编辑' -and !$ui.TakeTeam()) 'preserve edits but refuse stale permission update'
                     (Get-BoardControl 'editReset').PerformClick()
+                    $beginRow.Invoke($form,@($false))
                 }
             }
             $ui.Notify('');$form.Render();[Windows.Forms.Application]::DoEvents()
@@ -254,6 +271,27 @@ try {
                 } else {$gear.PerformClick()}
                 Assert-Team (!$capture.Enabled -and !$script:ToggleError) 'settings opened and switches repainted'
                 $capture.Dispose()
+            }
+            if ($i -in 5,9) {
+                $cases=if ($i -eq 5){'接入计算端','解散'}else{'创建','接入','加入团队'}
+                foreach ($op in $cases) {
+                    $capture=[Windows.Forms.Timer]::new();$capture.Interval=150
+                    $capture.add_Tick({
+                        $dialog=$form.OwnedForms | Where-Object Visible | Select-Object -First 1
+                        if (!$dialog){return}
+                        $capture.Stop()
+                        try {
+                            $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
+                            $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
+                            $shot.Save((Join-Path $Gallery "team-$Dpi-$op.png"),[Drawing.Imaging.ImageFormat]::Png)
+                            $shot.Dispose()
+                        } finally {$dialog.DialogResult='Cancel'}
+                    })
+                    $capture.Start()
+                    $type.GetMethod('TeamAction',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($op))
+                    Assert-Team (!$capture.Enabled -and !$ui.TakeTeam()) "cancel $op without side effects"
+                    $capture.Dispose()
+                }
             }
         }
         $form.Dispose();$ui.Dispose()

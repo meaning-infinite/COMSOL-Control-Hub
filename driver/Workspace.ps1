@@ -318,11 +318,16 @@ function Invoke-WorkspaceRequest($q,$state,$ui,$controllers,$localModel=$null) {
 function Step-WorkspaceServer($link,$state,$session,$ui,$controllers,$name='',$updater=$null) {
     if ($link.Workspace -notmatch '^[a-f0-9]{32}$') {return}
     $state.Name=if ($name) {$name} else {$link.Workspace.Substring(0,8)}
-    if ($state.Key -ne $link.Workspace) {
+    if ($script:TeamManaged) {
+        $profileTeam=Read-Team
+        if (!$profileTeam) {$link.TeamGrant(0,0,'');return}
+        if ($profileTeam.RootSelected) {$link.ManagedRoot=$profileTeam.Root}
+    }
+    if ($state.Key -ne $link.Workspace -or $state.Root -ne $link.PairRoot) {
         Close-WorkspaceState $state
         $state.Key=$link.Workspace
         $state.Monitor=$session
-        $state.Root=Join-Path $session.Folder ('workspaces\'+$state.Key)
+        $state.Root=$link.PairRoot
         foreach ($name in 'models','output') { [void][IO.Directory]::CreateDirectory((Join-Path $state.Root $name)) }
         foreach ($name in 'models','output') {if (![ComsolCli.TerminalLink]::Inside($state.Root,(Join-Path $state.Root $name))) {throw 'directory'}}
         $state.ModelRoot=$link.ModelRoot
@@ -334,7 +339,9 @@ function Step-WorkspaceServer($link,$state,$session,$ui,$controllers,$name='',$u
     if ($script:TeamManaged) {
         $state.Team=Read-Team
         $state.Actor=Get-TeamActor $state.Team $state.Key
-        $link.TeamGrant([int]$state.Actor.Mask,[int]$state.Actor.Agent,[string]$state.Actor.Id)
+        $mask=[int]$state.Actor.Mask
+        if (!$state.Team.RootSelected) {$mask=$mask -band 1}
+        $link.TeamGrant($mask,[int]$state.Actor.Agent,[string]$state.Actor.Id)
         if ($state.TeamRevision -ne $state.Team.Revision) {
             $state.Next=[datetime]::MinValue;$state.TeamRevision=$state.Team.Revision
         }
@@ -582,6 +589,13 @@ function Step-WorkspaceClient($link,$state,$ui,$catalog,[bool]$active=$true) {
     if($done){
         if ($done.Action -eq 10) {
             if (!$done.Accepted){ $ui.Notify('团队操作未生效，请检查权限及最新队列') }
+            elseif ($done.RemotePath) {
+                $action=ConvertFrom-Json -InputObject $done.RemotePath
+                if ($action.Op -eq '解散') {$state.ClosedTeam=$action.Id}
+            }
+        } elseif ($done.Action -eq 6 -and [object]::ReferenceEquals($state.BatchUpdate,$done)) {
+            $state.BatchUpdate=$null
+            $ui.Notify("$($state.Name) · $($done.Result)")
         } elseif ($done.Agent) {
             $state.AgentDone=$done
         } elseif($done.Accepted -and $done.Action -in 1,2){

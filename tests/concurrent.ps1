@@ -132,7 +132,7 @@ $QueueFile=Join-Path $StateDir 'team-queue.json'
 function Get-Service { [pscustomobject]@{Status='Running'} }
 Initialize-CpuGroups
 if (!(Read-Team)) {
-    $c=New-TeamProfile '模拟团队' '管理员' ('f'*32)
+    $c=New-TeamProfile '模拟团队' '管理员' ('f'*32) (Join-Path $Root 'TeamData')
     $c.Authority=$c.Id;$c.Licenses=1
     Save-Team $c '模拟接入'
 }

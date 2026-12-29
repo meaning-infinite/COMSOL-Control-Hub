@@ -313,6 +313,7 @@ namespace ComsolCli
                 SelectSection(4);
                 changes.ResetView();
             }
+            public void OpenUpdates(){SelectSection(2);check.Focus();}
             public void OpenKeys() { SelectSection(3); }
             public void OpenIntro() { SelectSection(0); }
             public void OpenFolders() { SelectSection(1); }

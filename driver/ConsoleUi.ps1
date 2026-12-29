@@ -13,7 +13,7 @@ function Get-RecipeDirectoryStamp {
 
 function Get-TerminalCatalog([string]$folder) {
     $archive = Join-Path $folder 'archive'
-    if ([IO.Directory]::Exists($folder)) {
+    if (!$script:TeamManaged -and [IO.Directory]::Exists($folder)) {
         try { [void][IO.Directory]::CreateDirectory($archive) }
         catch { Write-Verbose $_.Exception.Message }
     }

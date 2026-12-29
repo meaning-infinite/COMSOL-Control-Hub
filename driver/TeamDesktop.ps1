@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+. (Join-Path $PSScriptRoot 'TeamJoin.ps1')
 function Get-TeamDiskRows($c) {
     if (!$script:DiskScan -or ($script:DiskScan.Done -and [datetime]::UtcNow -gt $script:ScanAt)) {
         $roots=[ordered]@{}
@@ -113,6 +114,9 @@ function Step-TeamDesktop($hub,$ui) {
         $script:NextTeam=$now.AddSeconds(2)
         $script:LastTeamId=$ui.ActiveDeviceId
         $c=Read-Team
+        Step-TeamLinks $hub $ui $c
+        Step-TeamClosing $hub $ui $c
+        $c=Read-Team
         $actor=Get-TeamActor $c ''
         $local=$hub.Devices['local'].State
         $device=$hub.Devices[$ui.ActiveDeviceId]
@@ -127,15 +131,60 @@ function Step-TeamDesktop($hub,$ui) {
             $cmd=$json | ConvertFrom-Json
             if ($cmd.Device -cne $ui.ActiveDeviceId) {throw '目标设备已变化，请重新操作'}
             $remote=$cmd.Device -ne 'local'
+            if ($remote -and $cmd.Op -in '接入计算端','邀请成员','更新全部','加入团队','取消邀请','解散','设置根目录','退出团队') {throw '请切换到本机'}
+            if ($c.Closing) {throw '正在解散团队，等待计算端确认'}
             switch ($cmd.Op) {
+                {$_ -in '邀请成员','接入计算端'} {Start-TeamOffer $hub $c $cmd;break}
+                '取消邀请' {
+                    if ($hub.Offer -and $cmd.Request -ceq $hub.Offer.Request -and !$hub.Offer.Link.Paired) {$hub.Offer.Link.Dispose();$hub.Offer=$null}
+                }
+                '加入团队' {
+                    if ($script:TeamManaged -or $c) {throw '请在成员的控制端使用加入团队'}
+                    Start-TeamJoin $hub $cmd
+                }
+                '更新全部' {Request-TeamUpdates $hub $c $ui}
+                '解散' {
+                    if (!$c -or $c.CenterPair -or $c.Revision -ne $cmd.Version -or $cmd.Name -cne $c.Name) {throw '请核对团队名称及版本'}
+                    $workers=@(Get-CenterWorkers $hub $c)
+                    foreach ($w in $workers) {
+                        $frame=$w.State.Frame.Team
+                        if (!$frame.TeamJoin -or $frame.Running -or $frame.Pending) {throw '请先升级在线计算端并排空作业'}
+                    }
+                    if ($workers.Count) {
+                        $c | Add-Member -NotePropertyName Closing -NotePropertyValue @($workers.Id) -Force
+                        Save-Team $c '开始解散团队，停止续期'
+                    }else{Remove-TeamCenter $c;$c=$null;$ui.Notify('团队已解散，离线授权到期后失效')}
+                }
+                '退出团队' {
+                    if (!$c.CenterPair -or $c.Revision -ne $cmd.Version -or (!$c.Dissolved -and (!$c.Expires -or [datetimeoffset]::Parse($c.Expires) -gt [datetimeoffset]::UtcNow))) {throw '请先解散团队或等待授权过期'}
+                    if (@(Get-Queue | Where-Object status -In 'running','pending','disconnected').Count) {throw '请先排空作业'}
+                    Remove-TeamCenter $c;$c=$null
+                }
+                '设置根目录' {
+                    if (!$c.CenterPair -or $c.RootSelected -or $c.Revision -ne $cmd.Version) {throw '仅用于旧版计算端首次选择目录'}
+                    $c.Root=Initialize-TeamRoot $cmd.Root
+                    $c | Add-Member -NotePropertyName RootSelected -NotePropertyValue $true -Force
+                    Save-Team $c '选择团队根目录，原作业路径保留'
+                    $script:DiskScan=$null
+                }
                 '创建' {
                     if ($script:TeamManaged -or $remote) {throw '请在管理员电脑上创建团队'}
                     $c=New-TeamProfile $cmd.Name $cmd.Owner
                 }
                 '接入' {
-                    if ($remote -or $cmd.Pair -notin @($script:TeamPairs.Id)) {throw '请选择已配对的管理员电脑'}
-                    if (!$script:TeamManaged) {throw '请先按团队指南安装并验证机器级调度服务'}
-                    $c=New-TeamProfile $cmd.Name '本机负责人' $cmd.Pair
+                    if ($remote -or !$script:TeamManaged -or $c) {throw '请先按团队指南安装并验证机器级调度服务'}
+                    $label=[ComsolCli.TeamStore]::Label($cmd.Name)
+                    if ($cmd.Code) {
+                        $dest=Initialize-TeamRoot $cmd.Root
+                        $d=New-TeamPeer $hub
+                        $d.Link.AcceptNode($cmd.Code)
+                        $d.Enroll=@{Name=$label;Root=$dest;Until=$now.AddMinutes(3)}
+                        $ui.Notify('已发起计算端配对，等待中控认证')
+                    } else {
+                        if ($cmd.Pair -notin @($script:TeamPairs.Id)) {throw '请粘贴计算端邀请或选择已配对的管理中控'}
+                        $c=New-TeamProfile $label '本机负责人' $cmd.Pair $cmd.Root
+                        $c.Host=$label;Save-Team $c '已选择计算端根目录'
+                    }
                 }
                 '更换中心' {
                     if ($remote -or !$script:TeamManaged -or !$c.CenterPair -or !$c.Authority -or
@@ -152,8 +201,11 @@ function Step-TeamDesktop($hub,$ui) {
                     if ($remote -or !$c) {throw '请在本机备份'}
                     $script:TeamDb.Backup($cmd.Path)
                 }
-                '启动' {
-                    if ($remote -or !$c) {throw '仅限本机'}
+                '设置' {
+                    if ($remote) {Send-TeamAction $device $cmd;break}
+                    Invoke-TeamAction $c $actor $cmd $local
+                    if (!$cmd.ChangeStartup -or $c.CenterPair) {break}
+                    $cmd | Add-Member -NotePropertyName Enabled -NotePropertyValue ([bool]$cmd.AutoStart) -Force
                     $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
                     if ($cmd.Enabled){Set-ItemProperty -LiteralPath $key -Name ComsolHubTeam -Value ('"'+(Join-Path $ScriptDir 'ComsolHub.exe')+'"')}
                     else {Remove-ItemProperty -LiteralPath $key -Name ComsolHubTeam -ErrorAction SilentlyContinue}
@@ -224,20 +276,20 @@ function Step-TeamDesktop($hub,$ui) {
                 }
                 $frame=$entry.TeamCache
             }
-            if (!$frame){continue}
+            if (!$frame -or $frame.Dissolved -or (!$c -and $frame.Me -ceq 'center')){continue}
             if ($device.Id -eq $entry.Id -and !$scope) {$scope=$frame.TeamId}
-            if ($c -and !$c.CenterPair -and $entry.Link.Online -and $frame.Me -eq 'center' -and
-                (!$frame.TeamId -or $frame.TeamId -ceq $c.Id) -and ($entry.SentRev -ne $c.Revision -or $now -gt $entry.TeamRenew)){
+            if ($c -and !$c.Closing -and !$c.CenterPair -and $entry.Link.Online -and $frame.Me -eq 'center' -and
+                (!$frame.Renew -or $frame.Renew -ceq $c.Id) -and (!$frame.TeamId -or $frame.TeamId -ceq $c.Id) -and ($entry.SentRev -ne $c.Revision -or $now -gt $entry.TeamRenew -or $frame.Bound -eq $false)){
                 try {
                     Send-TeamAction $entry @{Op='同步';Id=$c.Id;Name=$c.Name;Members=$c.Members;Hours=$c.Hours;ShareActivity=($c.ShareActivity -ne $false)}
                     $entry.TeamRenew=$now.AddMinutes(5);$entry.SentRev=$c.Revision
                 } catch {$entry.TeamRenew=$now}
             }
             if (!$frame.TeamId -or ($scope -and $frame.TeamId -cne $scope) -or $frame.Center) {continue}
-            @{Id=$entry.Id;Name=$frame.Host;Running=$frame.Running;Pending=$frame.Pending;Online=$entry.Link.Online
+            @{Id=$entry.Id;Name=$frame.Host;Version=$entry.Link.PeerVersion;Update=$entry.State.Frame.UpdateStatus;Running=$frame.Running;Pending=$frame.Pending;Online=$entry.Link.Online
               Team=$frame.Name;Groups=$frame.Groups;ShareActivity=($frame.Admin -or $frame.ShareActivity -ne $false);Activity=$frame.Activity;Today=$frame.Today;Maintenance=$frame.Maintenance}
         })
-        if ($c.CenterPair) {Get-TeamDiskRows $c}
+        if ($c.CenterPair -and $c.RootSelected) {Get-TeamDiskRows $c}
         if ($ui.ActiveDeviceId -eq 'local') {
             if ($c) {
                 $v=Get-TeamSnapshot $c $actor $local.Page $local.Filter
@@ -246,7 +298,7 @@ function Step-TeamDesktop($hub,$ui) {
                 $devices+=@(@{Id='local';Name=$v.Host;Running=$v.Running;Pending=$v.Pending;Online=$true;Groups=$v.Groups
                     Team=$v.Name;Activity=$v.Activity;Today=$v.Today;Maintenance=$v.Maintenance})
             }
-            if (!$c -and $devices.Count) {
+            if (!$c -and !$script:TeamManaged -and $devices.Count) {
                 $v.Name=if (@($devices.Team | Sort-Object -Unique).Count -eq 1) {$devices[0].Team} else {'我的团队'}
                 $v.Role='控制端';$v.Controller=$true
             }
@@ -288,6 +340,12 @@ function Step-TeamDesktop($hub,$ui) {
                 $used=($drives | Measure-Object Used -Sum).Sum
                 $v.Storage=@(@{Name='全部磁盘';Kind='汇总';Used=$used;Total=$sum;Info=('共 {0} 卷  ·  总计 {1:N1} GB  ·  剩余 {2:N1} GB' -f $drives.Count,($sum/1GB),(($sum-$used)/1GB))})+@($v.Storage)
             }
+            if ($c) {
+                $v.AutoStart=[bool](Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name ComsolHubTeam -ErrorAction SilentlyContinue).ComsolHubTeam
+                $v.Closing=[bool]$c.Closing
+                $v.CanLeave=$c.CenterPair -and ($c.Dissolved -or ($c.Expires -and [datetimeoffset]::Parse($c.Expires) -le [datetimeoffset]::UtcNow))
+            }
+            if ($v.Center) {$v.Adapters=@(foreach($addr in [ComsolCli.TerminalLink]::TeamAddresses()) {@{Address=$addr}})}
             $v.Migration=$script:MigrationPhase;$v.Note=$note
         }else{
             $v=$device.State.Frame.Team
@@ -306,6 +364,10 @@ function Step-TeamDesktop($hub,$ui) {
             $device.TeamActive=$running
         }
         $payload=@{View=$v;Devices=$devices;LocalMembers=@($c.Members);Title=$c.Name;Device=$ui.ActiveDeviceId;Online=($ui.ActiveDeviceId -eq 'local' -or $device.Link.Online)}
+        if ($ui.PSObject.Methods['SetTeamOffer']) {
+            $code=[string]$hub.Offer.Link.TeamCode
+            $ui.SetTeamOffer($(if($code){$hub.Offer.Request+'|'+$code}else{''}))
+        }
         $ui.SetTeam(($payload | ConvertTo-Json -Compress -Depth 10))
     } catch {
         $script:NextTeam=[datetime]::UtcNow.AddSeconds(3)

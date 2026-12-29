@@ -124,6 +124,85 @@ namespace ComsolCli {
                 }finally{Array.Clear(pfx,0,pfx.Length);Array.Clear(secret,0,secret.Length);}
             });
         }
+        // A team ticket authenticates a one-time exchange only. Neither participant
+        // saves a pairing with the other or exposes its desktop to the other.
+        const string TeamPrefix="HUB5.";
+        int ticketCount;
+        volatile string[] replies;
+        TerminalLink[] memberLinks;
+        public string[] TeamReply {get{return replies;}}
+        public string TeamCode {
+            get {lock(gate) return stage!="invite"||invitation==""?"":ticketCount==0?"NODE5."+invitation:TeamPrefix+ticketCount+"."+invitation;}
+        }
+        public bool TeamError {get{lock(gate)return stopped||stage=="error";}}
+        public static string[] TeamAddresses(){
+            var list=new System.Collections.Generic.List<string>();
+            foreach(var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()){
+                if(nic.OperationalStatus!=System.Net.NetworkInformation.OperationalStatus.Up)continue;
+                foreach(var item in nic.GetIPProperties().UnicastAddresses)
+                    if(ValidAddress(item.Address)&&!list.Contains(item.Address.ToString()))list.Add(item.Address.ToString());
+            }
+            return list.ToArray();
+        }
+        static byte[] Ticket(string code){
+            if(code==null||code.Length!=Signature.Length+96||!code.StartsWith(Signature,StringComparison.Ordinal))throw new InvalidDataException("邀请格式错误");
+            var bytes=Convert.FromBase64String(code.Substring(Signature.Length));
+            if(bytes.Length!=70)throw new InvalidDataException("邀请无效");
+            return bytes;
+        }
+        public static int TeamSize(string code){
+            if(code==null||code.Length>128||!code.StartsWith(TeamPrefix,StringComparison.Ordinal))throw new InvalidDataException("请粘贴中控生成的成员邀请");
+            string[] parts=code.Split(new[]{'.'},3);
+            int n;
+            if(parts.Length!=3||!int.TryParse(parts[1],out n)||n<1||n>64)throw new InvalidDataException("邀请无效");
+            Ticket(parts[2]);return n;
+        }
+        public void OfferTeam(string address,int count){
+            IPAddress ip=IPAddress.Parse(address);
+            if(!ValidAddress(ip)||count<0||count>64||paired||thread!=null)throw new InvalidDataException("请选择可连接的网卡");
+            ticketCount=count;personal=true;pairingOnly=true;
+            Start(delegate{Host(ip);});
+        }
+        public void AcceptNode(string code){
+            if(!TeamManaged||paired||thread!=null||!code.StartsWith("NODE5."+Signature,StringComparison.Ordinal))throw new InvalidDataException("请粘贴中控的计算端邀请");
+            Ticket(code.Substring(6));pairingOnly=true;pendingInvite=code.Substring(6);StartPair();
+        }
+        public void JoinTeam(string code,TerminalLink[] links){
+            ticketCount=TeamSize(code);
+            if(links.Length!=ticketCount||paired||thread!=null)throw new InvalidDataException();
+            memberLinks=links;
+            foreach(var link in links){link.personal=true;link.pairingOnly=true;}
+            Start(delegate{Join(code.Split(new[]{'.'},3)[2]);});
+        }
+        void ReceiveInvites(SslStream stream){
+            stream.ReadTimeout=60000;
+            stream.WriteByte(0x54);stream.WriteByte((byte)ticketCount);
+            var r=new BinaryReader(stream);
+            var remote=((IPEndPoint)peer.Client.RemoteEndPoint).Address;
+            var batch=new string[ticketCount];
+            for(int i=0;i<batch.Length;i++){
+                var raw=ReadBytes(r,70);
+                var host=new IPAddress(new byte[]{raw[0],raw[1],raw[2],raw[3]});
+                if(!remote.Equals(host)||BitConverter.ToUInt16(raw,4)<1024)throw new InvalidDataException();
+                batch[i]="NODE5."+Signature+Convert.ToBase64String(raw);
+            }
+            stream.WriteByte(1);replies=batch;
+        }
+        void SendInvites(SslStream stream){
+            if(stream.ReadByte()!=0x54||stream.ReadByte()!=ticketCount)throw new AuthenticationException();
+            IPAddress ip=((IPEndPoint)peer.Client.LocalEndPoint).Address;
+            DateTime limit=DateTime.UtcNow.AddSeconds(55);
+            foreach(var link in memberLinks){
+                if(stopped||DateTime.UtcNow>limit)throw new TimeoutException();
+                link.Start(delegate{link.Host(ip);});
+                while(!link.TeamError&&link.TeamCode==""&&!stopped&&DateTime.UtcNow<limit)Thread.Sleep(40);
+                if(link.TeamCode=="")throw new TimeoutException();
+                var data=Ticket(link.TeamCode.Substring(6));
+                stream.Write(data,0,data.Length);
+            }
+            if(stream.ReadByte()!=1)throw new AuthenticationException();
+            replies=new string[0];
+        }
         void Host(IPAddress ip){
             using(RSA key=RSA.Create()){
                 key.KeySize=2048;
@@ -170,6 +249,7 @@ namespace ComsolCli {
                         }catch(IOException){continue;}catch(AuthenticationException){continue;}
                         failures=0;
                         invitation="";
+                        if(ticketCount>0){ReceiveInvites(tls);return;}
                         if(!known){
                             secret=RandomBytes(32);
                             tls.WriteByte(1);tls.Write(secret,0,secret.Length);
@@ -209,6 +289,7 @@ namespace ComsolCli {
                         })){
                             tls.AuthenticateAsClient("ctui.invalid",null,SslProtocols.Tls12,false);
                             tls.Write(secret,0,secret.Length);
+                            if(memberLinks!=null){SendInvites(tls);return;}
                             if(new BinaryReader(tls).ReadByte()!=1)throw new AuthenticationException();
                             byte[] next=ReadBytes(new BinaryReader(tls),32);
                             if(!known){

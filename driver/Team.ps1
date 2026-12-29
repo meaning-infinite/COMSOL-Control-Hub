@@ -25,18 +25,30 @@ function Save-Team($config,[string]$action) {
     $config.Revision++
     $script:TeamDb.Write('config',$raw,($config | ConvertTo-Json -Compress -Depth 12),$action)
 }
-function New-TeamProfile([string]$name,[string]$owner,[string]$centerPair='') {
+function Initialize-TeamRoot([string]$path) {
+    if (!$path -or $path -notmatch '^[A-Za-z]:\\[^\\]' -or $path -match '[*?"<>|]') {throw '请先为本计算端选择本地空文件夹'}
+    $dest=[IO.Path]::GetFullPath($path).TrimEnd('\')
+    foreach ($protected in $ScriptDir,$StateDir) {
+        if ($protected) {[ComsolCli.TeamStorage]::Separate($protected,$dest)}
+    }
+    if ([IO.Directory]::Exists($dest) -and [IO.Directory]::GetFileSystemEntries($dest).Length) {throw '团队根目录必须为空，原有文件保留'}
+    [ComsolCli.TeamStorage]::Ensure($dest)
+    $probe=[IO.File]::Create((Join-Path $dest ('TEMP_'+[guid]::NewGuid().ToString('N'))),4096,[IO.FileOptions]::DeleteOnClose)
+    $probe.Dispose()
+    $dest
+}
+function New-TeamProfile([string]$name,[string]$owner,[string]$centerPair='',[string]$storage='') {
     Initialize-TeamRuntime
     if (Read-Team) { throw '此账户已配置团队' }
     $id=[guid]::NewGuid().ToString('N')
     $local=[guid]::NewGuid().ToString('N')
     $member=[pscustomobject]@{Id=$local;Name=[ComsolCli.TeamStore]::Label($owner);Role='管理员';Enabled=$true}
     if (!$centerPair -and $member.Name -in '团队共享','管理中心','本机负责人') {throw '此名称已用于系统目录或角色'}
-    if ($centerPair) {$member.Role='负责人'}
+    if ($centerPair) {$member.Role='负责人';$storage=Initialize-TeamRoot $storage}
     $c=[pscustomobject]@{
         Id=$id; Name=[ComsolCli.TeamStore]::Label($name);Local=$local;Host=[Environment]::MachineName
         CenterPair=$centerPair; Revision=0;Members=@($member);Bindings=@();PairOwners=@();Roots=@();GroupPolicy=@();Quotas=@()
-        Root=[IO.Path]::Combine($Root,'Teams',$id.Substring(0,12));Expires='';Authority='';Hours=24
+        Root=$storage;RootSelected=[bool]$centerPair;Expires='';Authority='';Hours=24
         Maintenance=$false;Licenses=0;MinMemoryMB=0;MinDiskMB=1024;Approval=$false
         AllowRush=$true;RushLimit=1;Burst=2;Protect=12;Visibility=0;Notify=$true
     }
@@ -45,10 +57,14 @@ function New-TeamProfile([string]$name,[string]$owner,[string]$centerPair='') {
 }
 function Get-TeamActor($c,[string]$pair) {
     if (!$c) {return}
+    if ($c.Dissolved -and $pair) {
+        if ($pair -ceq $c.CenterPair) {return [pscustomobject]@{Id='center';Name='管理中控';Role='已解散';Mask=1;Agent=0}}
+        return
+    }
     if (!$pair) { $id=$c.Local }
     elseif ($pair -ceq $c.CenterPair) {
-        if (!$c.Expires) {return [pscustomobject]@{Id='center';Role='待同步';Name='管理中心';Mask=1;Agent=0}}
-        return [pscustomobject]@{Id='center';Role='管理员';Name='管理中心';Mask=7;Agent=0}
+        if (!$c.Expires -or [datetimeoffset]::Parse($c.Expires) -le [datetimeoffset]::UtcNow) {return [pscustomobject]@{Id='center';Role='待同步';Name='管理中心';Mask=1;Agent=0}}
+        return [pscustomobject]@{Id='center';Role='管理员';Name='管理中心';Mask=7;Agent=16}
     }
     else {
         if ($c.CenterPair -and (!$c.Expires -or [datetimeoffset]::Parse($c.Expires) -le [datetimeoffset]::UtcNow)) {return}

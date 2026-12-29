@@ -54,7 +54,7 @@ namespace ComsolCli
             readonly StudioPanel rail=new StudioPanel {BackColor=Navy};
             readonly RailButton[] nav=new RailButton[9];
             readonly Label brand=Caption("COMSOL Hub",Snow);
-            readonly VersionLink version=new VersionLink();
+            readonly VersionLink version=new VersionLink(),quickUpdate=new VersionLink{Text="更新",AccessibleName="检查并安装 Hub 更新",TabStop=true};
             readonly HostPicker targets=new HostPicker(true);
             sealed class SettingsWindow : Form {
                 protected override bool ProcessCmdKey(ref Message msg,Keys data) {
@@ -142,13 +142,19 @@ namespace ComsolCli
                 targets.Choose=SwitchTarget;
                 accept=Tool("确认",delegate {Run(ConsoleKey.Y);},true);
                 cancel=Tool("取消",delegate {Run(ConsoleKey.Escape);});
-                rail.Controls.AddRange(new Control[]{brand,version,logo,targets});
+                rail.Controls.AddRange(new Control[]{brand,version,quickUpdate,logo,targets});
                 for(int i=0;i<nav.Length;i++) {
                     int n=i;
                     nav[i]=new RailButton(n,names[i],delegate {Navigate(n);});
                     nav[i].Font=sectionFont; rail.Controls.Add(nav[i]);
                 }
                 version.Text=ui.version;
+                quickUpdate.Click+=delegate{
+                    if(ui.installing||ui.checking)return;
+                    if(ui.updateVersion.Length==0){ui.Send(new UiCommand{Kind="Check"});OpenSettings(preferences.OpenUpdates);return;}
+                    if(MessageBox.Show(this,"安装 v"+ui.updateVersion+" 并重启 Hub？","更新",MessageBoxButtons.OKCancel)==DialogResult.OK)
+                        ui.Send(new UiCommand{Kind="Install"});
+                };
                 preferences=new SettingsPage(ui,RefreshPage);
                 version.AccessibleName=ui.version+"，查看更新日志";
                 version.Click+=delegate { OpenSettings(preferences.OpenChanges); };
@@ -224,6 +230,8 @@ namespace ComsolCli
                 brand.SetBounds(label,U(6),side-label-U(5),U(29));
                 int tagWidth=TextRenderer.MeasureText(version.Text,version.Font,Size.Empty,TextFormatFlags.NoPadding).Width+U(35);
                 version.SetBounds(label+U(2),U(36),Math.Min(tagWidth,side-label-U(8)),U(23));
+                quickUpdate.Font=metaFont;
+                quickUpdate.SetBounds(version.Right+U(4),U(36),Math.Min(U(64),side-version.Right-U(7)),U(23));
                 int[] order={0,7,1,2,4,3,8};
                 for(int i=0;i<order.Length;i++) nav[order[i]].SetBounds(0,U(68)+i*line,side,line);
                 nav[5].SetBounds(0,h-line,side/2,line);
@@ -366,6 +374,7 @@ namespace ComsolCli
                             }
                             lastIndex=index;
                         }
+                        quickUpdate.Visible=ui.updateVersion.Length>0||Yes(TV,"Controller")||TV.Text("Name")!=""&&!Yes(TV,"Center")&&ui.activeId!="local";
                         nav[5].Text=ui.updateVersion.Length>0?"设置   •":names[5];
                         nav[3].Text=names[3]+(ui.pendingCount==0?"":"  "+ui.pendingCount);
                         accept.Visible=cancel.Visible=confirm;

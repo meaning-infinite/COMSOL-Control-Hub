@@ -5,6 +5,7 @@ function Install-HubLayout([string]$Application,[string]$ModelsPath,[string]$Out
     if (!$parent) { return }
     if (!$ModelsPath) { $ModelsPath=Join-Path $parent 'models' }
     if (!$OutputPath) { $OutputPath=Join-Path $parent 'output' }
+    if ($script:TeamManaged -or ($env:ProgramData -and [IO.File]::Exists((Join-Path $env:ProgramData 'ComsolHub\team.json')))) {$ModelsPath=$OutputPath=$null}
     foreach ($folder in @($ModelsPath,$OutputPath)) {
         if ([IO.Path]::IsPathRooted($folder)) { [void][IO.Directory]::CreateDirectory($folder) }
     }

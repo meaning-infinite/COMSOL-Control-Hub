@@ -97,6 +97,8 @@ function Restore-HubSession($hub,$ui,$restore) {
 }
 
 function Close-DeviceHub($hub) {
+    if ($hub.Offer) {$hub.Offer.Link.Dispose()}
+    if ($hub.Joining) {$hub.Joining.Link.Dispose()}
     foreach ($device in $hub.Devices.Values) { $device.Link.Dispose() }
     foreach ($device in $hub.Devices.Values) {
         $device.Link.WaitForClose()
@@ -106,7 +108,7 @@ function Close-DeviceHub($hub) {
 
 function Get-HubInvitation($hub) {
     foreach ($item in $hub.Devices.Values) {
-        if ($item.Id -ne 'local' -and !$item.Link.Paired) { return $item }
+        if ($item.Id -ne 'local' -and !$item.TeamPending -and !$item.Link.Paired) { return $item }
     }
     $id=[guid]::NewGuid().ToString('N')
     $device=Add-HubDevice $hub $id (Join-Path $hub.Folder ("device-$id.pair")) $false

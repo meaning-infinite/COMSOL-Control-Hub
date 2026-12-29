@@ -177,7 +177,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v5.0.3'
+$script:CliVersion = 'v5.1.0'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -3655,6 +3655,8 @@ function Publish-JobBatch($TerminalSession = $null) {
     if ($script:TeamManaged) {
         $team=Read-Team
         if (!$team -or !$team.CenterPair -or !$team.Authority) {throw '请先完成管理中心授权'}
+        if ($team.Dissolved) {throw '团队已解散'}
+        if (!$team.RootSelected -or !$team.Root) {throw '请先在计算端的团队设置中选择团队根目录'}
         $actor=Get-TeamActor $team $pairId
         if (!$actor -or !($actor.Mask -band 2) -or $team.Maintenance) {throw '没有提交权限或正在维护'}
         if ((Get-Service ComsolHubTeam -ErrorAction Stop).Status -ne 'Running') {throw '团队服务未就绪'}
@@ -3667,9 +3669,11 @@ function Publish-JobBatch($TerminalSession = $null) {
     if ($pairId) {
         if ($pairId -cnotmatch '\A[0-9a-f]{32}\z' -or
             $outDir -ne [IO.Path]::Combine($script:JobsDir,'远程作业',$pairId)) { throw '远程作业目录无效' }
-        [ComsolCli.TerminalLink]::EnsureJobFolder($outDir)
-        [ComsolCli.TerminalLink]::EnsureJobFolder($Models)
-        if ($doSolve) { [ComsolCli.TerminalLink]::EnsureJobFolder($solvedRoot) }
+        if (!$team) {
+            [ComsolCli.TerminalLink]::EnsureJobFolder($outDir)
+            [ComsolCli.TerminalLink]::EnsureJobFolder($Models)
+            if ($doSolve) { [ComsolCli.TerminalLink]::EnsureJobFolder($solvedRoot) }
+        }
     }
     $createdDirs = [Collections.Generic.List[string]]::new()
     $transaction = Enter-StateWrite
@@ -3828,6 +3832,15 @@ if ($directoryConfig.WorkRoot) { $Root = $directoryConfig.WorkRoot }
 $JobsDir = if ($directoryConfig.Output) { $directoryConfig.Output } else { Join-Path $Root 'output' }
 $RecipeDir = if ($directoryConfig.Recipes) { $directoryConfig.Recipes } else { Join-Path $Root 'recipes' }
 
+if ($script:TeamManaged) {
+    # Load the matching runtime before opening SQLite, including on a cold start.
+    Import-CliRuntime -Desktop:($env:COMSOL_TUI_DESKTOP -cmatch '^[0-9a-f]{32}$' -and $env:COMSOL_TUI_DESKTOP -ceq $env:COMSOL_TUI_LAUNCHER)
+    $profileTeam=Read-Team
+    $Root=if ($profileTeam.RootSelected) {$profileTeam.Root} else {Join-Path $StateDir 'pending-team'}
+    $JobsDir=Join-Path $Root '作业'
+    $RecipeDir=Join-Path $Root '配方'
+    if (!$Models) {$Models=Join-Path $Root '模型'}
+}
 if ($PSBoundParameters.ContainsKey('RecoverRemote')) {
     if ([string]::IsNullOrWhiteSpace($RecoverRemote)) { throw '请指定模型名片段' }
     . (Join-Path $ScriptDir 'driver\TerminalState.ps1')

@@ -116,7 +116,8 @@ namespace ComsolCli {
         public const int Inspect=1, Submit=2, Download=4, ReadResult=8, UpdateHub=16;
         bool CanGrantUpdate { get { return paired && workspace.Length!=0; } }
         public string OutputRoot {get{return outputRoot??Path.Combine(Path.GetDirectoryName(folder),"output");}}
-        public string PairRoot {get{return Path.Combine(Path.GetDirectoryName(profile),"workspaces",workspace);}}
+        public string ManagedRoot {get;set;}
+        public string PairRoot {get{return ManagedPeer&&!String.IsNullOrEmpty(ManagedRoot)?Path.Combine(ManagedRoot,"接收区",workspace):Path.Combine(Path.GetDirectoryName(profile),"workspaces",workspace);}}
         public string ExportRoot {get{return permittedOutput.Length==0?OutputRoot:Child(OutputRoot,permittedOutput);}}
         public bool HasAgent {get{return agentMask!=0 && (!paired||personal);}}
         public int AgentMask {get{return ManagedPeer?agentMask&teamAgent:agentMask;}}

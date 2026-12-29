@@ -22,7 +22,7 @@ namespace ComsolCli {
                 protected override void OnMouseLeave(EventArgs e){hot=false;Invalidate();base.OnMouseLeave(e);}
                 protected override void OnPaint(PaintEventArgs e){
                     var g=e.Graphics;
-                    bool danger=Text=="取消作业"||Text=="删除原件";
+                    bool danger=Text=="取消作业"||Text=="删除原件"||Text=="解散团队"||Text=="解除绑定";
                     var ink=!Enabled?Color.Gray:danger?Color.Firebrick:Selected||hot?Ocean:Navy;
                     g.Clear(hot?Ice:Parent.BackColor);
                     int size=(int)(Font.GetHeight(g)*.79f),pad=Math.Max(5,size/2);
@@ -57,7 +57,8 @@ namespace ComsolCli {
                     case "新增成员":case "创建":return "\uE710";
                     case "编辑成员":case "目录":case "处理器组":return "\uE70F";
                     case "绑定控制端":case "接入":case "更换中心":return "\uE71B";
-                    case "启动":return "\uE7E8";
+                    case "部署计算端":return "\uE7F8";
+                    case "加入团队":return "\uE716";
                     case "备份":return "\uE74E";
                     case "我的":return "\uE77B";
                     case "上一页":return "\uE76B";
@@ -130,11 +131,11 @@ namespace ComsolCli {
                 DrawTeamIcon(g,managed?"\uE7F8":"\uE716",x,top,U(29),Ocean);
                 WriteLine(g,!local?"尚未连接团队":managed?"接入管理中心":"在本机建立团队",headingFont,Navy,new Rectangle(x+U(46),top-U(6),w-U(90),U(40)));
                 WriteLine(g,!local?"请先切回本机，或在设备管理中选择已授权的团队计算端。":
-                    managed?"选择已配对的管理员电脑。成员和权限会在接入后同步。":"管理中心负责成员、权限与统计。本机不会计入团队算力。",
+                    managed?"由管理中控在团队概览中点击「接入计算端」，生成本机专用的邀请。":"管理员创建团队后本机默认为管理中控。普通成员请点击「加入团队」，粘贴成员邀请。",
                     bodyFont,Slate,new Rectangle(x,top+U(46),w-2*x,U(30)));
                 using(var p=new Pen(Stroke))g.DrawLine(p,x,U(122),w-x,U(122));
-                string[] steps=managed?new[]{"配对管理员电脑","核对中心身份","接入并同步"}:
-                    local?new[]{"创建课题组","邀请成员并配对","接入计算端"}:new[]{"选择本机","配对计算端","等待管理员授权"};
+                string[] steps=managed?new[]{"选择独立空目录","粘贴计算端邀请","接入并同步"}:
+                    local?new[]{"创建团队","接入计算端","按成员发邀请"}:new[]{"选择本机","配对计算端","等待管理员授权"};
                 for(int i=0;i<3;i++){
                     int step=(w-2*x)/3,at=x+step*i;
                     using(var b=new SolidBrush(Ice))g.FillEllipse(b,at,U(153),U(31),U(31));

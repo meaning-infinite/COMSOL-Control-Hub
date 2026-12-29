@@ -1,8 +1,9 @@
 ﻿#requires -Version 5.1
 function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
     if (!$actor) {throw '未授权'}
+    if ($actor.Role -eq '已解散') {return @{TeamId=$c.Authority;Dissolved=$true;Me='center';Bound=$false;Groups=@();Jobs=@()}}
     if ($actor.Role -eq '待同步') {
-        return @{TeamId='';Me='center';Host=$c.Host;Name=$c.Name;Jobs=@();Groups=@();Bound=$false}
+        return @{TeamId='';Renew=$c.Authority;Me='center';Host=$c.Host;Name=$c.Name;Jobs=@();Groups=@();Bound=$false}
     }
     $admin=$actor.Role -in '管理员','负责人'
     $managed=[bool]$c.CenterPair
@@ -40,6 +41,7 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
         Maintenance=$c.Maintenance;Approval=$c.Approval;Visibility=$c.Visibility;AllowRush=$c.AllowRush
         Licenses=$c.Licenses;MinMemoryMB=$c.MinMemoryMB;MinDiskMB=$c.MinDiskMB;Hours=$c.Hours;Burst=$c.Burst
         Protect=$c.Protect;RushLimit=$c.RushLimit;Time=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')}
+    $view.Dissolved=[bool]$c.Dissolved;$view.TeamJoin=1;$view.RootSelected=[bool]$c.RootSelected
     $view.Worker=$managed -and [bool]$c.Authority
     if (!$managed) {$view.TeamId=$c.Id}
     $view.Groups=@(if ($view.Worker) {foreach($g in Get-TeamGroups $c){
@@ -139,6 +141,7 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
     if (!$actor) {throw '团队授权已失效'}
     $op=$cmd.Op
     if ($actor.Role -eq '待同步' -and $op -ne '同步') {throw '请先同步原团队授权'}
+    if ($actor.Role -eq '已解散') {throw '团队已解散'}
     if ($op -eq '筛选') {
         if ([string]$cmd.Owner -cnotmatch '^(|#mine|center|[a-f0-9]{32})$' -or ([string]$cmd.Search).Length -gt 128){throw '筛选条件无效'}
         $state.Filter=@{Owner=[string]$cmd.Owner;Search=[string]$cmd.Search}
@@ -148,6 +151,22 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
     if ($op -eq '翻页') {$state.Page=Test-TeamNumber $cmd.Page 0 100000;return}
     if ($op -in '加急','撤回','取消','批准','暂停','恢复','换组','排序') {Set-TeamOrder $c $actor $cmd;return}
     if ($actor.Role -notin '管理员','负责人','待同步') {throw '需要管理权限'}
+    if ($op -in '接收成员','解散') {
+        if (!$c.CenterPair -or $actor.Id -cne 'center' -or !$c.Authority -or $cmd.Id -cne $c.Authority) {throw '仅限已认证的管理中控'}
+        if ($op -eq '解散') {
+            if (!$c.Dissolved) {
+                $c | Add-Member -NotePropertyName Dissolved -NotePropertyValue $true -Force
+                $c.Bindings=@();$c.Expires=[datetimeoffset]::UtcNow.ToString('o')
+                Save-Team $c '团队已解散，停止接受新作业'
+            }
+            return
+        }
+        if ($c.Dissolved -or !$c.RootSelected -or $script:IncomingTeamLink -or $cmd.Code -cnotmatch '^NODE5\.CTUI27\.[A-Za-z0-9+/]{94}==$' -or
+            !($c.Members | Where-Object {$_.Id -ceq $cmd.Member -and $_.Enabled -and $_.Id -cne $c.Local})) {throw '成员接入请求无效'}
+        $script:IncomingTeamLink=$cmd
+        return
+    }
+    if ($c.Dissolved) {throw '此团队已解散'}
     if ($op -eq '同步') {
         if (!$c.CenterPair -or $actor.Id -cne 'center' -or $cmd.Id -cnotmatch '^[0-9a-f]{32}$' -or ($c.Authority -and $c.Authority -cne $cmd.Id)) {throw '管理中心不匹配'}
         $c | Add-Member -NotePropertyName ShareActivity -NotePropertyValue ($cmd.ShareActivity -ne $false) -Force
@@ -220,7 +239,7 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
         '设置' {
             if (!$c.CenterPair){$c.Hours=Test-TeamNumber $cmd.Hours 1 168}
             if (!$c.CenterPair) {
-                $c.Notify=[bool]$cmd.Notify
+                if ($null -ne $cmd.Notify) {$c.Notify=[bool]$cmd.Notify}
                 $c | Add-Member -NotePropertyName ShareActivity -NotePropertyValue ($cmd.ShareActivity -ne $false) -Force
                 Save-Team $c "$($actor.Name)  管理中心设置"
                 return

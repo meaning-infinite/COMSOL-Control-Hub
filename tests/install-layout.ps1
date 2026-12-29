@@ -8,6 +8,13 @@ $app=Join-Path $root '安装 位置\COMSOL-Hub'
 $work=Split-Path -Parent $app
 try {
     [void][IO.Directory]::CreateDirectory($app)
+    $managed=Join-Path $root '受管计算端\Hub'
+    [void][IO.Directory]::CreateDirectory($managed)
+    $script:TeamManaged=$true
+    try {Install-HubLayout $managed} finally {$script:TeamManaged=$false}
+    foreach ($folder in 'models','output','Teams') {
+        if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $managed) $folder)) {throw 'created implicit team directories'}
+    }
     $entries='ComsolHub.exe','CPU-Check.bat','run.bat','update.bat','update-offline.bat'
     foreach ($entry in $entries) { Copy-Item -LiteralPath (Join-Path $repo $entry) -Destination $app }
     Install-HubLayout $app
