@@ -31,7 +31,7 @@ namespace ComsolCli {
                     AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill;ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None;
                     ColumnHeadersDefaultCellStyle.BackColor=Ice;ColumnHeadersDefaultCellStyle.ForeColor=Navy;
                     ColumnHeadersDefaultCellStyle.SelectionBackColor=Ice;ColumnHeadersDefaultCellStyle.SelectionForeColor=Navy;
-                    DefaultCellStyle.ForeColor=Navy;DefaultCellStyle.SelectionBackColor=Color.FromArgb(212,235,255);
+                    DefaultCellStyle.ForeColor=Navy;DefaultCellStyle.SelectionBackColor=Ice;
                     DefaultCellStyle.SelectionForeColor=Navy;DefaultCellStyle.Padding=new Padding(5,0,4,0);
                     ColumnHeadersDefaultCellStyle.WrapMode=DataGridViewTriState.False;
                 }
@@ -150,6 +150,7 @@ namespace ComsolCli {
                     else PaintRowTools(e);
                     return;
                 }
+                if(grid==tg&&shownTab==3&&e.ColumnIndex==7)e.CellStyle.ForeColor=Warning;
                 var box=e.CellBounds;
                 var g=e.Graphics;
                 if((grid==disks&&e.ColumnIndex==2)||(grid==tg&&shownTab==0&&e.ColumnIndex==4)){
@@ -158,7 +159,7 @@ namespace ComsolCli {
                     int end=box.Right-U(57),x=box.Left+U(10),y=box.Top+box.Height/2;
                     if(end>x&&den>0){
                         using(var b=new SolidBrush(Stroke))g.FillRectangle(b,x,y-U(3),end-x,U(6));
-                        if(f>0)using(var b=new SolidBrush(f>.9&&grid==disks?Color.DarkOrange:Jade))g.FillRectangle(b,x,y-U(3),(int)((end-x)*f),U(6));
+                        if(f>0)using(var b=new SolidBrush(f>.9&&grid==disks?Warning:Jade))g.FillRectangle(b,x,y-U(3),(int)((end-x)*f),U(6));
                     }
                     WriteLine(g,den>0?f.ToString("0%"):"—",metaFont,Navy,new Rectangle(end,box.Top,U(48),box.Height),true);
                     e.Handled=true;
@@ -203,10 +204,8 @@ namespace ComsolCli {
                     grid.CellDoubleClick+=delegate(object s,DataGridViewCellEventArgs e){if(e.RowIndex>=0)TeamOpenRow((TeamGrid)s);};
                     grid.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.Handled=e.SuppressKeyPress=true;TeamOpenRow((TeamGrid)s);}};
                     grid.CellPainting+=PaintTeamCell;
-                    grid.ColumnHeadersDefaultCellStyle.BackColor=Color.FromArgb(231,238,246);
+                    grid.ColumnHeadersDefaultCellStyle.BackColor=grid.ColumnHeadersDefaultCellStyle.SelectionBackColor=MutedFill;
                     grid.ColumnHeadersDefaultCellStyle.ForeColor=Slate;
-                    grid.DefaultCellStyle.SelectionBackColor=Color.FromArgb(227,239,253);
-                    grid.GridColor=Color.FromArgb(234,239,245);
                 }
                 disks.SelectionChanged+=delegate{if(shownTab==2&&disks.CurrentRow!=null)teamDetail.Text=((Map)disks.CurrentRow.Tag).Text("Info");};
                 teamPane.Disposed+=delegate{teamHints.Dispose();};
@@ -471,7 +470,6 @@ namespace ComsolCli {
                         r.Text("Stage")+(r.Text("Status")=="running"&&Num(r,"Pct")>=0?" "+r.Text("Pct")+"%":""),r.Text("Dof").Split(' ')[0],Timing(r).Replace(" + 导出  ·  ","  ·  "),r.Text("Rule")});
                     if(count>0&&tg.Rows[count-1].Tag==r){
                         var cells=tg.Rows[count-1].Cells;
-                        cells[7].Style.ForeColor=Color.FromArgb(160,83,8);
                         cells[7].ToolTipText=r.Text("Reason");
                         cells[5].ToolTipText=r.Text("Dof");
                     }
@@ -665,11 +663,12 @@ namespace ComsolCli {
                         d.ClientSize=new Size(U(520),Math.Min(Screen.FromControl(this).WorkingArea.Height-U(90),y+U(68)));
                         var ok=Tool(op=="解散"?"解散团队":op=="设置"?"保存设置":op=="加入团队"?"加入团队":op=="接入"?"连接中控":op=="创建"?"创建团队":"确定",delegate{d.DialogResult=DialogResult.OK;},true);
                         if(op=="解散"){
-                            ok.BackColor=ok.FlatAppearance.BorderColor=Color.Firebrick;ok.FlatAppearance.MouseOverBackColor=Color.DarkRed;
+                            ok.BackColor=ok.FlatAppearance.BorderColor=Danger;ok.FlatAppearance.MouseOverBackColor=Danger;
                         }
                         var no=Tool("取消",delegate{d.DialogResult=DialogResult.Cancel;});
                         ok.SetBounds(U(387),U(12),U(100),U(34));no.SetBounds(U(274),U(12),U(100),U(34));footer.Controls.AddRange(new Control[]{ok,no});
                         d.AcceptButton=op=="解散"?no:ok;d.CancelButton=no;
+                        Appearance.Attach(d);
                         if(d.ShowDialog(this)!=DialogResult.OK)return;
                         foreach(var readValue in read)readValue();
                         if(op=="解散"&&m.Text("Name")!=v.Text("Name")){MessageBox.Show(this,"团队名不匹配，未解散。");return;}

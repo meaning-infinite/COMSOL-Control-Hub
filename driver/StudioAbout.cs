@@ -61,7 +61,7 @@ namespace ComsolCli {
             }
             void Add(string value,bool title,bool minor=false) {
                 bool bullet=value.StartsWith("- ");
-                var label=Caption(bullet?value.Substring(2):value,minor?Navy:title?Ocean:Color.FromArgb(48,66,87));
+                var label=Caption(bullet?value.Substring(2):value,minor?Navy:title?Ocean:Slate);
                 if(bullet) {
                     var dot=Caption("•",Ocean);
                     dot.TextAlign=ContentAlignment.TopCenter;
@@ -144,8 +144,8 @@ namespace ComsolCli {
                 for(int j=0;j<5;j++) {
                     buttons[j].BackColor=index==j?Ocean:Snow;
                     buttons[j].FlatAppearance.BorderColor=index==j?Ocean:Stroke;
-                    buttons[j].ForeColor=index==j?Snow:Navy;
-                    buttons[j].FlatAppearance.MouseOverBackColor=index==j?Ocean:Ice;
+                    buttons[j].ForeColor=index==j?OnAccent:Navy;
+                    buttons[j].FlatAppearance.MouseOverBackColor=index==j?AccentHover:Ice;
                 }
             }
             protected override void Dispose(bool disposing) {

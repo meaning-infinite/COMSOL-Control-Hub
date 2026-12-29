@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateRange(985,7680)][int]$Width = 1280,
     [ValidateRange(605,4320)][int]$Height = 720,
-    [ValidateRange(96,384)][int]$Dpi = 96
+    [ValidateRange(96,384)][int]$Dpi = 96,
+    [switch]$AppearanceMatrix
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -12,6 +13,7 @@ $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFrom
 [void][IO.Directory]::CreateDirectory($destination)
 . (Join-Path $repo 'driver/CpuPlacement.ps1')
 Add-Type -AssemblyName System.Drawing
+if ($AppearanceMatrix -and ('ComsolCli.Terminal' -as [type])) {throw 'Run -AppearanceMatrix in a fresh PowerShell process'}
 Import-CliRuntime -Desktop
 
 function Save-DesktopFrame([string]$Page) {
@@ -19,7 +21,7 @@ function Save-DesktopFrame([string]$Page) {
     [Windows.Forms.Application]::DoEvents()
     for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
     $path = Join-Path $destination "studio-$Page.png"
-    $surface = if($Page -in 'settings','thanks','keys','folders','updates','changes','phases' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
+    $surface = if($Page -like 'appearance-*' -or $Page -in 'settings','thanks','keys','folders','updates','changes','phases' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
     $image = [Drawing.Bitmap]::new($surface.ClientSize.Width,$surface.ClientSize.Height)
     $origin=[Drawing.Point]::Empty
     $surface.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$surface.Size))
@@ -43,8 +45,12 @@ $groups = @(
     [ComsolCli.CpuGroup]@{Id=1;Count=32;Idle=26}
     [ComsolCli.CpuGroup]@{Id=2;Count=32;Idle=12}
 )
-$ui = [ComsolCli.Terminal]::new($version,$groups)
+$savedLocal = $env:LOCALAPPDATA
 try {
+    if ($AppearanceMatrix) {
+        $env:LOCALAPPDATA = Join-Path $destination ('TEMP_appearance_'+[guid]::NewGuid().ToString('N'))
+    }
+    $ui = [ComsolCli.Terminal]::new($version,$groups)
     $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
     $ui.GetType().GetField('windowHint',[Reflection.BindingFlags]'Instance,NonPublic').SetValue($ui,'还原')
     $ui.SetDevices(@(
@@ -100,6 +106,40 @@ try {
     $form.Show()
     $ui.Notify('')
     $ui.SetTeam('{"Device":"local","Solvers":"6.2|6.4","DefaultSolver":"6.4"}')
+    if($AppearanceMatrix) {
+        $form.Render()
+        $flags=[Reflection.BindingFlags]'Instance,NonPublic'
+        $popup=$type.GetField('popup',$flags).GetValue($form)
+        $popup.Opacity=0
+        $popup.FormBorderStyle='None'
+        $type.GetMethod('ShowSettings',$flags).Invoke($form,@())
+        $settings=$type.GetField('preferences',$flags).GetValue($form)
+        $settings.GetType().GetMethod('SelectSection',$flags).Invoke($settings,@(2))
+        $style=$settings.Controls.Find('appearanceStyle',$true)[0]
+        $mode=$settings.Controls.Find('appearanceMode',$true)[0]
+        if (($style.Items -join ',') -cne 'Fluent,E-Ink,Linear' -or $mode.SelectedIndex -ne 0 -or $style.SelectedIndex -ne 0) {throw 'Appearance defaults'}
+        $picks=$type.GetField('picks',$flags).GetValue($form)
+        $selection=$ui.GetType().GetProperty('Models',$flags).GetValue($ui,$null).Selected() -join ','
+        $colors=@{}
+        foreach($i in 0,1,2) {
+            $style.SelectedIndex=$i
+            foreach($j in 1,2) {
+                $settings.ActiveControl=$mode
+                $mode.SelectedIndex=$j
+                [Windows.Forms.Application]::DoEvents()
+                $theme=$style.Text+'-'+@('system','light','dark')[$j]
+                $path=Join-Path $env:LOCALAPPDATA 'comsol-export/state/appearance.txt'
+                if (([IO.File]::ReadAllLines($path) -join '-') -cne $theme) {throw "Save $theme"}
+                if ($settings.ActiveControl -ne $mode -or $selection -ne ($ui.GetType().GetProperty('Models',$flags).GetValue($ui,$null).Selected() -join ',')) {throw "Lost focus or selection $theme $($settings.ActiveControl.Name) $selection"}
+                if ($picks[0].BackgroundColor -ne $popup.BackColor -or ($form.BackColor.GetBrightness() -lt .5) -ne ($j -eq 2)) {throw "Surface $theme"}
+                $colors.Add($form.BackColor.ToArgb(),$theme)
+                Save-DesktopFrame "appearance-$theme"
+                Save-DesktopFrame "home-$theme"
+            }
+        }
+        $popup.Hide()
+        Write-Output 'PASS live appearance matrix, focus, selection and saved preference'
+    }
     Save-DesktopFrame create
     Send-DesktopKey P
     Save-DesktopFrame progress
@@ -217,5 +257,6 @@ try {
     Save-DesktopFrame pairing
 } finally {
     if($form){$form.Dispose()}
-    $ui.Dispose()
+    if ($ui) { $ui.Dispose() }
+    if ($AppearanceMatrix) { $env:LOCALAPPDATA=$savedLocal }
 }

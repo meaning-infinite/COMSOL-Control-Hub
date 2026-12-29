@@ -205,7 +205,7 @@ namespace ComsolCli
                 trash.Paint+=delegate(object sender,PaintEventArgs e) {
                     var g=e.Graphics; g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                     g.ScaleTransform(scale,scale);
-                    using(var pen=new Pen(Color.FromArgb(188,47,57),1.65f)) {
+                    using(var pen=new Pen(Danger,1.65f)) {
                         g.DrawLines(pen,new[]{new Point(10,12),new Point(11,25),new Point(21,25),new Point(22,12)});
                         g.DrawLine(pen,8,10,24,10);g.DrawLine(pen,13,7,19,7);
                         g.DrawLine(pen,14,14,14,22);g.DrawLine(pen,18,14,18,22);
@@ -287,7 +287,7 @@ namespace ComsolCli
                             action.FlatAppearance.BorderSize=0; action.BackColor=Paper;
                             action.AccessibleName=currentRoute?text:label;
                             action.Enabled=!currentRoute;
-                            action.ForeColor=text.Contains("断开") || text.Contains("移除")?Color.Firebrick:Navy;
+                            action.ForeColor=text.Contains("断开") || text.Contains("移除")?Danger:Navy;
                             action.SetBounds(0,y,w,U(41)); y+=U(44);
                             action.Paint+=delegate(object sender,PaintEventArgs e) {
                                 if(currentRoute) return;
@@ -296,11 +296,11 @@ namespace ComsolCli
                                 }
                                 var g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                                 int x=action.Width-U(55),top=U(10),size=U(20),shift=U(17);
-                                using(var b=new SolidBrush(on?Jade:Color.FromArgb(145,160,179))) {
+                                using(var b=new SolidBrush(on?Jade:Slate)) {
                                     g.FillEllipse(b,x,top,size,size); g.FillEllipse(b,x+shift,top,size,size);
                                     g.FillRectangle(b,x+size/2,top,shift,size);
                                 }
-                                g.FillEllipse(Brushes.White,x+U(3)+(on?shift:0),top+U(3),size-2*U(3),size-2*U(3));
+                                using(var thumb=new SolidBrush(OnAccent))g.FillEllipse(thumb,x+U(3)+(on?shift:0),top+U(3),size-2*U(3),size-2*U(3));
                             };
                             options.Controls.Add(action);
                         }
@@ -382,7 +382,7 @@ namespace ComsolCli
                     addDevice.Enabled=directory.Enabled=!edit;
                     identity.Visible=pencil.Visible=options.Visible=!link && !edit;
                     trash.Visible=!link && !edit && !d.Local && d.Paired;
-                    identity.ForeColor=d.Pending?Color.DarkOrange:d.Online?Jade:Slate;
+                    identity.ForeColor=d.Pending?Warning:d.Online?Jade:Slate;
                     identity.Text="●  "+d.Status+(d.Local?"": "   "+d.Latency);
                     if(!edit && !link && !String.IsNullOrWhiteSpace(d.Detail)) subtitle.Text+="    ·    "+d.Detail;
                     rename.Visible=edit;

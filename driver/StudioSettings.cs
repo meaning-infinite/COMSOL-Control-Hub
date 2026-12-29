@@ -18,8 +18,6 @@ namespace ComsolCli
 
         internal sealed class SettingsPage : UserControl
         {
-            static readonly Color Blue=Color.FromArgb(24,86,158), Pale=Color.FromArgb(235,244,255),
-                Ink=Color.FromArgb(32,52,76), Grey=Color.FromArgb(83,105,130);
             readonly Terminal ui;
             readonly Action refresh;
             sealed class SwitchButton : Button {
@@ -29,23 +27,24 @@ namespace ComsolCli
                     var g=e.Graphics;
                     g.Clear(Parent.BackColor);
                     int h=Height*2/3,w=2*h,y=(Height-h)/2,x=(Width-w)/2;
-                    DrawSurface(g,Enabled?(on?Blue:Color.FromArgb(153,169,187)):Stroke,x,y,w,h,h/2,Color.Empty);
+                    DrawSurface(g,Enabled?(on?Ocean:Slate):Stroke,x,y,w,h,h/2,Color.Empty);
                     g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                     int pad=Math.Max(3,h/8);
-                    g.FillEllipse(Brushes.White,x+pad+(on?h:0),y+pad,h-2*pad-1,h-2*pad-1);
+                    using(var knob=new SolidBrush(on?OnAccent:Snow))
+                        g.FillEllipse(knob,x+pad+(on?h:0),y+pad,h-2*pad-1,h-2*pad-1);
                     if(Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g,ClientRectangle);
                 }
             }
             // Use native editing, with a shared focus ring and consistent padding.
             static TextBox Input(Control card,string name,string value,Rectangle bounds) {
                 var wrap=new StudioPanel {Bounds=bounds,BackColor=Snow,Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};
-                var field=new TextBox {Text=value,AccessibleName=name,ForeColor=Ink,BorderStyle=BorderStyle.None};
+                var field=new TextBox {Text=value,AccessibleName=name,ForeColor=Navy,BackColor=Snow,BorderStyle=BorderStyle.None};
                 Action layout=delegate {
                     int pad=Math.Max(6,wrap.Height/3);
                     field.SetBounds(pad,(wrap.Height-field.PreferredHeight)/2,Math.Max(1,wrap.Width-2*pad),field.PreferredHeight);
                 };
                 wrap.Paint+=delegate(object sender,PaintEventArgs e) {
-                    DrawSurface(e.Graphics,Snow,0,0,wrap.Width,wrap.Height,7,field.Focused?Blue:Color.FromArgb(205,216,229));
+                    DrawSurface(e.Graphics,Snow,0,0,wrap.Width,wrap.Height,7,field.Focused?Ocean:Stroke);
                 };
                 wrap.Resize+=delegate {layout();};
                 field.FontChanged+=delegate {layout();};
@@ -72,10 +71,10 @@ namespace ComsolCli
                 this.refresh=refresh;
                 AutoScaleMode=AutoScaleMode.None;
                 Font=new Font("Microsoft YaHei UI",14,FontStyle.Regular,GraphicsUnit.Pixel);
-                BackColor=Color.White;
-                ForeColor=Ink;
+                BackColor=Snow;
+                ForeColor=Navy;
                 Size=new Size(860,600);
-                var menu=new StudioPanel {Dock=DockStyle.Top,Height=64,BackColor=Color.White,Width=860};
+                var menu=new StudioPanel {Dock=DockStyle.Top,Height=64,BackColor=Snow,Width=860};
                 var content=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,BackColor=Paper,Padding=new Padding(22,16,22,16)};
                 Controls.Add(content);
                 Controls.Add(menu);
@@ -90,10 +89,10 @@ namespace ComsolCli
 
 
                 menu.Paint+=delegate(object sender,PaintEventArgs e){
-                    e.Graphics.DrawLine(Pens.Gainsboro,0,menu.Height-1,menu.Width,menu.Height-1);
+                    using(var edge=new Pen(Stroke)) e.Graphics.DrawLine(edge,0,menu.Height-1,menu.Width,menu.Height-1);
                 };
                 var list=new SmoothDetails {Dock=DockStyle.Fill,View=System.Windows.Forms.View.Details,FullRowSelect=true,
-                    HeaderStyle=ColumnHeaderStyle.None,BorderStyle=BorderStyle.None,ForeColor=Ink,HideSelection=false};
+                    HeaderStyle=ColumnHeaderStyle.None,BorderStyle=BorderStyle.None,BackColor=Snow,ForeColor=Navy,HideSelection=false};
                 list.Columns.Add("按键"); list.Columns.Add("功能");
                 var heights=new ImageList();
                 list.SmallImageList=heights;
@@ -123,12 +122,12 @@ namespace ComsolCli
                         "R|归档、恢复或设备改名","Y    /    Esc|确认   /   取消或返回","Q|退出窗口，后台继续计算"})
                 {
                     if(pair.StartsWith("#")) {
-                        var heading=new ListViewItem(new[]{"    "+pair.Substring(1),""}) {BackColor=Color.FromArgb(224,235,249),ForeColor=Ink};
+                        var heading=new ListViewItem(new[]{"    "+pair.Substring(1),""}) {BackColor=Ice,ForeColor=Navy};
                         heading.Tag="group"; list.Items.Add(heading); continue;
                     }
-                    var row=new ListViewItem(("    "+pair).Split('|')) {UseItemStyleForSubItems=false,ForeColor=Blue};
-                    row.SubItems[1].ForeColor=Ink;
-                    row.BackColor=row.SubItems[1].BackColor=list.Items.Count%2==0?Color.White:Color.FromArgb(245,248,252);
+                    var row=new ListViewItem(("    "+pair).Split('|')) {UseItemStyleForSubItems=false,ForeColor=Ocean};
+                    row.SubItems[1].ForeColor=Navy;
+                    row.BackColor=row.SubItems[1].BackColor=list.Items.Count%2==0?Snow:MutedFill;
                     list.Items.Add(row);
                 }
                 BuildShortcuts(list);
@@ -157,21 +156,23 @@ namespace ComsolCli
                 Caption(structure,"默认结构",5,true);
                 var tree=new TreeView {Bounds=new Rectangle(20,40,structure.ClientSize.Width-40,126),
                     Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right,BorderStyle=BorderStyle.None,
-                    ForeColor=Grey,ItemHeight=20,LineColor=Color.FromArgb(137,165,194),Indent=30,ShowRootLines=false,ShowPlusMinus=false,TabStop=false};
+                    BackColor=Snow,ForeColor=Slate,ItemHeight=20,LineColor=Stroke,Indent=30,ShowRootLines=false,ShowPlusMinus=false,TabStop=false};
                 var root=tree.Nodes.Add("根目录");
                 var models=root.Nodes.Add("models    源模型  ·  .mph");
                 models.Nodes.Add("solved    已求解模型");
                 models.Nodes.Add("archive    已归档源模型");
                 root.Nodes.Add("output    作业结果、日志与远程收件");
                 root.Nodes.Add("recipes    自定义配方  ·  .psd1");
-                root.ForeColor=models.ForeColor=Blue;
+                root.ForeColor=models.ForeColor=Ocean;
+                tree.ForeColorChanged+=delegate {root.ForeColor=models.ForeColor=Ocean;};
                 tree.ExpandAll();
                 tree.VisibleChanged+=delegate { if(tree.Visible) tree.ExpandAll(); };
                 structure.Controls.Add(tree);
                 directoryHelp=Caption(footer,DirectoryHelp,12,false);
                 directoryHelp.Width-=140;
                 save=RightButton(footer,"保存目录",12,116,SavePaths);
-                save.ForeColor=Color.White;
+                save.ForeColor=OnAccent;
+                save.FlatAppearance.MouseOverBackColor=AccentHover;
 
                 BuildGeneral();
                 BuildChanges();
@@ -188,6 +189,100 @@ namespace ComsolCli
                 current.TextAlign=ContentAlignment.MiddleRight;
                 current.Anchor=AnchorStyles.Top|AnchorStyles.Right;
             }
+            // Leave selection, arrow keys and screen-reader support to the native control.
+            sealed class AppearanceChoice : ComboBox {
+                public bool ShowPalette;
+                public AppearanceChoice() {
+                    DrawMode=DrawMode.OwnerDrawFixed;
+                    ItemHeight=Font.Height+6;
+                }
+                protected override void OnFontChanged(EventArgs e) {
+                    base.OnFontChanged(e);
+                    ItemHeight=Font.Height+6;
+                }
+                protected override void OnDrawItem(DrawItemEventArgs e) {
+                    if(e.Index<0 || e.Index>=Items.Count)return;
+                    bool field=(e.State&DrawItemState.ComboBoxEdit)!=0;
+                    bool selected=(e.State&DrawItemState.Selected)!=0;
+                    var r=e.Bounds;
+                    using(var fill=new SolidBrush(field?MutedFill:selected?Ice:Snow))e.Graphics.FillRectangle(fill,r);
+                    int inset=Math.Max(5,r.Height/3);
+                    r.X+=inset; r.Width-=2*inset;
+                    if(ShowPalette) {
+                        var preview=Appearance.Preview(e.Index);
+                        int size=Math.Max(8,r.Height/2);
+                        DrawSurface(e.Graphics,preview[Role.Ocean],r.X,r.Y+(r.Height-size)/2,size,size,3,Color.Empty);
+                        r.X+=size+inset; r.Width-=size+inset;
+                    }
+                    WriteLine(e.Graphics,GetItemText(Items[e.Index]),Font,Navy,r);
+                    if((e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
+                }
+                // The native arrow and 3D frame ignore the control's dark palette.
+                // Keep the combo's input and popup, replacing only that chrome.
+                protected override void WndProc(ref Message m) {
+                    base.WndProc(ref m);
+                    if(!IsHandleCreated || Width<24 || Height<8 || SystemInformation.HighContrast)return;
+                    if(m.Msg==0x000F) {
+                        using(var g=CreateGraphics())PaintFrame(g);
+                    } else if((m.Msg==0x0317 || m.Msg==0x0318) && m.WParam!=IntPtr.Zero) {
+                        using(var g=Graphics.FromHdc(m.WParam))PaintFrame(g);
+                    }
+                }
+                void PaintFrame(Graphics g) {
+                    int width=SystemInformation.VerticalScrollBarWidth+4;
+                    using(var fill=new SolidBrush(MutedFill)) {
+                        g.FillRectangle(fill,Width-width,0,width,Height);
+                        using(var edge=new Pen(fill,3))g.DrawRectangle(edge,1,1,Width-3,Height-3);
+                    }
+                    using(var border=new Pen(Focused?Ocean:Stroke))g.DrawRectangle(border,0,0,Width-1,Height-1);
+                    int x=Width-width/2-2,y=Height/2;
+                    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using(var arrow=new Pen(Navy,1.5f))
+                        g.DrawLines(arrow,new[]{new Point(x-4,y-2),new Point(x,y+2),new Point(x+4,y-2)});
+                }
+                protected override bool ProcessCmdKey(ref Message msg,Keys key) {
+                    if(key==Keys.Escape && DroppedDown) {
+                        DroppedDown=false;
+                        return true;
+                    }
+                    return base.ProcessCmdKey(ref msg,key);
+                }
+            }
+            static ComboBox Choice(Control card,string id,string title,string[] values,int current,int y) {
+                var label=Caption(card,title,y,false);
+                label.Width-=200;
+                var box=new AppearanceChoice {
+                    Name=id,ShowPalette=id=="appearanceStyle",AccessibleName=title,DropDownStyle=ComboBoxStyle.DropDownList,
+                    FlatStyle=FlatStyle.Flat,BackColor=MutedFill,ForeColor=Navy,
+                    Anchor=AnchorStyles.Top|AnchorStyles.Right,Width=176,Left=card.Width-194
+                };
+                card.Controls.Add(box);
+                box.Top=y+(label.Height-box.Height)/2;
+                box.Items.AddRange(values);
+                box.SelectedIndex=current;
+                label.Click+=delegate {box.Focus();};
+                return box;
+            }
+            static void BuildAppearance(Control card) {
+                Caption(card,"外观与语言",6,true);
+                var style=Choice(card,"appearanceStyle","界面风格",Appearance.Names,Appearance.StyleIndex,43);
+                var mode=Choice(card,"appearanceMode","颜色模式",Appearance.Modes,Appearance.ModeIndex,82);
+                Preview(card,"界面语言","简体中文",121);
+                Preview(card,"界面缩放","跟随系统",160);
+                bool restoring=false;
+                EventHandler apply=delegate {
+                    if(restoring || style.SelectedIndex<0 || mode.SelectedIndex<0) return;
+                    if(Appearance.Select(style.SelectedIndex,mode.SelectedIndex)) return;
+                    restoring=true;
+                    try {
+                        style.SelectedIndex=Appearance.StyleIndex;
+                        mode.SelectedIndex=Appearance.ModeIndex;
+                    } finally {restoring=false;}
+                    MessageBox.Show(card,"无法保存外观偏好，请检查本机状态目录的写入权限。","COMSOL Hub");
+                };
+                style.SelectedIndexChanged+=apply;
+                mode.SelectedIndexChanged+=apply;
+            }
             void BuildGeneral() {
                 var closing=Card(pages[2],0,58);
                 Caption(closing,"关闭主窗口时",12,true).Width-=406;
@@ -196,8 +291,9 @@ namespace ComsolCli
                     var selected=ui.ReadCloseMode();
                     for(int i=0;i<modes.Length;i++) {
                         bool current=(CloseMode)i==selected;
-                        modes[i].BackColor=current?Blue:Pale;
-                        modes[i].ForeColor=current?Snow:Blue;
+                        modes[i].BackColor=current?Ocean:Ice;
+                        modes[i].ForeColor=current?OnAccent:Ocean;
+                        modes[i].FlatAppearance.MouseOverBackColor=current?AccentHover:MutedFill;
                         modes[i].AccessibleDescription=current?"已选择":"";
                     }
                 };
@@ -217,33 +313,25 @@ namespace ComsolCli
                 }
                 closing.VisibleChanged+=delegate {if(closing.Visible)showMode();};
                 showMode();
-                var appearance=Card(pages[2],70,168);
-                Caption(appearance,"外观与语言",6,true).Width-=128;
-                var note=Caption(appearance,"即将上线",6,false);
-                note.SetBounds(appearance.Width-130,6,112,36);
-                note.ForeColor=Blue;
-                note.TextAlign=ContentAlignment.MiddleRight;
-                note.Anchor=AnchorStyles.Top|AnchorStyles.Right;
-                Preview(appearance,"界面风格","浅色",43);
-                Preview(appearance,"界面语言","简体中文",82);
-                Preview(appearance,"界面缩放","跟随系统",121);
-                var jobs=Card(pages[2],250,62);
+                BuildAppearance(Card(pages[2],70,207));
+                var jobs=Card(pages[2],289,62);
                 Option(jobs,AutoArchive,13);
-                var updates=Card(pages[2],324,218);
+                var updates=Card(pages[2],363,218);
                 Caption(updates,"更新偏好",8,true);
                 for(int id=0;id<=Route;id++) Option(updates,id,43+id*41);
-                var release=Card(pages[2],554,122);
+                var release=Card(pages[2],593,122);
                 Caption(release,"当前版本   "+ui.version,9,true).Width-=360;
                 updateInfo=Caption(release,"",45,false);
                 updateInfo.Height=40;
                 var hint=Caption(release,"更新中台不会中断 COMSOL Batch 正在进行的求解，可放心让 Agent 远程更新。",84,false);
-                hint.ForeColor=Blue;
+                hint.ForeColor=Ocean;
                 hint.Height=32;
                 check=RightButton(release,"检查更新",14,120,delegate { SetOption(Check); });
                 install=RightButton(release,"安装并重启",14,208,delegate { SetOption(Install); });
                 install.Left-=132;
-                install.BackColor=Blue;
-                install.ForeColor=Color.White;
+                install.BackColor=Ocean;
+                install.ForeColor=OnAccent;
+                install.FlatAppearance.MouseOverBackColor=AccentHover;
             }
             void BuildShortcuts(SmoothDetails list) {
                 var filter=new StudioPanel {BackColor=Snow,Dock=DockStyle.Top,Height=60,Width=816};
@@ -277,16 +365,16 @@ namespace ComsolCli
                     bool group=e.Item.Tag!=null;
                     var r=e.Bounds;
                     if(e.ColumnIndex==0)r.Width=list.Columns[0].Width;
-                    using(var fill=new SolidBrush(group?Paper:e.Item.Selected?Pale:Snow))e.Graphics.FillRectangle(fill,r);
+                    using(var fill=new SolidBrush(group?Paper:e.Item.Selected?Ice:Snow))e.Graphics.FillRectangle(fill,r);
                     int pad=(int)(18*zoom);
                     r.Inflate(-pad,0);
                     string value=e.SubItem.Text.Trim();
                     if(!group && e.ColumnIndex==0) {
                         int width=Math.Min(r.Width,TextRenderer.MeasureText(value,Font).Width+pad);
-                        DrawSurface(e.Graphics,Color.FromArgb(247,250,253),r.X,r.Y+r.Height/6,width,r.Height*2/3,6,Stroke);
+                        DrawSurface(e.Graphics,MutedFill,r.X,r.Y+r.Height/6,width,r.Height*2/3,6,Stroke);
                         r.X+=pad/2; r.Width-=pad;
                     }
-                    WriteLine(e.Graphics,value,group?tabs[0].Font:Font,group?Blue:Ink,r);
+                    WriteLine(e.Graphics,value,group?tabs[0].Font:Font,group?Ocean:Navy,r);
                 };
                 pages[3].Controls.Add(list);
                 pages[3].Controls.Add(filter);
@@ -341,7 +429,7 @@ namespace ComsolCli
                 }
             }
             static Control Card(Control page,int y,int height) {
-                var card=new System.Windows.Forms.Panel {BackColor=Color.White,Bounds=new Rectangle(0,y,page.ClientSize.Width,height),
+                var card=new StudioPanel {BackColor=Snow,Bounds=new Rectangle(0,y,page.ClientSize.Width,height),
                     Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};
                 Action round=delegate {
                     if(card.Width<3 || card.Height<3)return;
@@ -349,12 +437,17 @@ namespace ComsolCli
                     using(var shape=RoundPath(0,0,card.Width,card.Height,12)) card.Region=new Region(shape);
                     if(previous!=null)previous.Dispose();
                 };
-                card.Resize+=delegate {round();}; round();
+                card.Paint+=delegate(object sender,PaintEventArgs e) {
+                    DrawSurface(e.Graphics,Snow,0,0,card.Width,card.Height,12,Stroke);
+                };
+                card.Resize+=delegate {round();};
+                card.BackColorChanged+=delegate {round();};
+                round();
                 page.Controls.Add(card);
                 return card;
             }
             void Option(Control card,int id,int y) {
-                var name=Caption(card,options[id],y,false);name.ForeColor=Ink; name.Width-=152;
+                var name=Caption(card,options[id],y,false);name.ForeColor=Navy; name.Width-=152;
                 if(id==Route) {
                     toggles[id]=RightButton(card,"",y,140,delegate {SetOption(id);});
                     return;
@@ -372,13 +465,13 @@ namespace ComsolCli
                 if(index==0 && pages[0].Controls.Count==0) pages[0].Controls.Add(new Guide(ui.installation,zoom));
                 for(int i=0;i<pages.Length;i++) {
                     pages[i].Visible=i==index;
-                    tabs[i].BackColor=i==index?Pale:Snow;
-                    tabs[i].ForeColor=i==index?Blue:Grey;
-                    tabs[i].FlatAppearance.MouseOverBackColor=i==index?Pale:Paper;
+                    tabs[i].BackColor=i==index?Ice:Snow;
+                    tabs[i].ForeColor=i==index?Ocean:Slate;
+                    tabs[i].FlatAppearance.MouseOverBackColor=i==index?Ice:Paper;
                 }
             }
             static Label Caption(Control parent,string text,int y,bool title) {
-                var label=new Label {Text=text,UseMnemonic=false,AutoEllipsis=true,ForeColor=title?Ink:Grey,
+                var label=new Label {Text=text,UseMnemonic=false,AutoEllipsis=true,ForeColor=title?Navy:Slate,
                     Bounds=new Rectangle(18,y,parent.ClientSize.Width-36,36),TextAlign=ContentAlignment.MiddleLeft,
                     Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};
                 if(title) label.Font=new Font("Microsoft YaHei UI",17,FontStyle.Bold,GraphicsUnit.Pixel);
@@ -387,8 +480,9 @@ namespace ComsolCli
             }
             static Button MakeButton(Control parent,string text,int x,int y,int width,Action action) {
                 var button=new SoftButton {Text=text,FlatStyle=FlatStyle.Flat,Bounds=new Rectangle(x,y,width,36),
-                    BackColor=Pale,ForeColor=Blue,UseVisualStyleBackColor=false,Cursor=Cursors.Hand};
+                    BackColor=Ice,ForeColor=Ocean,UseVisualStyleBackColor=false,Cursor=Cursors.Hand};
                 button.FlatAppearance.BorderSize=0;
+                button.FlatAppearance.MouseOverBackColor=MutedFill;
                 button.Click+=delegate { action(); };
                 parent.Controls.Add(button);
                 return button;
@@ -426,7 +520,7 @@ namespace ComsolCli
                 lock(ui.sync) {
                     bool ready=!ui.busy&&!ui.installing;
                     save.Enabled=ready&&!ui.remote&&!String.IsNullOrWhiteSpace(fields[0].Text);
-                    save.BackColor=save.Enabled?Blue:Pale;
+                    save.BackColor=save.Enabled?Ocean:Ice;
                     directoryHelp.Text=ui.remote?"请切换回本机后保存目录。":DirectoryHelp;
                     if(saving) {
                         if(ui.notice.Length>0) directoryHelp.Text=ui.notice;

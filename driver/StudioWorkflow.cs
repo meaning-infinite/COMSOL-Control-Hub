@@ -124,7 +124,7 @@ namespace ComsolCli {
                     AddRow(row,label);AddRow(row,Line(subtitle,Navy),34);AddRow(row,Line(note,Slate),34);AddRow(row,Bar(buttons));
                     AddRow(area,row,160);AddRow(area,new Panel(),10);
                 };
-                foreach(string msg in recoveryErrors)AddRow(area,Line("无法恢复 "+msg,Color.Firebrick));
+                foreach(string msg in recoveryErrors)AddRow(area,Line("无法恢复 "+msg,Danger));
                 if(tab==1){
                     AddRow(area,Line("从研究目标开始。选择一个模板，或将 .workflow.json 文件拖到此处。",Slate),46);
                     foreach(string mode in new[]{"single","joint"}){
@@ -143,7 +143,7 @@ namespace ComsolCli {
                             var buttons=new List<Button>{Act("编辑",()=>EditFlow(b,path)),Act("启动",()=>LaunchFlow(b),true),Act("导出",()=>ExportFlow(b.flow))};
                             if(match!=null)buttons.Add(Act("查看运行",()=>MonitorFlow(match)));
                             card(b.flow.name,b.flow.goal,b.provider+"    ·    "+(b.automatic?"限额内自动":"逐轮确认")+"    ·    "+b.project,buttons.ToArray());
-                        }catch(Exception ex){AddRow(area,Line(ex.Message,Color.Firebrick));}
+                        }catch(Exception ex){AddRow(area,Line(ex.Message,Danger));}
                     }
                 }else{
                     if(engines.Count==0)AddRow(area,Line("尚无研究记录，请从模板创建。",Slate));
@@ -338,6 +338,7 @@ namespace ComsolCli {
             void ShowFlowText(string title,string text){
                 using(var win=new Form{Text=title,Font=bodyFont,StartPosition=FormStartPosition.CenterParent,Size=new Size(U(690),U(460))}){
                     win.Controls.Add(new TextBox{Text=text,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,Dock=DockStyle.Fill});
+                    Appearance.Attach(win);
                     win.ShowDialog(this);
                 }
             }
@@ -372,7 +373,7 @@ namespace ComsolCli {
                     if(ev.Index<0||ev.Index>=jobsNow.Count||ev.Index>=jobList.Items.Count)return;
                     var job=jobsNow[ev.Index];var box=ev.Bounds;
                     using(var fill=new SolidBrush((ev.State&DrawItemState.Selected)!=0?Ice:Snow))ev.Graphics.FillRectangle(fill,box);
-                    Color ink=job.failed?Color.Firebrick:job.exported?Jade:Ocean;
+                    Color ink=job.failed?Danger:job.exported?Jade:Ocean;
                     WriteLine(ev.Graphics,jobList.Items[ev.Index].ToString(),bodyFont,ink,
                         new Rectangle(box.X+U(9),box.Y,Math.Max(1,box.Width-U(18)),U(34)));
                     if(job.exported || job.percent>=0){

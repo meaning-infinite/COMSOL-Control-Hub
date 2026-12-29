@@ -60,9 +60,11 @@ namespace ComsolCli {
                 y+=U(41);
             }
             Form TeamSheet(string caption,int height){
-                return new Form{Text=caption,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
+                var dialog=new Form{Text=caption,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
                     AutoScaleMode=AutoScaleMode.None,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,
                     ShowInTaskbar=false,ClientSize=new Size(U(508),Math.Min(height,Screen.FromControl(this).WorkingArea.Height-U(70)))};
+                Appearance.Attach(dialog);
+                return dialog;
             }
             void WorkerGuide(){
                 if(teamDialog)return;
@@ -145,7 +147,7 @@ namespace ComsolCli {
                             body.Controls.AddRange(new[]{text,note,action});
                             body.Paint+=delegate(object s,PaintEventArgs e){
                                 int scroll=body.AutoScrollPosition.Y;
-                                DrawTeamIcon(e.Graphics,glyph,U(25),U(top+20)+scroll,U(19),action==close?Color.Firebrick:Ocean);
+                                DrawTeamIcon(e.Graphics,glyph,U(25),U(top+20)+scroll,U(19),action==close?Danger:Ocean);
                                 using(var p=new Pen(Stroke))e.Graphics.DrawLine(p,U(24),U(top)+scroll,U(482),U(top)+scroll);
                                 if(action==limit){
                                     if(limit.Checked)DrawSurface(e.Graphics,Paper,U(298),U(top+13)+scroll,U(67),U(35),U(5),Stroke);
@@ -164,7 +166,7 @@ namespace ComsolCli {
                         var save=Tool("保存设置",delegate{
                             if(!limit.Checked)current=0;
                             else if(!Int32.TryParse(hours.Text,out current)||current<1||current>168){
-                                hours.Focus();hours.SelectAll();title.Text="请输入 1–168 小时";title.ForeColor=Color.Firebrick;return;
+                                hours.Focus();hours.SelectAll();title.Text="请输入 1–168 小时";title.ForeColor=Danger;return;
                             }
                             d.DialogResult=DialogResult.OK;
                         },true);

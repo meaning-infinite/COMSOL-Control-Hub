@@ -29,14 +29,19 @@ namespace ComsolCli {
                 if(pixels==0)return;
                 if(Math.Sign(pixels)!=Math.Sign(pending))pending=0;
                 pending+=pixels;
+                if(!Appearance.Motion) {Step();return;}
                 if(!timer.Enabled)timer.Start();
             }
             public void Step(){
                 if(!owner.Visible||owner.IsDisposed){Stop();return;}
                 int distance=(int)Math.Round(pending);
                 if(distance==0){timer.Stop();if(Settled!=null)Settled();return;}
-                int delta=Math.Sign(distance)*(int)Math.Ceiling(Math.Abs(distance)*.29);
-                if(apply(delta)!=delta){Stop();if(Settled!=null)Settled();}else pending-=delta;
+                int delta=Appearance.Motion?Math.Sign(distance)*(int)Math.Ceiling(Math.Abs(distance)*.29):distance;
+                if(apply(delta)!=delta){Stop();if(Settled!=null)Settled();}
+                else {
+                    pending-=delta;
+                    if(!Appearance.Motion){timer.Stop();if(Settled!=null)Settled();}
+                }
             }
             public static int Shift(ScrollBar bar,int delta){
                 int old=bar.Value;
@@ -182,8 +187,8 @@ namespace ComsolCli {
                     if(DrawMode==DrawMode.OwnerDrawFixed)
                         OnDrawItem(new DrawItemEventArgs(g,Font,rect,i,selected?DrawItemState.Selected:DrawItemState.Default));
                     else{
-                        if(selected)g.FillRectangle(SystemBrushes.Highlight,rect);
-                        WriteLine(g,GetItemText(Items[i]),Font,selected?SystemColors.HighlightText:ForeColor,rect);
+                        if(selected)using(var fill=new SolidBrush(Ocean))g.FillRectangle(fill,rect);
+                        WriteLine(g,GetItemText(Items[i]),Font,selected?OnAccent:ForeColor,rect);
                     }
                 }
             }
