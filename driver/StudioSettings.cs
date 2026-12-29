@@ -55,9 +55,10 @@ namespace ComsolCli
                 wrap.Controls.Add(field); card.Controls.Add(wrap); layout();
                 return field;
             }
-            readonly Button[] tabs=new Button[5], toggles=new Button[5];
+            static readonly string[] Sections={"介绍","工作目录","作业与更新","快捷键","更新日志","赞赏"};
+            readonly Button[] tabs=new Button[Sections.Length], toggles=new Button[5];
             readonly TextBox[] fields=new TextBox[4];
-            readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[5];
+            readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[Sections.Length];
             readonly Label directoryHelp, updateInfo;
             const string DirectoryHelp="重启后生效。已有文件留在原处。";
             readonly Button check, install, save;
@@ -76,11 +77,10 @@ namespace ComsolCli
                 var content=new System.Windows.Forms.Panel {Dock=DockStyle.Fill,BackColor=Paper,Padding=new Padding(22,16,22,16)};
                 Controls.Add(content);
                 Controls.Add(menu);
-                string[] sections={"介绍","工作目录","作业与更新","快捷键","赞赏"};
                 RightButton(menu,"提交反馈",14,104,delegate {if(Feedback!=null) Feedback();});
-                for(int i=0;i<sections.Length;i++) {
+                for(int i=0;i<Sections.Length;i++) {
                     int index=i;
-                    tabs[i]=MakeButton(menu,sections[i],18+108*i,14,100,delegate { SelectSection(index); });
+                    tabs[i]=MakeButton(menu,Sections[i],18+98*i,14,94,delegate { SelectSection(index); });
                     tabs[i].Font=new Font(Font,FontStyle.Bold);
                     pages[i]=new SmoothPanel {Dock=DockStyle.Fill,AutoScroll=true,Visible=false,Size=new Size(816,504)};
                     content.Controls.Add(pages[i]);
@@ -216,7 +216,8 @@ namespace ComsolCli
                 install.Left-=132;
                 install.BackColor=Blue;
                 install.ForeColor=Color.White;
-                pages[4].Controls.Add(new Thanks(ui.installation));
+                BuildChanges();
+                pages[5].Controls.Add(new Thanks(ui.installation));
                 SelectSection(1);
                 Sync();
             }
@@ -268,6 +269,27 @@ namespace ComsolCli
                 pages[3].Controls.Add(filter);
             }
             public Action Feedback {get;set;}
+            ChangeLog changes;
+            void BuildChanges() {
+                var page=pages[4];
+                page.AutoScroll=false;
+                var header=new StudioPanel {BackColor=Snow,Dock=DockStyle.Top,Height=58,Width=816};
+                var prompt=Caption(header,"搜索更新",11,true);
+                prompt.Width=88;prompt.Anchor=AnchorStyles.Left|AnchorStyles.Top;
+                var query=Input(header,"版本号、日期或更新内容","",new Rectangle(112,11,430,36));
+                query.Name="changeSearch";
+                var count=Caption(header,"",11,false);
+                count.TextAlign=ContentAlignment.MiddleRight;
+                count.SetBounds(572,11,220,36);
+                count.Anchor=AnchorStyles.Right|AnchorStyles.Top;
+                changes=new ChangeLog(ui.installation,ui.version,query,count);
+                page.Controls.Add(changes);
+                page.Controls.Add(header);
+            }
+            public void OpenChanges() {
+                SelectSection(4);
+                changes.ResetView();
+            }
             public void OpenKeys() { SelectSection(3); }
             public void OpenIntro() { SelectSection(0); }
             public void OpenFolders() { SelectSection(1); }
@@ -322,6 +344,7 @@ namespace ComsolCli
                 toggles[id]=button;
             }
             void SelectSection(int index) {
+                if(index==4) changes.LoadEntries();
                 if(index==0 && pages[0].Controls.Count==0) pages[0].Controls.Add(new Guide(ui.installation,zoom));
                 for(int i=0;i<pages.Length;i++) {
                     pages[i].Visible=i==index;

@@ -83,6 +83,9 @@ try {
                 throw "Layout collision at $case"
             }
             if ((Field brand).PreferredWidth -gt (Field brand).Width){throw "Truncated brand at $case"}
+            $link=Field version
+            if($link.Top -lt (Field brand).Bottom -or $link.Bottom -ge (Field nav)[0].Top -or
+               $link.Right -gt (Field rail).Width){throw "Version link collision at $case"}
             Write-Output "PASS native layout at $case"
         }
         if ((Field brand).Text -ne 'COMSOL Hub' -or (Field version).Text -ne 'v9.8.7') {throw 'brand layout'}
@@ -117,8 +120,28 @@ try {
         if([math]::Abs((Field popup).Left-$bounds.Left-($bounds.Width-(Field popup).Width)/2) -gt 2 -or
            [math]::Abs((Field popup).Top-$bounds.Top-($bounds.Height-(Field popup).Height)/2) -gt 2){throw 'Popup center'}
         $settings=Field preferences
-        $settings.GetType().GetMethod('SelectSection',$flags).Invoke($settings,@(4))
-        $donation=$settings.GetType().GetField('pages',$flags).GetValue($settings)[4].Controls[0]
+        $tabs=$settings.GetType().GetField('tabs',$flags).GetValue($settings)
+        $tabs[4].PerformClick()
+        $changes=$settings.Controls.Find('changeLog',$true)[0]
+        $query=$settings.Controls.Find('changeSearch',$true)[0]
+        $rows=$changes.GetType().GetField('rows',$flags).GetValue($changes)
+        $total=$rows.Count
+        if(!$changes.Visible -or $tabs[4].Text -ne '更新日志' -or $total -lt 110){throw 'Incomplete change log'}
+        for($i=1;$i -lt $total;$i++){
+            if($rows[$i].Number -gt $rows[$i-1].Number -or $rows[$i].Top -le $rows[$i-1].Top){throw 'Unsorted change log'}
+        }
+        foreach($key in 'v4.8.2','2026-12-29','comsol batch'){
+            $query.Text=$key
+            if(!$rows.Count -or $rows.Count -ge $total){throw "Change log query $key"}
+        }
+        $query.Text='unmatched-719a'
+        if($rows.Count){throw 'Stale change log search results'}
+        (Field popup).Close()
+        (Field version).PerformClick()
+        if(!(Field popup).Visible -or !$changes.Visible -or $query.Text -or $rows.Count -ne $total){throw 'Version shortcut'}
+        Write-Output 'PASS version link, settings tab, numeric ordering, search and reset'
+        $tabs[5].PerformClick()
+        $donation=$settings.GetType().GetField('pages',$flags).GetValue($settings)[5].Controls[0]
         try {
             $images=@()
             foreach($amount in '￥5.00','￥9.90','￥19.90','￥50.00','自定义') {

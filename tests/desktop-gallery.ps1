@@ -19,7 +19,7 @@ function Save-DesktopFrame([string]$Page) {
     [Windows.Forms.Application]::DoEvents()
     for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
     $path = Join-Path $destination "studio-$Page.png"
-    $surface = if($Page -in 'settings','thanks','keys','folders','updates' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
+    $surface = if($Page -in 'settings','thanks','keys','folders','updates','changes' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
     $image = [Drawing.Bitmap]::new($surface.ClientSize.Width,$surface.ClientSize.Height)
     $origin=[Drawing.Point]::Empty
     $surface.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$surface.Size))
@@ -122,9 +122,11 @@ try {
     Save-DesktopFrame folders
     $preferences.GetType().GetMethod('SelectSection',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($preferences,@(2))
     Save-DesktopFrame updates
-    $preferences.GetType().GetMethod('SelectSection',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($preferences,@(4))
+    $preferences.OpenChanges()
+    Save-DesktopFrame changes
+    $preferences.GetType().GetMethod('SelectSection',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($preferences,@(5))
     Save-DesktopFrame thanks
-    $dialog=$preferences.GetType().GetField('pages','Instance,NonPublic').GetValue($preferences)[4].Controls[0]
+    $dialog=$preferences.GetType().GetField('pages','Instance,NonPublic').GetValue($preferences)[5].Controls[0]
     foreach($amount in '￥5.00','￥9.90','￥19.90','￥50.00','自定义') {
         ($dialog.Controls | Where-Object Text -eq $amount).PerformClick()
         $code=$dialog.Controls | Where-Object {$_ -is [Windows.Forms.PictureBox]}

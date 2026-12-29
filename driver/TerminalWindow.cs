@@ -53,7 +53,8 @@ namespace ComsolCli
             }
             readonly StudioPanel rail=new StudioPanel {BackColor=Navy};
             readonly RailButton[] nav=new RailButton[8];
-            readonly Label brand=Caption("COMSOL Hub",Snow), version=Caption("",Stroke);
+            readonly Label brand=Caption("COMSOL Hub",Snow);
+            readonly VersionLink version=new VersionLink();
             readonly HostPicker targets=new HostPicker(true);
             sealed class SettingsWindow : Form {
                 protected override bool ProcessCmdKey(ref Message msg,Keys data) {
@@ -101,7 +102,7 @@ namespace ComsolCli
                 metaFont=Face(13,FontStyle.Regular);
                 Font=bodyFont;
                 foreach(var button in nav) if(button!=null) button.Font=sectionFont;
-                version.Font=status.Font=metaFont;
+                version.Font=Face(13,FontStyle.Bold); status.Font=metaFont;
                 if(jobs!=null) { jobs.Typography(headingFont,sectionFont); ScalePanels(); }
                 if(ready) { lock(ui.sync) ui.dirty=true; }
                 hostFont=Face(15,FontStyle.Bold);
@@ -149,6 +150,8 @@ namespace ComsolCli
                 }
                 version.Text=ui.version;
                 preferences=new SettingsPage(ui,RefreshPage);
+                version.AccessibleName=ui.version+"，查看更新日志";
+                version.Click+=delegate { OpenSettings(preferences.OpenChanges); };
                 preferences.Feedback=ShowFeedback;
                 preferences.Dock=DockStyle.Fill; popupStatus.Dock=DockStyle.Bottom; popupStatus.Height=U(33);
                 popupStatus.Padding=new Padding(14,0,0,0);
@@ -217,8 +220,9 @@ namespace ComsolCli
                 int mark=U(narrow?38:42),label=U(narrow?62:71);
                 logo.SetBounds(U(narrow?14:17),U(34)-mark/2,mark,mark);
                 brand.Font=Face(narrow?18:20,FontStyle.Bold);
-                brand.SetBounds(label,U(8),side-label-U(5),U(29));
-                version.SetBounds(label+U(1),U(35),side-label-U(6),U(20));
+                brand.SetBounds(label,U(6),side-label-U(5),U(29));
+                int tagWidth=TextRenderer.MeasureText(version.Text,version.Font,Size.Empty,TextFormatFlags.NoPadding).Width+U(35);
+                version.SetBounds(label+U(2),U(36),Math.Min(tagWidth,side-label-U(8)),U(23));
                 int[] order={0,7,1,2,4,3};
                 for(int i=0;i<order.Length;i++) nav[order[i]].SetBounds(0,U(68)+i*line,side,line);
                 nav[5].SetBounds(0,h-line,side/2,line);
@@ -279,13 +283,12 @@ namespace ComsolCli
                     if(focus!=null && focus.CanFocus) focus.Focus();
                 }
             }
-            void ShowKeys() {
-                ShowSettings();
-                preferences.OpenKeys();
-            }
-            void ShowSettings() {
+            void ShowKeys() { OpenSettings(preferences.OpenKeys); }
+            void ShowSettings() { OpenSettings(null); }
+            void OpenSettings(Action select) {
                 if(ui.renaming || ui.pendingConfirmation!=null || ui.installing) return;
-                if(!popup.Visible) preferences.OpenIntro();
+                if(select!=null) select();
+                else if(!popup.Visible) preferences.OpenIntro();
                 preferences.Sync();
                 popupStatus.Text="";
                 if(!popup.Visible) {

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.9.0" src="https://img.shields.io/badge/version-v4.9.0-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.9.1" src="https://img.shields.io/badge/version-v4.9.1-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -50,6 +50,8 @@
 2. 把 `.mph` 放入模型目录，默认是工具文件夹同级的 `models/`。也可以从资源管理器拖入本机列表添加快捷方式。列表自动刷新。
 3. 选择计算目标、运行模式、模型和 CPU 组。需要导出时再选配方。点击「提交作业」进入进度页，或用「连续提交」留在工作区。
 4. 点击首页项目卡片切换到对应设备的作业进度。
+
+点击左上角版本号，或打开「设置 → 更新日志」，可按版本、日期或关键词查找历次更新。
 
 首次关闭窗口时，可以选择直接退出或收起到系统托盘。以后可在「设置 → 作业与更新」中更改。
 
