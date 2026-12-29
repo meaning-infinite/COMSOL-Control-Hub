@@ -14,14 +14,16 @@ sealed class TeamService : ServiceBase {
         supervisor=new Thread(Supervise){IsBackground=true};
         supervisor.Start();
     }
+    // The service does not inherit the desktop launcher's PowerShell session.
+    internal static ProcessStartInfo WorkerProcess(string home){
+        return new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
+            "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \""+Path.Combine(home,"cli.ps1")+"\" -TeamWorker"){
+            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=home};
+    }
     void Supervise(){
         while(!stop.WaitOne(0)){
             try{
-                string home=Environment.GetCommandLineArgs()[1];
-                var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
-                    "-NoProfile -NonInteractive -File \""+Path.Combine(home,"cli.ps1")+"\" -TeamWorker"){
-                    UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=home};
-                using(var p=Process.Start(si)){
+                using(var p=Process.Start(WorkerProcess(Environment.GetCommandLineArgs()[1]))){
                     while(!p.WaitForExit(1000)){
                         if(stop.WaitOne(0)){
                             // Only stop the controller. Existing Batch processes retain their recovery files.

@@ -3,7 +3,7 @@ param([string]$Gallery,[int]$Dpi=96)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 $ScriptDir=$repo
-$script:CliVersion='v5.3.1'
+$script:CliVersion='v5.3.3'
 $Root=Join-Path ([IO.Path]::GetTempPath()) ('TEMP_hub_team_'+[guid]::NewGuid().ToString('N'))
 $StateDir=Join-Path $Root 'state'
 $QueueFile=Join-Path $StateDir 'queue.json'
@@ -71,11 +71,13 @@ try {
     # non-elevated process. The child can only open a synthetic test script.
     if (!$Gallery) {
         $fixture=Join-Path $Root "TEMP_Sam's setup.ps1"
-        foreach ($expected in 29,34,1,0) {
-            if ($expected -ne 29) {
+        foreach ($case in 'missing','restricted','service','exit','success') {
+            $expected=@{missing=29;restricted=29;service=34;exit=1;success=0}[$case]
+            if ($case -ne 'missing') {
                 $body='param($Mode,$ClientPid,$Report)'+[Environment]::NewLine
                 if ($expected -eq 34) {$body+='$Report.Stage=34;$Report.Step="注册服务";throw [ComponentModel.Win32Exception]::new(1069)'}
                 if ($expected -eq 1) {$body+='exit 1'}
+                if ($expected -eq 0) {$body+='if ((Get-ExecutionPolicy -Scope Process) -ne "RemoteSigned") {exit 90}'}
                 [IO.File]::WriteAllText($fixture,$body,[Text.Encoding]::UTF8)
             }
             $name='Local\HubSetup-'+[guid]::NewGuid().ToString('N')
@@ -83,16 +85,37 @@ try {
             $diag=@{}
             try {
                 $arguments=New-TeamInstallerArguments $fixture $name
-                $child=Start-Process -FilePath (Join-Path $PSHOME powershell.exe) -ArgumentList ('-NonInteractive -ExecutionPolicy Bypass '+$arguments) -NoNewWindow -Wait -PassThru
-                try {$diag.ExitCode=$child.ExitCode} finally {$child.Dispose()}
+                # Reproduce the old launch with a Restricted parent. Never inject
+                # the test runner's own execution policy into the child.
+                if ($case -eq 'restricted') {$arguments=$arguments.Replace('-ExecutionPolicy RemoteSigned ','')}
+                $si=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME powershell.exe),$arguments)
+                $si.UseShellExecute=$false;$si.CreateNoWindow=$true
+                $si.EnvironmentVariables['PSExecutionPolicyPreference']='Restricted'
+                $child=[Diagnostics.Process]::Start($si)
+                try {$child.WaitForExit();$diag.ExitCode=$child.ExitCode} finally {$child.Dispose()}
                 Read-TeamDiagnosticMap $map $diag
             } finally {$map.Dispose()}
             Assert-Team ($diag.ExitCode -eq $expected) "installer status $expected / $($diag.ExitCode)"
             $details=Format-TeamDiagnostic $diag
             if ($expected -eq 29) {Assert-Team ($diag.Step -like '*TeamMachine*' -and $diag.Type -and $details -notlike "*$Root*") "startup failure $details"}
+            if ($case -eq 'restricted') {
+                Assert-Team ($diag.Policy -eq 'Restricted' -and $diag.ProcessPolicy -eq 'Restricted' -and $details -match 'MachinePolicy=') "old launch must report Restricted / 29: $details"
+            }
             if ($expected -eq 34) {Assert-Team ($details -match '注册服务' -and $details -match 'Win32 1069' -and $details -match 'L2') "service failure $details"}
             if ($expected -eq 1) {Assert-Team ($details -match '退出码  1' -and $details -match 'ComsolHubTeam' -and !$diag.Type) 'unexpected installer exit'}
         }
+        # Compile the production argument builder without registering or starting a service.
+        $source=[IO.File]::ReadAllText((Join-Path $repo 'driver\TeamService.cs'))
+        $source+='public static class WorkerProbe {public static System.Diagnostics.ProcessStartInfo Build(string home){return TeamService.WorkerProcess(home);}}'
+        Add-Type -TypeDefinition $source -ReferencedAssemblies 'System.ServiceProcess.dll'
+        $fake=[IO.Directory]::CreateDirectory((Join-Path $Root 'TEMP_mock worker')).FullName
+        $worker='param([switch]$TeamWorker) if (!$TeamWorker -or (Get-ExecutionPolicy -Scope Process) -ne "RemoteSigned") {exit 91};exit 0'
+        [IO.File]::WriteAllText((Join-Path $fake 'cli.ps1'),$worker,[Text.Encoding]::UTF8)
+        $si=[WorkerProbe]::Build($fake)
+        $si.EnvironmentVariables['PSExecutionPolicyPreference']='Restricted'
+        $child=[Diagnostics.Process]::Start($si)
+        try {$child.WaitForExit();Assert-Team ($child.ExitCode -eq 0) "worker policy $($child.ExitCode)"} finally {$child.Dispose()}
+        'PASS Restricted / 29 reproduced, installer and worker load local fixtures via process-only RemoteSigned'
         $msg=Protect-TeamDiagnostic 'File D:\A private folder\install.ps1 cannot be loaded because running scripts is disabled.'
         Assert-Team ($msg -notmatch 'private' -and $msg -match 'scripts is disabled') 'preserve policy failures after the path'
         $redacted=Format-TeamDiagnostic @{Reason='NODE5.CTUI27.fake D:\Users\private';Id='password=private';Step='测试'}
@@ -279,7 +302,7 @@ try {
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.3.1',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.3.3',[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
@@ -288,7 +311,7 @@ try {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
             })
-            @{Id="target$i";Version="v5.3.1";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+            @{Id="target$i";Version="v5.3.3";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})

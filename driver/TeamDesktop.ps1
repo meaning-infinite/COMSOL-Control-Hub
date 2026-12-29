@@ -143,8 +143,8 @@ function New-TeamDiagnosticMap([string]$name) {
     [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew($name,16384,'ReadWrite','None',$acl,'None')
 }
 function New-TeamInstallerArguments([string]$file,[string]$channel) {
-    # Invoke the file under the effective execution policy. Catch errors before
-    # parameter binding or #requires as well as errors inside TeamMachine.
+    # UAC starts a separate Windows PowerShell session. Scope RemoteSigned to
+    # that session only. Group Policy and AppLocker remain authoritative.
     if ($channel -cnotmatch '^Local\\HubSetup-[0-9a-f]{32}$' -or $file -match '["\r\n]') {throw '安装参数无效'}
     $body={
         $ErrorActionPreference='Stop'
@@ -166,6 +166,11 @@ function New-TeamInstallerArguments([string]$file,[string]$channel) {
                 $r.Reason=$e.Message
                 $r.Policy=[string](Get-ExecutionPolicy -ErrorAction SilentlyContinue)
                 $r.Language=[string]$ExecutionContext.SessionState.LanguageMode
+                if ($rc -eq 29) {
+                    $r.MachinePolicy=[string](Get-ExecutionPolicy -Scope MachinePolicy -ErrorAction SilentlyContinue)
+                    $r.UserPolicy=[string](Get-ExecutionPolicy -Scope UserPolicy -ErrorAction SilentlyContinue)
+                    $r.ProcessPolicy=[string](Get-ExecutionPolicy -Scope Process -ErrorAction SilentlyContinue)
+                }
                 foreach ($key in 'Reason','Id') {
                     $v=[string]$r[$key]
                     $r[$key]=$v.Substring(0,[Math]::Min(640,$v.Length))
@@ -184,7 +189,7 @@ function New-TeamInstallerArguments([string]$file,[string]$channel) {
     }
     $escaped=[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($file)
     $source=$body.ToString().Replace('__CHANNEL__',$channel).Replace('__PID__',[string]$PID).Replace('__FILE__',$escaped)
-    '-NoProfile -WindowStyle Hidden -Command "& {'+$source+'}"'
+    '-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -Command "& {'+$source+'}"'
 }
 function Read-TeamDiagnosticMap($map,$diag) {
     $stream=$map.CreateViewStream(0,16384,'Read')
@@ -194,7 +199,7 @@ function Read-TeamDiagnosticMap($map,$diag) {
         $json=[Text.Encoding]::UTF8.GetString($bytes,0,$n).TrimEnd([char]0)
         if (!$json) {return}
         $r=$json | ConvertFrom-Json
-        foreach ($key in 'Step','Type','HResult','Native','Line','Id','Reason','Policy','Language') {$diag[$key]=[string]$r.$key}
+        foreach ($key in 'Step','Type','HResult','Native','Line','Id','Reason','Policy','Language','MachinePolicy','UserPolicy','ProcessPolicy') {$diag[$key]=[string]$r.$key}
     } finally {$stream.Dispose()}
 }
 function Invoke-TeamDeployment($diag) {
@@ -266,6 +271,9 @@ function Format-TeamDiagnostic($diag) {
         if ($codes.Count) {Protect-TeamDiagnostic ($codes -join '  ·  ')}
         if ($diag.Id -and $diag.Id -ne $diag.Reason) {"错误 ID  $(Protect-TeamDiagnostic $diag.Id)"}
         if ($diag.Policy -or $diag.Language) {"安装进程  $($diag.Policy)  $($diag.Language)"}
+        if ($diag.ProcessPolicy) {
+            "Process=$($diag.ProcessPolicy)  MachinePolicy=$($diag.MachinePolicy)  UserPolicy=$($diag.UserPolicy)"
+        }
         if ($diag.ExitCode -and !$diag.Type) {
             '安装进程未返回详细错误'
             # The desktop may run under a different identity or process policy.
@@ -309,6 +317,10 @@ function Enable-TeamWorker($ui,$request) {
         $e=$_.Exception.GetBaseException()
         $summary=$e.Message
         if ($diag.Step -eq '核对注册信息') {$summary='无法核对计算端注册信息'}
+        if ($diag.ExitCode -eq 29 -and $diag.Policy -in 'Restricted','AllSigned' -and
+            ($diag.MachinePolicy -in 'Restricted','AllSigned' -or $diag.UserPolicy -in 'Restricted','AllSigned')) {
+            $summary='安装脚本受组策略限制，请联系站点管理员'
+        }
         if ($diag.Native -eq 1069) {$summary='服务登录失败，请检查计算账户和服务登录权限'}
         if (!$diag.Reason -and !$diag.ExitCode) {$diag.Reason=$e.Message}
         if (!$diag.Type -and !$diag.ExitCode) {
