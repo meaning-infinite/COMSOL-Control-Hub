@@ -3,7 +3,7 @@ setlocal DisableDelayedExpansion
 rem Windows PowerShell must find its own modules first when started from PowerShell 7.
 if defined PSModulePath set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules;%PSModulePath%"
 chcp 65001 >nul
-title COMSOL Export CLI - Offline Update
+title COMSOL Hub - Offline Update
 set "COMSOL_OFFLINE_INSTALLER=%~dp0update.ps1"
 setlocal EnableDelayedExpansion
 rem Parse this block before the installer replaces the running batch file.

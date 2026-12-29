@@ -10,7 +10,8 @@ $version = $Matches[1]
 $dist = Join-Path $PSScriptRoot 'dist'
 [IO.Directory]::CreateDirectory($dist) | Out-Null
 $key = (Get-Date -Format 'yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
-$zip = Join-Path $dist ("comsol-export-$version-$key.zip")
+$zip = Join-Path $dist "COMSOL-Hub-$version.zip"
+if (Test-Path -LiteralPath $zip) { $zip = Join-Path $dist "COMSOL-Hub-$version-$key.zip" }
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("TEMP_comsol_pack_$key")
 $root = Join-Path $stage 'COMSOL-Hub'
 try {

@@ -17,6 +17,14 @@ try {
     & (Join-Path $source 'pack.ps1')
     $zip = (Get-ChildItem -LiteralPath (Join-Path $source 'dist') -Filter '*.zip').FullName
     $hash = (Get-FileHash $zip).Hash
+    $cli = [IO.File]::ReadAllText((Join-Path $source 'cli.ps1'))
+    if ($cli -notmatch '(?m)^\s*\$script:CliVersion\s*=\s*''(v\d+\.\d+\.\d+)''') { throw 'missing version' }
+    $version = $Matches[1]
+    if ([IO.Path]::GetFileName($zip) -cne "COMSOL-Hub-$version.zip") { throw 'unexpected offline package name' }
+    & (Join-Path $source 'pack.ps1')
+    $repeat = @(Get-ChildItem -LiteralPath (Join-Path $source 'dist') -Filter "COMSOL-Hub-$version-*.zip")
+    if ($repeat.Count -ne 1 -or (Get-FileHash $zip).Hash -ne $hash) { throw 'repack did not preserve first ZIP' }
+    Write-Output 'PASS COMSOL Hub versioned filename and non-destructive repack'
     [IO.File]::WriteAllText((Join-Path $deploy 'update.ps1'), 'throw "legacy updater called"')
     [IO.File]::WriteAllText((Join-Path $deploy 'README.md'),'prior version')
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $source 'update.ps1') -Offline $zip -InstallDir $deploy
@@ -79,6 +87,11 @@ try {
         throw 'a locked file did not roll back the earlier launcher change'
     }
     Write-Output 'PASS installation rolls back when a destination file is locked'
+    $previousName = Join-Path $dist "comsol-export-$version-20261203123456-1234abcd.zip"
+    [IO.File]::Move($currentZip,$previousName)
+    if ((Invoke-Launcher) -ne 0 -or (Get-FileHash $previousName).Hash -ne $hash) { throw 'old versioned package was not recognized' }
+    Write-Output 'PASS old comsol-export versioned package remains usable'
+    $currentZip = $previousName
     $legacyZip = Join-Path $dist 'comsol-export-20261203123456-1234abcd.zip'
     Copy-Item -LiteralPath $currentZip -Destination $legacyZip
     [IO.File]::Delete($currentZip)

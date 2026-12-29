@@ -1,6 +1,6 @@
 # COMSOL Hub · 命令行与 API
 
-> 最后更新 2026-12-29 · 对应 v5.0.2 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
+> 最后更新 2026-12-30 · 对应 v5.0.3 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
 > 接口与内部约定的参考手册，随版本持续更新。使用说明见 [README.md](../README.md)，配方写法见 [recipes/README.md](../recipes/README.md)。
 
 ## 1. 分层与调用链
@@ -489,9 +489,11 @@ static void exportFoo(Job j, int i) throws Exception {
 
 每个模型文件夹都直接包含 `EXPORT_MANIFEST.md` 与实际导出的 CSV、PNG 或求解记录。单选和多选采用相同结构，旧队列中的批次索引仅用于原批次。正常失败列出请求但缺失的产物；在驱动启动前失败或被外部终止时，调度器记录状态、规格和已落盘文件。作业目录各自独占；输入 MPH 不做手工整文件复制，导出通过 `ModelUtil.loadCopy` 读取。
 
-`pack.ps1` 根据 `release.psd1` 在工具目录的 `dist/` 生成 `comsol-export-vX.Y.Z-<时间戳>-<标识>.zip`，包内含逐文件 SHA-256 清单。
+`pack.ps1` 根据 `release.psd1` 在工具目录的 `dist/` 生成 `COMSOL-Hub-vX.Y.Z.zip`，包内含逐文件 SHA-256 清单。同版本重复打包会附加时间戳和随机标识，保留已有文件。
 
-双击 `update-offline.bat`（或调用 `update.ps1 -AutoOffline`）只扫描同级 `dist/`。支持上述文件名、`comsol-export-vX.Y.Z.zip`、旧版提交号后缀及 `COMSOL导出CLI_vX.Y.Z.zip`。旧式 `comsol-export-<时间戳>[-<标识>].zip` 从包内读取版本。按主、次、修订号的数值选最高版，同版本优先取修改时间较新的包，再按文件名降序。自动更新核对包内版本和文件清单，拒绝降级。校验失败时显示原因，保留原包。
+**从 v5.0.2 及更早版本升级**　旧安装器无法自动识别新包名。首次升级可在原安装目录打开 PowerShell，运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Offline .\dist\COMSOL-Hub-v5.0.3.zip`。请按实际版本填写包名。升级后可直接双击离线更新。
+
+双击 `update-offline.bat`（或调用 `update.ps1 -AutoOffline`）只扫描同级 `dist/`。支持新文件名及旧版的 `comsol-export-vX.Y.Z.zip`、旧版提交号后缀及 `COMSOL导出CLI_vX.Y.Z.zip`。旧式 `comsol-export-<时间戳>[-<标识>].zip` 从包内读取版本。按主、次、修订号的数值选最高版，同版本优先取修改时间较新的包，再按文件名降序。自动更新核对包内版本和文件清单，拒绝降级。校验失败时显示原因，保留原包。
 
 安装前将有变动的原文件备份至 `_backup/`，安装失败时回滚。指定 ZIP 仍可用 `update.ps1 -Offline <zip>`，从其他目录部署时加 `-InstallDir <安装目录>`。在线更新入口为 `update.bat`。
 
@@ -705,6 +707,7 @@ v4.7.0 支持在两栏内右键操作。选中文件后按 `Ctrl+C` 复制或 `C
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v5.0.3 | 2026-12-30 | 离线包改用 `COMSOL-Hub-vX.Y.Z.zip`。更新程序同时识别新旧包名，同版本重复打包保留已有文件。 |
 | v5.0.2 | 2026-12-30 | 团队标题后分设改名与设置图标。成员资料改为页内增改，恢复独立的权限管理页，可按计算端和控制端调整授权。固定表头高度，修复团队弹窗开关残影与黑块。 |
 | v5.0.1 | 2026-12-30 | 重做团队概览，增加全员可见的七日作业趋势及并行容量。管理中心不计入算力。合并成员与用量、计算与存储，设置改用概览齿轮。修正双击和菜单切换闪烁。 |
 | v5.0.0 | 2026-12-29 | 新增团队模式、成员授权、按处理器组调度、加急并行和人工排序。团队作业进度持久化并显示预计等待和自由度。支持成员目录迁移、校验后选择保留原件、磁盘统计和旧版本限制预检。计算端需单独部署调度服务并验证系统策略。 |

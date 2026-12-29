@@ -1,4 +1,4 @@
-﻿# COMSOL 导出 CLI 更新脚本：从 GitHub 拉最新版，保留 logs / output / models 与机器配置
+﻿# COMSOL Hub 更新脚本：从 GitHub 拉最新版，保留 logs / output / models 与机器配置
 # 仓库是公开的，不需要 token；若哪天改回私有，脚本会在 401/403 时提示粘贴 token。
 param(
     [string]$Repo = 'meaning-infinite/COMSOL-Hub',
@@ -43,7 +43,7 @@ function Find-OfflinePackage([string]$dist, [switch]$Optional) {
     if (-not [IO.Directory]::Exists($dist)) { throw "请将离线发布包放入 $dist 后重试。" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $packages = foreach ($file in Get-ChildItem -LiteralPath $dist -Filter '*.zip' -File) {
-        if ($file.Name -match '^(?:comsol-export-v|COMSOL导出CLI_v)(\d+\.\d+\.\d+)(?:-[\w-]+)?\.zip$') {
+        if ($file.Name -match '^(?:COMSOL-Hub-v|comsol-export-v|COMSOL导出CLI_v)(\d+\.\d+\.\d+)(?:-[\w-]+)?\.zip$') {
             $version = [version]$Matches[1]
         } elseif ($file.Name -match '^comsol-export-\d{12,14}(?:-[0-9a-f]{8})?\.zip$') {
             # 旧 pack.ps1 只在文件名写时间戳。从包中读版本，无需展开。
@@ -58,7 +58,7 @@ function Find-OfflinePackage([string]$dist, [switch]$Optional) {
         [pscustomobject]@{ Version=$version; File=$file; Modified=$file.LastWriteTimeUtc; Name=$file.Name }
     }
     $latest = $packages | Sort-Object Version,Modified,Name -Descending | Select-Object -First 1
-    if (-not $latest -and -not $Optional) { throw "在 $dist 中找不到 COMSOL 导出 CLI 离线发布包。" }
+    if (-not $latest -and -not $Optional) { throw "在 $dist 中找不到 COMSOL Hub 离线包（COMSOL-Hub-vX.Y.Z.zip）。" }
     return $latest
 }
 
