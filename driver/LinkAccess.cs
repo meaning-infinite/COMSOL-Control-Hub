@@ -96,29 +96,42 @@ namespace ComsolCli {
             if(Below(path,limit))return limit;
             throw new InvalidDataException();
         }
+        public static bool TeamManaged;
+        int teamMask,teamAgent;
+        string teamOwner="";
+        public void TeamGrant(int mask,int agent,string owner=""){
+            lock(gate){
+                if(teamMask==mask&&teamAgent==agent&&teamOwner==owner)return;
+                teamOwner=owner;
+                teamMask=mask;teamAgent=agent;published="";lastSent="";AccessRevision++;
+            }
+        }
+        bool ManagedPeer {get{return TeamManaged&&paired&&!personal;}}
         int agentMask, peerMask=7;
         bool shareWindow=true, manualDisk, manualMove;
         public int DiskEdit {get{lock(gate)return DiskMask==0?0:manualMove?2:1;}}
-        public int DiskMask {get{lock(gate)return paired&&!personal&&manualDisk&&(peerMask&Inspect)!=0?peerMask:0;}}
+        public int DiskMask {get{lock(gate)return !ManagedPeer&&paired&&!personal&&manualDisk&&(peerMask&Inspect)!=0?peerMask:0;}}
         public bool UnscopedJobs {get{return modelScope==""&&resultScope==""&&Allows(0,false);}}
-        public bool ShareWindow {get{return shareWindow&&modelScope==""&&resultScope==""&&Allows(0,false);}}
+        public bool ShareWindow {get{return !ManagedPeer&&shareWindow&&modelScope==""&&resultScope==""&&Allows(0,false);}}
         public const int Inspect=1, Submit=2, Download=4, ReadResult=8, UpdateHub=16;
         bool CanGrantUpdate { get { return paired && workspace.Length!=0; } }
         public string OutputRoot {get{return outputRoot??Path.Combine(Path.GetDirectoryName(folder),"output");}}
         public string PairRoot {get{return Path.Combine(Path.GetDirectoryName(profile),"workspaces",workspace);}}
         public string ExportRoot {get{return permittedOutput.Length==0?OutputRoot:Child(OutputRoot,permittedOutput);}}
         public bool HasAgent {get{return agentMask!=0 && (!paired||personal);}}
-        public int AgentMask {get{return agentMask;}}
+        public int AgentMask {get{return ManagedPeer?agentMask&teamAgent:agentMask;}}
         public int AccessRevision {get;private set;}
-        public int RemoteMask {get{return peerMask;}}
+        public int RemoteMask {get{return ManagedPeer?peerMask&teamMask:peerMask;}}
         public bool Allows(int operation,bool agent) {
             lock(gate){
+                if(operation==10)return ManagedPeer&&!agent&&(RemoteMask&Inspect)!=0;
+                if(ManagedPeer&&(operation==4||operation==5))return false;
                 if(operation>=7&&operation<=9)return !agent&&(DiskMask&(1<<(operation-7)))!=0;
-                if(operation==6)return agent&&CanGrantUpdate&&(agentMask&UpdateHub)!=0;
+                if(operation==6)return agent&&CanGrantUpdate&&(AgentMask&UpdateHub)!=0;
                 if(operation<0||operation>5||operation==2&&modelScope!="")return false;
                 if(operation>=4&&agent)return false;
                 int access=operation==0?Inspect:operation==3||operation==5?Download:Submit;
-                return (peerMask&access)!=0 && (!agent||(agentMask&access)!=0);
+                return (RemoteMask&access)!=0 && (!agent||(AgentMask&access)!=0);
             }
         }
         public void ConfigurePaths(string root){
@@ -142,7 +155,7 @@ namespace ComsolCli {
             LoadPermissions();
             if(!pairingOnly || File.Exists(PolicyFile))return;
             agentMask=Inspect|Submit|Download|UpdateHub|(personal?ReadResult:0);
-            manualDisk=!personal;
+            manualDisk=!personal&&!TeamManaged;
             SavePermissions();
         }
         void LoadPermissions(){

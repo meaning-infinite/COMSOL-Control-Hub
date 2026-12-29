@@ -353,14 +353,14 @@ namespace ComsolCli
                 Graphics g=e.Graphics;
                 g.Clear(Navy);
                 if(hot && !Selected) DrawSurface(g,Color.FromArgb(36,67,99),8,3,Width-16,Height-6,9,Color.Empty);
-                if((kind<5 || kind==7) && Band<Bottom && Band+Height>Top) {
+                if((kind<5 || kind==7 || kind==8) && Band<Bottom && Band+Height>Top) {
                     DrawSurface(g,Ocean,8,Band-Top+3,Width-16,Height-6,9,Color.Empty);
                     DrawSurface(g,Color.FromArgb(91,218,231),14,Band-Top+10,Math.Max(6,Height/8),Height-20,4,Color.Empty);
                 }
                 Color ink=Selected?Snow:Color.FromArgb(211,225,242);
                 float scale=Height/46f;
                 var save=g.Save();
-                float left=kind>=5 && kind!=7?Width*.14f:Width*.205f;
+                float left=kind>=5 && kind!=7 && kind!=8?Width*.14f:Width*.205f;
                 g.TranslateTransform(left,13*scale);
                 g.ScaleTransform(scale,scale);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -378,6 +378,9 @@ namespace ComsolCli
                         g.DrawRectangle(p,1,2,18,12); g.DrawLine(p,10,14,10,18); g.DrawLine(p,5,18,15,18); break;
                     case 4:
                         g.DrawRectangle(p,1,2,18,4); g.DrawRectangle(p,3,6,14,12); g.DrawLine(p,7,10,13,10); break;
+                    case 8:
+                        g.DrawEllipse(p,6,1,7,7);g.DrawArc(p,2,11,15,13,180,180);
+                        g.DrawArc(p,14,4,5,6,280,150);g.DrawArc(p,14,12,7,10,275,85);break;
                     case 7:
                         g.DrawEllipse(p,1,1,6,6); g.DrawEllipse(p,13,13,6,6);
                         g.DrawLines(p,new[]{new Point(7,4),new Point(16,4),new Point(16,11)});
@@ -393,7 +396,7 @@ namespace ComsolCli
                     }
                 }
                 g.Restore(save);
-                int offset=(int)(left+(kind>=5 && kind!=7?29:37)*scale);
+                int offset=(int)(left+(kind>=5 && kind!=7 && kind!=8?29:37)*scale);
                 // Give three ideographs the same optical span as the four-character labels.
                 if((kind==0 || kind==7) && Text.Length==3) {
                     int span=TextRenderer.MeasureText(g,"作业进度",Font,Size.Empty,TextFormatFlags.NoPadding).Width;

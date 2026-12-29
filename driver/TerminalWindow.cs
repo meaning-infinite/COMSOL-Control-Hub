@@ -4,6 +4,7 @@ namespace ComsolCli
 {
     using System.Drawing;
     using System.Collections.Generic;
+    using ComsolCli.Workflows;
     using System.IO;
     using System.Windows.Forms;
 
@@ -52,7 +53,7 @@ namespace ComsolCli
                 }
             }
             readonly StudioPanel rail=new StudioPanel {BackColor=Navy};
-            readonly RailButton[] nav=new RailButton[8];
+            readonly RailButton[] nav=new RailButton[9];
             readonly Label brand=Caption("COMSOL Hub",Snow);
             readonly VersionLink version=new VersionLink();
             readonly HostPicker targets=new HostPicker(true);
@@ -76,7 +77,7 @@ namespace ComsolCli
             readonly TransferPage transfers;
             readonly JobsPage jobs;
             readonly Icon appIcon;
-            readonly string[] names={"工作区","作业进度","文件传输","设备管理","模型归档","设置","反馈","工作流"};
+            readonly string[] names={"工作区","作业进度","文件传输","设备管理","模型归档","设置","反馈","工作流","团队模式"};
             Control page;
             bool transfer,quitting,rendering,ready;
             string openingId,openingJob;
@@ -173,8 +174,9 @@ namespace ComsolCli
                 BuildHome();
                 BuildDevices();
                 InitFlows();
+                InitTeam();
                 Controls.AddRange(new Control[]{rail,status,cancel,accept});
-                foreach(var c in new Control[]{home,devicesPage,transfers,jobs,flows}) {
+                foreach(var c in new Control[]{home,devicesPage,transfers,jobs,flows,teamPane}) {
                     c.Visible=false; Controls.Add(c);
                 }
                 ready=true;
@@ -223,12 +225,12 @@ namespace ComsolCli
                 brand.SetBounds(label,U(6),side-label-U(5),U(29));
                 int tagWidth=TextRenderer.MeasureText(version.Text,version.Font,Size.Empty,TextFormatFlags.NoPadding).Width+U(35);
                 version.SetBounds(label+U(2),U(36),Math.Min(tagWidth,side-label-U(8)),U(23));
-                int[] order={0,7,1,2,4,3};
+                int[] order={0,7,1,2,4,3,8};
                 for(int i=0;i<order.Length;i++) nav[order[i]].SetBounds(0,U(68)+i*line,side,line);
                 nav[5].SetBounds(0,h-line,side/2,line);
                 nav[6].SetBounds(side/2,h-line,side-side/2,line);
                 if(lastIndex>=0) destination=nav[lastIndex].Top;
-                int top=U(74)+6*line,available=h-line-top-U(14);
+                int top=U(74)+order.Length*line,available=h-line-top-U(14);
                 targets.RowHeight=Math.Max(36,Math.Min(U(62),available/3));
                 int zone=targets.RowHeight*targets.Slots;
                 targets.SetBounds(U(9),h-line-zone-U(5),side-U(18),zone);
@@ -302,7 +304,8 @@ namespace ComsolCli
                 if(index==6) { ShowFeedback(); return; }
                 Modify(delegate {
                     ui.CloseLink(); ui.deviceMenu=ui.settings=false;
-                    transfer=index==2;flowOpen=index==7;
+                    transfer=index==2;flowOpen=index==7;teamOpen=index==8;
+                    if(teamOpen){teamTab=0;teamBuilt="";return;}
                     if(flowOpen){if(flows.Controls.Count==0)GuardFlow(()=>FlowHome(-1));return;}
                     if(index==3) ui.OpenDevices(ui.activeId);
                     else if(!transfer) ui.ActivateTab(index==0?View.Workspace:index==1?View.Progress:View.Archive);
@@ -326,7 +329,8 @@ namespace ComsolCli
                         ui.dirty=false;
                         if(openingId!=null && !ui.busy) {
                             if(openingId==ui.activeId) {
-                                if(returnPage==7) flowOpen=true;
+                                if(returnPage==8) teamOpen=true;
+                                else if(returnPage==7) flowOpen=true;
                                 else if(returnPage==3) ui.OpenDevices(ui.activeId);
                                 else if(returnPage!=2) {
                                     ui.Page(returnPage==0?View.Workspace:returnPage==4?View.Archive:View.Progress);
@@ -336,8 +340,10 @@ namespace ComsolCli
                             returnPage=-1; openingId=openingJob=null;
                         }
                         if(ui.settings) { ui.settings=false; BeginInvoke(new Action(ShowSettings)); }
-                        int index=ui.deviceMenu||ui.linkPage?3:flowOpen?7:transfer?2:ui.inArchive?4:ui.monitor?1:0;
-                        Control nextPage=index==7?(Control)flows:index==3?(Control)devicesPage:
+                        int index=ui.deviceMenu||ui.linkPage?3:teamOpen?8:flowOpen?7:transfer?2:ui.inArchive?4:ui.monitor?1:0;
+                        var tv=ui.teamData.Child("View");
+                        nav[8].Text=ui.teamData.Text("Title").Length>0?ui.teamData.Text("Title"):tv.Text("Name").Length>0?tv.Text("Name"):"团队模式";
+                        Control nextPage=index==8||index==1&&TeamProgress()?(Control)teamPane:index==7?(Control)flows:index==3?(Control)devicesPage:
                             index==2?(Control)transfers:index==0?(Control)home:jobs;
 
                         bool confirm=ui.pendingConfirmation!=null;
@@ -369,7 +375,8 @@ namespace ComsolCli
                             ui.linkPct>=0?ui.linkNote+"   "+ui.linkPct+"%":ui.restoringDevice?"正在恢复计算目标…":
                             index==0?(ui.remote?"远程工作区    "+ui.Active.Name:"模型目录    "+ui.ModelsPath):"";
                         if(layout) LayoutStudio();
-                        if(page==home) BindHome();
+                        if(page==teamPane) BindTeam(index==1);
+                        else if(page==home) BindHome();
                         else if(page==jobs) jobs.Sync();
                         else if(page==devicesPage) BindDevices();
                         if(popup.Visible) {

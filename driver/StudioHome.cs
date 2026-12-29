@@ -1,6 +1,8 @@
 namespace ComsolCli
 {
     using System.Collections.Generic;
+    using System.Linq;
+    using ComsolCli.Workflows;
     using System.Drawing;
     using System.Windows.Forms;
 
@@ -248,6 +250,7 @@ namespace ComsolCli
                 archive=Tool("归档模型",delegate {Modify(delegate { ui.workspace.pane=0; ui.Key(ConsoleKey.R,'\0',false,false); });});
                 submit=Tool("提交作业",delegate {Run(ConsoleKey.Enter);},true);
                 again=Tool("连续提交",delegate {Run(ConsoleKey.Enter,true);});
+                home.Controls.Add(teamMode);
                 home.Controls.AddRange(new Control[]{projects,previous,next,strip,cpu,cpuTitle,summary,submit,again,archive});
                 strip.Open=OpenProject;
                 cpu.Choose=delegate(int index) {
@@ -399,13 +402,15 @@ namespace ComsolCli
                     if(missing[i].Visible) missing[i].BringToFront();
                 }
                 int cy=bottom+U(12),btn=U(106),edge=w-btn*2-gap;
-                cpuTitle.SetBounds(0,cy,U(94),U(68));
+                cpuTitle.SetBounds(0,cy,U(94),U(30));
+                teamMode.SetBounds(0,cy+U(31),U(91),U(35));
                 cpu.SetBounds(U(96),cy,Math.Min(edge-U(110),Math.Max(U(428),(ui.workspace.layout.Length+1)*U(132))),U(68));
                 summary.SetBounds(edge,cy,2*btn+gap,U(25));
                 again.SetBounds(edge,cy+U(31),btn,U(37));
                 submit.SetBounds(w-btn,cy+U(31),btn,U(37));
             }
             void BindHome() {
+                teamMode.Visible=TeamProgress()||ui.teamData.Rows("Devices").Any();
                 strip.Bind(ui);
                 projects.Font=cpuTitle.Font=totals[0].Font=totals[1].Font=sectionFont;
                 for(int i=0;i<3;i++) {

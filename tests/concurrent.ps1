@@ -1,5 +1,6 @@
 ﻿#requires -Version 5.1
 # Separate real CLI processes share a private queue. Both COMSOL executables are fixtures.
+param([switch]$Team)
 $ErrorActionPreference = 'Stop'
 if ([Environment]::ProcessorCount -lt 2) { Write-Output 'SKIP concurrent workers require at least two cores'; return }
 $repo = Split-Path -Parent $PSScriptRoot
@@ -119,6 +120,48 @@ class Worker {
     $common = '-ComsolPath "'+$batch+'" -Models "..\models" -Recipe test -Mode solve -ModelIndex '
     $share = ' -Cores 1 -Heap 64m'
 
+    if ($Team) {
+        # Only this test's detached copy runs a one-shot dispatcher with fake service data.
+        $queueFile=Join-Path $local 'comsol-export/state/team-queue.json'
+        $code=[IO.File]::ReadAllText((Join-Path $scriptDir 'cli.ps1'))
+        $begin=$code.IndexOf('$script:TeamMachine=')
+        $end=$code.IndexOf('if ($CpuCheck)',$begin)
+        $fixture=@'
+$script:TeamManaged=$true
+$QueueFile=Join-Path $StateDir 'team-queue.json'
+function Get-Service { [pscustomobject]@{Status='Running'} }
+Initialize-CpuGroups
+if (!(Read-Team)) {
+    $c=New-TeamProfile '模拟团队' '管理员' ('f'*32)
+    $c.Authority=$c.Id;$c.Licenses=1
+    Save-Team $c '模拟接入'
+}
+'@
+        if ($begin -lt 0 -or $end -le $begin) {throw 'fixture hooks missing'}
+        $code=$code.Substring(0,$begin)+$fixture+[Environment]::NewLine+$code.Substring($end)
+        $code=$code.Replace('Invoke-Scheduler $null }','Invoke-Scheduler $null;exit 0 }')
+        [IO.File]::WriteAllText((Join-Path $scriptDir 'cli.ps1'),$code,[Text.Encoding]::UTF8)
+        $id=[guid]::NewGuid().ToString('N')
+        foreach($index in 1,1,2) {
+            $nonce=if ($index -eq 1){$id}else{[guid]::NewGuid().ToString('N')}
+            $ctl=Start-Controller ($common+$index+$share+' -RequestId '+$nonce) -Direct
+            $controllers+=$ctl;Wait-ExitCode $ctl 0
+        }
+        $submitted=@(Read-Jobs)
+        if ($submitted.Count -ne 2 -or $submitted[0].jobDir -notmatch '导出结果' -or !$submitted[0].teamKey) {throw 'team receipt or layout'}
+        $ctl=Start-Controller '-TeamWorker' -Direct
+        $controllers+=$ctl
+        $first=Wait-State 'A' 'running' $ctl
+        if (@(Read-Jobs)[1].status -ne 'pending') {throw 'license limit'}
+        [IO.File]::WriteAllText((Join-Path $first.jobDir 'TEMP_finish_solve'),'ok')
+        $second=Wait-State 'B' 'running' $ctl
+        [IO.File]::WriteAllText((Join-Path $second.jobDir 'TEMP_finish_solve'),'ok')
+        Wait-ExitCode $ctl 0
+        if ((@(Read-Jobs).status -join ',') -ne 'done,done') {throw 'team lifecycle'}
+        $success=$true
+        Write-Output 'PASS managed CLI, deduplicated submission, single dispatcher, license gate, solve and export fixtures'
+        return
+    }
     $a = Start-Controller ($common + '1' + $share) -answers @('2','1')
     $controllers += $a
     $b = Start-Controller ($common + '2' + $share)

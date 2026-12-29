@@ -1,6 +1,7 @@
 ﻿#requires -Version 5.1
 # A real paired link, local release ZIP and isolated updater. No solver, public
 # network, live MCP pipe, user installation, production preferences or UI.
+param([switch]$Team)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'driver/CpuPlacement.ps1')
@@ -90,6 +91,26 @@ try {
     $client=Get-HubInvitation $clients
     $client.Link.PairForUpdate($server.Link)
     Wait-Pair { $client.Link.PeerVersion -eq 'v1.0.0' -and $server.Link.PeerVersion -eq $current }
+    if ($Team) {
+        foreach ($src in 'Team','TeamControl','TeamDesktop'){. (Join-Path $repo "driver/$src.ps1")}
+        $Root=$box
+        $script:TeamManaged=$true
+        [ComsolCli.TerminalLink]::TeamManaged=$true
+        $worker=New-TeamProfile '服务器' '负责人' $server.Link.Workspace
+        $server.State.Next=[datetime]::MinValue
+        Wait-Pair {$client.State.Frame.Team.Me -eq 'center'}
+        Assert-Update (!$client.State.Frame.DiskMask -and !$client.State.Frame.AgentMask) 'team link starts without disk or Agent access'
+        $id=[guid]::NewGuid().ToString('N')
+        Send-TeamAction $client @{Op='同步';Id=$id;Name='光学组';Hours=24;Members=@(@{Id=[guid]::NewGuid().ToString('N');Name='研究生';Role='成员';Enabled=$true})}
+        Wait-Pair {$client.State.Frame.Team.TeamId -eq $id}
+        Assert-Update ($client.State.Frame.Team.Members.Count -eq 2) 'roster pushed to compute host'
+        $policy=$client.State.Frame.Team
+        Send-TeamAction $client @{Op='处理器组';Group=0;Limit=2;Extra=1;Version=$policy.Version}
+        Wait-Pair {$client.State.Frame.Team.Version -gt $policy.Version}
+        Assert-Update ($client.State.Frame.Team.Groups[0].Slots -eq 2) 'admin changes remote group capacity'
+        $script:TeamDb.Dispose()
+        return
+    }
     Sync-HubDisplay $clients $ui
     Sync-HubDisplay $workers $computeUi
     Assert-Update ($client.Info.Version -eq 'v1.0.0' -and $server.Info.Version -eq $current -and

@@ -243,7 +243,7 @@ namespace ComsolCli {
         public int Action,Mode,Group;
         public string Model,Job,LocalFile,LocalFolder,FileName,SavedFile;
         public string[] Recipes,DiskRows;
-        public string RemotePath,Edit;
+        public string RemotePath,Edit,RequestId; public bool Exclusive,TeamResult; public int Cores;
         public volatile bool Completed;
         public bool Accepted,Agent,FolderTransfer,MoveAfter;
         public string Result="";
@@ -252,7 +252,7 @@ namespace ComsolCli {
         WorkspaceRequest request, incoming, finished;
         const int UpdateWire=4,VersionWire=5;
         string localVersion="",peerVersion="",announcedVersion="",updateStatus="";
-        bool peerUpdates;
+        bool peerUpdates,peerTeam;
         int peerDisk;
         bool peerFolders;
         int peerEdit;
@@ -272,7 +272,7 @@ namespace ComsolCli {
         // Legacy peers never receive new opcodes. A nested key or a version string
         // inside a job label does not constitute a capability announcement.
         void ReadCapabilities(string frame){
-            peerDisk=0;peerFolders=false;peerEdit=0;peerUpdates=false;peerVersion="";
+            peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;peerUpdates=false;peerVersion="";
             if(!frame.Contains("\"HubVersion\"")&&!frame.Contains("\"DiskMask\""))return;
             try{
                 var data=new JavaScriptSerializer().DeserializeObject(frame) as Dictionary<string,object>;
@@ -282,6 +282,7 @@ namespace ComsolCli {
                 if(data!=null&&data.TryGetValue("DiskMask",out cap)&&cap is int)peerDisk=(int)cap&7;
                 if(data!=null&&data.TryGetValue("HubVersion",out version)&&ValidVersion(version as string)){
                     peerVersion=(string)version;
+                    peerTeam=data.TryGetValue("TeamVersion",out cap)&&Object.Equals(cap,1);
                     peerUpdates=data.TryGetValue("HubUpdate",out cap)&&Object.Equals(cap,1);
                 }
             }catch(ArgumentException){}catch(InvalidOperationException){}
@@ -305,13 +306,13 @@ namespace ComsolCli {
         public bool Queue(WorkspaceRequest q){
             lock(gate){
                 if(updateReserved||!online||!personal||stage!="ready"||request!=null||finished!=null||source!="")return false;
-                if(q==null||q.Action<1||q.Action>9||q.Action==6&&(!q.Agent||!peerUpdates||!Allows(6,true)))return false;
-                if(q.Action>=7&&(q.Agent||(peerDisk&(1<<(q.Action-7)))==0||q.RemotePath==null||q.RemotePath.Length>1024))return false;
+                if(q==null||q.Action<1||q.Action>10||q.Action==10&&(!peerTeam||q.Agent||q.FolderTransfer||q.Edit!=null||q.RemotePath==null||q.RemotePath.Length>100000)||q.Action==6&&(!q.Agent||!peerUpdates||!Allows(6,true)))return false;
+                if(q.Action>=7&&q.Action<=9&&(q.Agent||(peerDisk&(1<<(q.Action-7)))==0||q.RemotePath==null||q.RemotePath.Length>1024))return false;
                 if(q.MoveAfter&&(!q.FolderTransfer||peerEdit<1||q.Action==9&&!CanEdit(peerDisk,peerEdit,"move")))return false;
                 if(q.Edit!=null&&(q.Action!=8||q.Agent||q.FolderTransfer||String.IsNullOrEmpty(q.LocalFile)||q.LocalFile.Length>1024||!CanEdit(peerDisk,peerEdit,q.Edit)))return false;
                 if(q.FolderTransfer && (!peerFolders || (q.Action!=8 && q.Action!=9)))return false;
                 request=q;
-                string title=q.FolderTransfer?(q.Action==8?"发送文件夹":"接收文件夹"):q.Action==7?"浏览目录":q.Action==8?"发送文件":q.Action==9?"接收文件":q.Action==6?"请求更新计算端":q.Action==3?"取回结果":q.Action==4?"发送文件":q.Action==5?"接收文件":"提交作业";
+                string title=q.Action==10?"同步团队":q.FolderTransfer?(q.Action==8?"发送文件夹":"接收文件夹"):q.Action==7?"浏览目录":q.Action==8?"发送文件":q.Action==9?"接收文件":q.Action==6?"请求更新计算端":q.Action==3?"取回结果":q.Action==4?"发送文件":q.Action==5?"接收文件":"提交作业";
                 Display("busy",title,"目标 · 远程计算端","断开连接");
                 return true;
             }
@@ -319,7 +320,7 @@ namespace ComsolCli {
         void ResetExchange(){
             lock(gate){
                 incoming=null;lastSent=received=answer=source=destination="";
-                peerDisk=0;peerFolders=false;peerEdit=0;serving=peerUpdates=false;peerVersion=announcedVersion="";
+                peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;serving=peerUpdates=false;peerVersion=announcedVersion="";
                 if(request!=null){request.Accepted=false;request.Result=request.FolderTransfer?"文件夹传输中断，请检查路径、权限和磁盘空间。":"连接中断，请核对远程进度。";finished=request;request=null;}
             }
         }
@@ -498,7 +499,7 @@ namespace ComsolCli {
                 LogRequest(q,clock.Elapsed.TotalMilliseconds);
                 Complete(q);
             } else try{
-                int wire=q==null?(announcement==""?0:VersionWire):q.Action>=7?q.Action+9:q.Action==6?UpdateWire:q.Action==4?6:q.Action==5?7:q.Action;
+                int wire=q==null?(announcement==""?0:VersionWire):q.Action==10?32:peerTeam&&q.Action<=2?32+q.Action:q.Action>=7?q.Action+9:q.Action==6?UpdateWire:q.Action==4?6:q.Action==5?7:q.Action;
                 w.Write((byte)(wire+(q!=null&&q.Agent?8:0)));
                 if(wire==VersionWire){PutText(w,announcement);announcedVersion=announcement;}
                 if(q!=null){
@@ -506,6 +507,10 @@ namespace ComsolCli {
                     if(q.Action==3)PutText(w,q.Job);
                     else if(q.Action==4||q.Action==8){PutText(w,fileName);w.Write(fileLength);}
                     else if(q.Action<=2) {
+                        if(wire==33||wire==34){
+                            if(String.IsNullOrEmpty(q.RequestId))q.RequestId=Guid.NewGuid().ToString("N");
+                            PutText(w,q.RequestId);w.Write(q.Exclusive);w.Write(q.Cores);
+                        }
                         w.Write(q.Mode);w.Write(q.Group);w.Write(q.Recipes.Length);
                         foreach(string name in q.Recipes)PutText(w,name);
                         if(q.Action==2)SendFiles(w,data);else PutText(w,q.Model);
@@ -1025,7 +1030,18 @@ namespace ComsolCli {
             int wire=r.ReadByte();
             r.BaseStream.ReadTimeout=TransferTimeout;
             bool agent=(wire&8)!=0;if(agent)wire-=8;
-            if(wire==22||wire==23){
+            bool teamSubmit=wire==33||wire==34;
+            if(wire>=32&&wire<=34&&!ManagedPeer)throw new InvalidDataException();
+            if(wire==32){
+                var control=new WorkspaceRequest{Action=10,RemotePath=GetText(r,400000)};
+                lock(gate){
+                    if(agent||updateReserved||!Allows(10,false))control.Completed=true;
+                    else {serving=true;incoming=control;}
+                }
+                DateTime end=DateTime.UtcNow.AddSeconds(30);
+                while(!stopped&&!control.Completed){if(DateTime.UtcNow>end)throw new TimeoutException();Thread.Sleep(25);}
+                w.Write(control.Accepted);PutText(w,control.Result??"");
+            }else if(wire==22||wire==23){
                 ServeFolder(r,w,wire-14,agent,true);
             }else if(wire==21){
                 ServeEdit(r,w,agent);
@@ -1033,13 +1049,13 @@ namespace ComsolCli {
                 ServeFolder(r,w,wire-11,agent);
             }else if(wire>=16&&wire<=18){
                 ServeDisk(r,w,wire-9,agent);
-            }else if(wire<0||wire>7||wire==VersionWire&&agent||wire==UpdateWire&&!agent)throw new InvalidDataException();
+            }else if(wire<0||wire>7&&!teamSubmit||wire==VersionWire&&agent||wire==UpdateWire&&!agent)throw new InvalidDataException();
             else if(wire==VersionWire){
                 string version=GetText(r,24);
                 if(!ValidVersion(version))throw new InvalidDataException();
                 lock(gate)peerVersion=version;
             }else if(wire!=0){
-                int op=wire==UpdateWire?6:wire==6?4:wire==7?5:wire;
+                int op=teamSubmit?wire-32:wire==UpdateWire?6:wire==6?4:wire==7?5:wire;
                 // Refuse new work during installation but drain the legacy request
                 // payload, preserving the frame boundary and normal heartbeat.
                 bool reserved;
@@ -1089,6 +1105,11 @@ namespace ComsolCli {
                         q.Result="计算端保存文件失败，请检查目录及可用空间";
                     }else{q.Accepted=true;q.SavedFile=incomingPath;}
                 }else if(wire!=7&&wire!=UpdateWire){
+                    if(ManagedPeer&&!teamSubmit)throw new InvalidDataException("需要支持团队模式的控制端");
+                    if(teamSubmit){
+                        q.RequestId=GetText(r,32);q.Exclusive=r.ReadBoolean();q.Cores=r.ReadInt32();
+                        if(!System.Text.RegularExpressions.Regex.IsMatch(q.RequestId,@"\A[a-f0-9]{32}\z")||q.Cores<0||q.Cores>64)throw new InvalidDataException();
+                    }
                     q.Mode=r.ReadInt32();q.Group=r.ReadInt32();
                     int count=r.ReadInt32();
                     if(q.Mode<0||q.Mode>2||q.Group< -1||q.Group>65535||count<0||count>32||
@@ -1129,7 +1150,7 @@ namespace ComsolCli {
                     q.SavedFile=null;
                 }
                 if(op==3&&q.Accepted){
-                    try{result=Batch.Load(PermittedResult(q.LocalFolder),false);}catch(Exception ex){LogLink("transfer.prepare","failed",ex);q.Accepted=false;}
+                    try{result=Batch.Load(ManagedPeer&&q.TeamResult?q.LocalFolder:PermittedResult(q.LocalFolder),false);}catch(Exception ex){LogLink("transfer.prepare","failed",ex);q.Accepted=false;}
                 }
                 if(wire==6){
                     if(q.Accepted&&String.IsNullOrEmpty(q.Result))q.Result="已保存到计算端。";

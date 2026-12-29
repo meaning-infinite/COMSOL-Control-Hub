@@ -249,6 +249,7 @@ function Submit-Terminal($TuiRequest, $catalog, $terminalSession, $ui) {
     # Once queued, the jobs are resumable even if Windows refuses to start the controller.
     $terminalSession.Dirs.UnionWith([string[]]$jobs.jobDir)
     $ui.Submitted($jobs[-1].jobDir, $TuiRequest.StayOnCreate, $jobs.Count)
+    if ($script:TeamManaged) { return }
     try { Start-BatchController $jobs[0].cpuBatchId }
     catch { $ui.Notify('已入队，未启动。请运行 run.bat -Resume 续跑') }
 }
@@ -338,6 +339,7 @@ function Start-Terminal {
     try {
         try {
             Initialize-WorkspaceTypes
+            [ComsolCli.TerminalLink]::TeamManaged=[bool]$script:TeamManaged
             [ComsolCli.SoftwareLog]::Start((Join-Path $StoreDir 'logs\software'),'tui',$script:CliVersion)
             $logging=$true
         } catch { Write-Verbose $_.Exception.Message }
@@ -390,6 +392,7 @@ function Start-Terminal {
         $archivePoll = [datetime]::MinValue
         $watching = $false
         while ($true) {
+            if ($script:DesktopTicket -and $hub) { Step-TeamDesktop $hub $ui }
             $request = $ui.Next(150)
             if ($request) {
                 if ($request.Kind -eq 'Quit') { break }
@@ -412,6 +415,10 @@ function Start-Terminal {
                         continue
                     }
                     if ($request.DeviceId -and $request.DeviceId -ne $ui.ActiveDeviceId) { throw '计算目标已切换，请重新操作' }
+                    if ($script:DesktopTicket -and $request.Kind -eq 'Submit' -and $ui.TeamMode -eq '团队自动') {
+                        Submit-TeamAuto $hub $ui $request $catalog
+                        continue
+                    }
                     if ($request.Remote) {
                         $device=$hub.Devices[$request.DeviceId]
                         if (!$device -or $device.Id -eq 'local') { throw '计算端已移除，请重新选择设备' }
@@ -441,7 +448,10 @@ function Start-Terminal {
                         }
                         'Submit' {
                             $guard = Open-QueueGuard
-                            try { $controller = Submit-Terminal $request $catalog $session $ui 3>$null }
+                            try {
+                                if ($script:TeamManaged -and $script:DesktopTicket){$Exclusive=$ui.TeamMode -eq '独占组';$Cores=$ui.TeamCores}
+                                $controller = Submit-Terminal $request $catalog $session $ui 3>$null
+                            }
                             finally { $guard.Dispose() }
                             if ($controller) { [void]$controllers.Add($controller) }
                         }

@@ -770,6 +770,7 @@ public class ExportDriver {
         for (String tag : order) {
             int[] size = j.model.sol(tag).getSize();
             if (size.length < 2 || size[1] <= 0) continue;
+            if (size[0] > 0) log("HUB_DOF=" + size[0] + " " + tag);
             SolUse u = new SolUse();
             u.tag = tag;
             u.study = eligible.get(tag);

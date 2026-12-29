@@ -1,0 +1,342 @@
+﻿#requires -Version 5.1
+function Get-TeamDiskRows($c) {
+    if (!$script:DiskScan -or ($script:DiskScan.Done -and [datetime]::UtcNow -gt $script:ScanAt)) {
+        $roots=[ordered]@{}
+        foreach($member in @($c.Members)+@([pscustomobject]@{Id='center';Name='管理中心'})){
+            foreach($kind in 'Root','Input','Output','Solved') {
+                $folder=Get-TeamMemberRoot $c $member.Id $kind
+                $roots[$folder]=$member.Name
+            }
+        }
+        $roots[(Join-Path $c.Root '团队共享')]='团队共享'
+        $script:DiskScan=[ComsolCli.TeamStorage]::Scan([string[]]$roots.Values,[string[]]$roots.Keys)
+        $script:ScanAt=[datetime]::UtcNow.AddMinutes(5)
+    }
+    if (!$script:DiskScan.Done) {return}
+    if ($script:DiskScan.Error) {throw $script:DiskScan.Error}
+    if ($script:LastScan -eq $script:DiskScan){return}
+    $volumes=@{}
+    $script:DiskRows=@(
+        foreach ($d in [IO.DriveInfo]::GetDrives()) {
+            if ($d.DriveType -eq 'Fixed' -and $d.IsReady) {
+                $vol=[ComsolCli.TeamStorage]::Volume($d.Name)
+                if ($volumes[$vol]) {continue}
+                $volumes[$vol]=$true
+                @{Name=$d.Name;Total=$d.TotalSize;Used=($d.TotalSize-$d.TotalFreeSpace);Kind='磁盘';Info=('总计 {0:N1} GB  ·  剩余 {1:N1} GB  ·  {2:P0}' -f ($d.TotalSize/1GB),($d.AvailableFreeSpace/1GB),(1-$d.TotalFreeSpace/$d.TotalSize))}
+            }
+        }
+        foreach($item in $script:DiskScan.Usage){
+            $info='输入 {0:N2}  ·  解 {1:N2}  ·  结果 {2:N2}  ·  其他 {3:N2}  ·  90 天前 {4:N2} GB' -f ($item.Inputs/1GB),($item.Solved/1GB),($item.Results/1GB),($item.Other/1GB),($item.Stale/1GB)
+            if($item.Errors){$info+="  ·  $($item.Errors) 项未统计"}
+            $owner=($c.Members | Where-Object Name -EQ $item.Name | Select-Object -First 1).Id
+            if ($owner) {
+                $key="usage/$owner"
+                $old=$script:TeamDb.Read($key)
+                $day=Get-Date -Format yyyy-MM-dd
+                $series=@(if ($old) {ConvertFrom-Json -InputObject $old | ForEach-Object {$_} | Where-Object Day -NE $day | Select-Object -Last 29})
+                if ($series.Count){$info+=('  ·  自 {0} 起 {1:+0.00;-0.00;0} GB' -f $series[0].Day,(($item.Total-$series[0].Bytes)/1GB))}
+                $series+=@(@{Day=$day;Bytes=$item.Total})
+                $script:TeamDb.Write($key,$old,(ConvertTo-Json -InputObject $series -Compress),'')
+                $quota=$c.Quotas | Where-Object Id -CEQ $owner
+                if ($quota){
+                    $pct=$item.Total/1GB/$quota.GB
+                    $alert=if ($pct -ge 1){'已达配额'}elseif ($pct*100 -ge $quota.Warn){'接近配额'}else{'配额'}
+                    $info=('{0} {1} GB  ·  {2:P0}  ·  ' -f $alert,$quota.GB,$pct)+$info
+                }
+            }
+            @{Id=$owner;Name=$item.Name;Used=$item.Total;Total=($script:DiskScan.Usage | Measure-Object Total -Sum).Sum;Kind='成员';Info=$info}
+        }
+    )
+    $script:LastScan=$script:DiskScan
+}
+function Set-TeamRoot($c,$cmd) {
+    if ($cmd.Id -notin $c.Members.Id -or $cmd.Kind -notin 'Root','Input','Output','Solved') {throw '请先选择成员'}
+    $existing=Get-TeamMemberRoot $c $cmd.Id $cmd.Kind
+    $dest=[IO.Path]::GetFullPath([string]$cmd.Path).TrimEnd('\')
+    [ComsolCli.TeamStorage]::Separate($existing,$dest)
+    foreach($m in $c.Members){
+        foreach($kind in 'Root','Input','Output','Solved') {
+            [ComsolCli.TeamStorage]::Separate((Get-TeamMemberRoot $c $m.Id $kind),$dest)
+        }
+    }
+    foreach ($path in $ScriptDir,$StateDir,(Join-Path $c.Root '团队共享'),(Get-TeamMemberRoot $c 'center')) {
+        [ComsolCli.TeamStorage]::Separate($path,$dest)
+    }
+    if ([IO.Directory]::Exists($dest) -and [IO.Directory]::GetFileSystemEntries($dest).Count -and !$cmd.Migrate){throw '请选择空目录'}
+    if ($cmd.Migrate) {
+        if (@(Get-Queue | Where-Object {$_.ownerId -eq $cmd.Id -and $_.status -in 'running','pending','failed','disconnected'}).Count){throw '有活动或未完整导出的作业，请稍后迁移'}
+        if ($cmd.Kind -ne 'Root' -and $existing -eq (Get-TeamMemberRoot $c $cmd.Id)) {throw '来源尚未分盘，请先迁移整个成员目录'}
+        $script:Migration=[ComsolCli.TeamStorage]::Migrate($existing,$dest)
+        $script:MigrationCmd=$cmd;$script:MigrationPhase='copy'
+        return
+    }
+    [ComsolCli.TeamStorage]::Ensure($dest)
+    Set-TeamMapping $c $cmd.Id $cmd.Kind $dest
+}
+function Set-TeamMapping($c,$id,$kind,$dest) {
+    $spec=$c.Roots | Where-Object Id -CEQ $id
+    if (!$spec) {
+        $spec=[pscustomobject]@{Id=$id;Root='';Input='';Output='';Solved=''}
+        $c.Roots+=@($spec)
+    }
+    $spec.$kind=$dest
+    Save-Team $c "目录变更 $id $kind"
+    $script:DiskScan=$null
+}
+function Complete-TeamCopy($c) {
+    $task=$script:Migration;$cmd=$script:MigrationCmd
+    if ($task.Error) {throw $task.Error}
+    $lock=Enter-StateWrite
+    try {
+        $q=@(Get-Queue)
+        if ((Get-TeamMemberRoot $c $cmd.Id $cmd.Kind) -ne $task.Source) {throw '原目录已变更，请重新检查'}
+        foreach($j in $q) {
+            if ($j.ownerId -ne $cmd.Id){continue}
+            if ($j.status -notin 'done','killed') {throw '迁移期间新增作业，请稍后重试'}
+            foreach($field in 'jobDir','model','resultDir','solvedFile','outDir','archivedSource') {
+                $path=[string]$j.$field
+                if ($path.StartsWith($task.Source+'\',[StringComparison]::OrdinalIgnoreCase)){
+                    $j.$field=$task.Target+$path.Substring($task.Source.Length)
+                }
+            }
+        }
+        Save-Queue $q
+        Set-TeamMapping $c $cmd.Id $cmd.Kind $task.Target
+        $script:MigrationPhase='confirm'
+    } finally {$lock.Dispose()}
+}
+function Step-TeamDesktop($hub,$ui) {
+    try {
+        $json=$ui.TakeTeam()
+        $now=[datetime]::UtcNow
+        if (!$json -and $now -lt $script:NextTeam -and $ui.ActiveDeviceId -eq $script:LastTeamId) {return}
+        $script:NextTeam=$now.AddSeconds(2)
+        $script:LastTeamId=$ui.ActiveDeviceId
+        $c=Read-Team
+        $actor=Get-TeamActor $c ''
+        $local=$hub.Devices['local'].State
+        $device=$hub.Devices[$ui.ActiveDeviceId]
+        if (!$device) {return}
+        $script:TeamPairs=@(foreach($entry in $hub.Devices.Values){
+            if($entry.Id -eq 'local' -or $entry.Link.Personal -or !$entry.Link.Workspace){continue}
+            $id=$entry.Link.Workspace
+            $binding=$c.Bindings | Where-Object Pair -CEQ $id
+            @{Id=$id;Name=$(if($binding){$binding.Name}else{$entry.Name});Member=$binding.Member;Mask=[int]$binding.Mask;Agent=[int]$binding.Agent}
+        })
+        if ($json) {
+            $cmd=$json | ConvertFrom-Json
+            if ($cmd.Device -cne $ui.ActiveDeviceId) {throw '目标设备已变化，请重新操作'}
+            $remote=$cmd.Device -ne 'local'
+            switch ($cmd.Op) {
+                '创建' {
+                    if ($script:TeamManaged -or $remote) {throw '请在管理员电脑上创建团队'}
+                    $c=New-TeamProfile $cmd.Name $cmd.Owner
+                }
+                '接入' {
+                    if ($remote -or $cmd.Pair -notin @($script:TeamPairs.Id)) {throw '请选择已配对的管理员电脑'}
+                    if (!$script:TeamManaged) {throw '请先按团队指南安装并验证机器级调度服务'}
+                    $c=New-TeamProfile $cmd.Name '本机负责人' $cmd.Pair
+                }
+                '更换中心' {
+                    if ($remote -or !$script:TeamManaged -or !$c.CenterPair -or !$c.Authority -or
+                        $cmd.Version -ne $c.Revision -or $cmd.Pair -cnotin @($script:TeamPairs.Id) -or
+                        $cmd.Pair -cin @($c.PairOwners.Pair) -or $cmd.Pair -ceq $c.CenterPair) {
+                        throw '请在计算端选择新配对的管理电脑'
+                    }
+                    # Only the original team's database backup can renew this authority.
+                    $c.CenterPair=$cmd.Pair
+                    $c.Expires=''
+                    Save-Team $c '本机负责人  更换管理中心，等待原团队同步'
+                }
+                '备份' {
+                    if ($remote -or !$c) {throw '请在本机备份'}
+                    $script:TeamDb.Backup($cmd.Path)
+                }
+                '启动' {
+                    if ($remote -or !$c) {throw '仅限本机'}
+                    $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+                    if ($cmd.Enabled){Set-ItemProperty -LiteralPath $key -Name ComsolHubTeam -Value ('"'+(Join-Path $ScriptDir 'ComsolHub.exe')+'"')}
+                    else {Remove-ItemProperty -LiteralPath $key -Name ComsolHubTeam -ErrorAction SilentlyContinue}
+                }
+                '目录' {
+                    if ($remote -or !$c -or $script:MigrationPhase){throw '请在计算端操作，或先完成当前迁移'}
+                    Set-TeamRoot $c $cmd
+                }
+                '暂停复制' {if (!$remote -and $script:Migration){$script:Migration.Paused=!$script:Migration.Paused}}
+                '保留' {if ($script:MigrationPhase -eq 'confirm'){$script:MigrationPhase='';$script:Migration=$null}}
+                '删除原件' {
+                    if ($remote -or $script:MigrationPhase -ne 'confirm') {throw '没有已校验的文件'}
+                    $count=$script:Migration.RemoveVerified()
+                    $ui.Notify("已删除 $count 个校验一致的原文件")
+                    $script:MigrationPhase='';$script:Migration=$null
+                }
+                '定位' {
+                    if ($remote -or !$script:DiskScan.Done){throw '请在对应计算端查看'}
+                    $item=$script:DiskScan.Usage | Where-Object Name -EQ $cmd.Name | Select-Object -First 1
+                    if ($item.Largest) {Start-Process explorer.exe -ArgumentList ('/select,"'+$item.Largest+'"')}
+                }
+                '下载' {
+                    if (!$remote){throw '请选择远程设备'}
+                    $q=[ComsolCli.WorkspaceRequest]::new();$q.Action=3;$q.Job=$cmd.Id
+                    $q.LocalFolder=Get-WorkspaceDownloadRoot $device.Link $false
+                    if (!$device.Link.Queue($q)){throw '设备正在传输，请稍后重试'}
+                }
+                default {
+                    if ($remote){Send-TeamAction $device $cmd}
+                    else { Invoke-TeamAction $c $actor $cmd $local }
+                }
+            }
+            $actor=Get-TeamActor $c ''
+            $script:NextTeam=$now
+        }
+        $note=''
+        if ($script:MigrationPhase -eq 'copy') {
+            $task=$script:Migration
+            $speed=$task.Copied/[math]::Max(1,($now-$task.Started).TotalSeconds)
+            $note='已校验 {0} 项   {1:N1} / {2:N1} MB   {3:N1} MB/s   约 {4:N0} 秒' -f $task.Files,($task.Copied/1MB),($task.Bytes/1MB),($speed/1MB),(($task.Bytes-$task.Copied)/[math]::Max(1,$speed))
+            if ($task.Done) {
+                $script:MigrationPhase=''
+                Complete-TeamCopy $c
+            }
+        }
+        if ($script:MigrationPhase -eq 'confirm') {$note="已校验 $($script:Migration.Files) 个文件，原文件仍保留"}
+        $devices=@(foreach($entry in $hub.Devices.Values) {
+            if (!$entry.Link.Personal -or $entry.Id -eq 'local') {continue}
+            $frame=$entry.State.Frame.Team
+            if (!$frame -and !$entry.Link.Online -and $entry.Link.Paired) {
+                if (!$entry.CacheRead) {
+                    $entry.CacheRead=$true
+                    $entry.TeamCache=Read-TeamCache $entry.Link
+                }
+                $frame=$entry.TeamCache
+            }
+            if (!$frame){continue}
+            if ($c -and !$c.CenterPair -and $entry.Link.Online -and $frame.Me -eq 'center' -and
+                (!$frame.TeamId -or $frame.TeamId -ceq $c.Id) -and ($entry.SentRev -ne $c.Revision -or $now -gt $entry.TeamRenew)){
+                try {
+                    Send-TeamAction $entry @{Op='同步';Id=$c.Id;Name=$c.Name;Members=$c.Members;Hours=$c.Hours}
+                    $entry.TeamRenew=$now.AddMinutes(5);$entry.SentRev=$c.Revision
+                } catch {$entry.TeamRenew=$now}
+            }
+            @{Id=$entry.Id;Name=$frame.Host;Running=$frame.Running;Pending=$frame.Pending;Online=$entry.Link.Online;Groups=$frame.Groups}
+        })
+        if ($c.CenterPair) {Get-TeamDiskRows $c}
+        if ($ui.ActiveDeviceId -eq 'local') {
+            if ($c) {
+                $v=Get-TeamSnapshot $c $actor $local.Page $local.Filter
+            }else{$v=@{Name='';Pairs=$script:TeamPairs;Managed=$script:TeamManaged}}
+            if ($c -and !$c.CenterPair) {
+                $v.Storage=@(foreach ($e in $hub.Devices.Values) {
+                    $remoteView=$e.State.Frame.Team
+                    if ($remoteView.TeamId -cne $c.Id -or !$remoteView.Admin) {continue}
+                    foreach($disk in $remoteView.Storage) {
+                        @{Name=($remoteView.Host+' / '+$disk.Name);Kind=$disk.Kind;Used=$disk.Used;Total=$disk.Total;Info=$disk.Info}
+                    }
+                })
+            }
+            $drives=@($v.Storage | Where-Object Kind -EQ '磁盘')
+            if ($drives.Count) {
+                $sum=($drives | Measure-Object Total -Sum).Sum
+                $used=($drives | Measure-Object Used -Sum).Sum
+                $v.Storage=@(@{Name='全部磁盘';Kind='汇总';Used=$used;Total=$sum;Info=('共 {0} 卷  ·  总计 {1:N1} GB  ·  剩余 {2:N1} GB' -f $drives.Count,($sum/1GB),(($sum-$used)/1GB))})+@($v.Storage)
+            }
+            $v.Migration=$script:MigrationPhase;$v.Note=$note
+        }else{
+            $v=$device.State.Frame.Team
+            if (!$v -and !$device.Link.Online){$v=$device.TeamCache}
+            if (!$v){$v=@{Name=''}}
+        }
+        if ($v.Notify -and $v.TeamId -and ($device.Id -eq 'local' -or $device.Link.Online)) {
+            $running=@{}
+            foreach ($job in $v.Jobs) {
+                if (!$job.Mine) {continue}
+                if ($job.Status -in 'running','pending') {$running[$job.Key]=$true}
+                elseif ($device.TeamActive -and $device.TeamActive[$job.Key]) {
+                    $ui.Notify("$($v.Host) · $($job.Name) · $($job.Stage)")
+                }
+            }
+            $device.TeamActive=$running
+        }
+        $payload=@{View=$v;Devices=$devices;LocalMembers=@($c.Members);Title=$c.Name;Device=$ui.ActiveDeviceId;Online=($ui.ActiveDeviceId -eq 'local' -or $device.Link.Online)}
+        $ui.SetTeam(($payload | ConvertTo-Json -Compress -Depth 10))
+    } catch {
+        $script:NextTeam=[datetime]::UtcNow.AddSeconds(3)
+        $ui.Notify('团队 · '+$_.Exception.GetBaseException().Message)
+    }
+}
+
+function Submit-TeamAuto($hub,$ui,$request,$catalog) {
+    if ($request.Models.Count -ne 1) {throw '团队自动分配每次请选择一个本机模型，可连续提交'}
+    $m=$catalog.Source[$request.Models[0]]
+    $recipes=@(foreach($i in $request.Recipes){$catalog.Recipes[$i].Name})
+    $team=(Read-Team).Id
+    if ($request.Remote){
+        $source=$hub.Devices[$request.DeviceId].State
+        $team=$source.Frame.Team.TeamId
+        $m=$source.Models[$request.Models[0]]
+        if (!$m.Local) {throw '远程模型仅可提交至原计算端'}
+        $model=$m.Key
+        $recipes=@(foreach($i in $request.Recipes){$source.Recipes[$i]})
+    }else{
+        if ($request.Mode -eq 2) {$m=@($catalog.Solved+$catalog.Source)[$request.Models[0]]}
+        $model=$m.FullName
+    }
+    if (!$team -or !$model -or ![IO.File]::Exists($model)) {throw '请在团队设备上选择本机模型'}
+    if ($request.Mode -eq 1) {$recipes=@()}
+    $size=[IO.FileInfo]::new($model).Length
+    $choices=@(foreach($d in $hub.Devices.Values){
+        $v=$d.State.Frame;$t=$v.Team
+        if (!$d.Link.Personal -or !$d.Link.Online -or $t.TeamId -cne $team -or $t.Maintenance -or !$v.AllowUpload -or
+            $v.HubInstalling -or @($recipes|Where-Object {$_ -cnotin $v.Recipes}).Count -or (Get-AgentFrameAge $d.State) -gt 10000) {continue}
+        $slots=0;$free=0
+        foreach($g in $t.Groups){
+            if($g.Physical -ge $ui.TeamCores){$slots+=$g.Slots;$free+=[math]::Max(0,$g.Slots-$g.Busy)}
+        }
+        if (!$slots){continue}
+        $delay=0
+        if ($free -le $t.Pending){
+            $delay=($t.Jobs | Where-Object {$_.Status -eq 'running' -and $_.Eta -gt 0} | Measure-Object Eta -Minimum).Minimum
+            if (!$delay) {$delay=3600}
+            $delay*=(1+$t.Pending/$slots)
+        }
+        $transfer=if ($d.TeamSpeed){$size/$d.TeamSpeed}else{$size/10MB}
+        [pscustomobject]@{Device=$d;Delay=$delay+$transfer;Free=$free;Idle=($v.Groups|Measure-Object Idle -Sum).Sum}
+    })
+    $best=$choices | Sort-Object Delay,@{Expression='Free';Descending=$true},@{Expression='Idle';Descending=$true} | Select-Object -First 1
+    if (!$best){throw '没有在线、授权且配方兼容的团队计算端'}
+    $target=$best.Device
+    $q=[ComsolCli.WorkspaceRequest]::new()
+    $q.Action=2;$q.LocalFile=$model;$q.Mode=$request.Mode;$q.Group=-1;$q.Recipes=[string[]]$recipes;$q.Cores=$ui.TeamCores
+    $q.RequestId=[guid]::NewGuid().ToString('N')
+    if (!$target.Link.Queue($q)){throw '设备忙，请稍后再试'}
+    $target.State.Stay=$request.StayOnCreate
+    $ui.Notify("已发送至 $($target.State.Frame.Team.Host) · 等待回执")
+}
+
+function Save-TeamCache($link,$data,$state) {
+    $id=$link.Workspace
+    if ($id -cnotmatch '^[a-f0-9]{32}$'){return}
+    $path=Join-Path $StateDir ("team-view-$id.bin")
+    if ($data.Restricted) {
+        if ([IO.File]::Exists($path)){[IO.File]::Delete($path)}
+        $state.LastTeamCache=$null
+        return
+    }
+    if ($state.LastTeamCache -and ([datetime]::UtcNow-$state.LastTeamCache).TotalSeconds -lt 60 -and $state.LastViewer -ceq $data.Team.Me -and $state.LastVersion -eq $data.Team.Version){return}
+    $state.LastTeamCache=[datetime]::UtcNow;$state.LastViewer=$data.Team.Me;$state.LastVersion=$data.Team.Version
+    $value=$data.Team | Select-Object Name,Host,Me,Time,Groups,Jobs,Running,Pending,Total,Page,TeamId,Expires
+    $json=$value | ConvertTo-Json -Depth 6 -Compress
+    $bytes=[Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($json),[Text.Encoding]::UTF8.GetBytes($id),'CurrentUser')
+    [IO.File]::WriteAllBytes($path,$bytes)
+}
+function Read-TeamCache($link) {
+    try {
+        $id=$link.Workspace
+        if ($id -cnotmatch '^[a-f0-9]{32}$'){return}
+        $path=Join-Path $StateDir ("team-view-$id.bin")
+        if (![IO.File]::Exists($path)) {return}
+        $bytes=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($path),[Text.Encoding]::UTF8.GetBytes($id),'CurrentUser')
+        $data=ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($bytes))
+        if (!$data.Expires -or [datetimeoffset]::Parse($data.Expires) -gt [datetimeoffset]::UtcNow){$data}
+    }catch{Write-Verbose '离线快照不可用'}
+}

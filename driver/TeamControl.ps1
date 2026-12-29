@@ -1,0 +1,197 @@
+﻿#requires -Version 5.1
+function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
+    if (!$actor) {throw '未授权'}
+    if ($actor.Role -eq '待同步') {
+        return @{TeamId='';Me='center';Host=$c.Host;Name=$c.Name;Jobs=@();Groups=@();Bound=$false}
+    }
+    $admin=$actor.Role -in '管理员','负责人'
+    $managed=[bool]$c.CenterPair
+    $q=@(if ($managed) {Get-Queue | Where-Object {$_.teamKey -and $_.teamId -ceq $c.Authority}})
+    $active=@($q | Where-Object status -In 'running','pending')
+    $ended=@($q | Where-Object status -NotIn 'running','pending')
+    [array]::Reverse($ended)
+    $rows=@{};$map=@{}
+    foreach ($j in $active) {
+        $map[$j.teamKey]=$j
+        $rows[$j.teamKey]=ConvertTo-TerminalRow $j
+    }
+    $plan=@(if ($managed) {Get-TeamPlan $c $q $rows})
+    $index=@{};foreach($t in $plan){$index[$t.Key]=$t}
+    $sorted=@($active | Where-Object status -EQ running)+@(foreach($t in $plan){$map[$t.Key]})+$ended
+    $private=!$admin -and $c.Visibility -eq 2
+    if ($private) {$sorted=@($sorted | Where-Object ownerId -CEQ $actor.Id)}
+    if ($filter.Owner -eq '#mine') {$sorted=@($sorted | Where-Object ownerId -CEQ $actor.Id)}
+    elseif ($filter.Owner) {$sorted=@($sorted | Where-Object ownerId -CEQ $filter.Owner)}
+    if ($filter.Search) {
+        $terms=@{running='运行 求解 导出';pending='排队 等待';done='已完成';failed='失败';killed='终止 取消'}
+        $sorted=@(foreach ($item in $sorted) {
+            $label=if ($admin -or $actor.Id -ceq $item.ownerId -or !$c.Visibility) {$item.displayName}
+            $text="$($c.Host) $($item.ownerName) $label $($item.created) $($item.status) $($terms[$item.status])"
+            if ($text.IndexOf([string]$filter.Search,[StringComparison]::OrdinalIgnoreCase) -ge 0){$item}
+        })
+    }
+    $page=[math]::Min($page,[math]::Max(0,[int][math]::Floor(($sorted.Count-1)/80)))
+    $names=@{}
+    foreach($person in $c.Members){$names[$person.Id]=$person.Name}
+    $view=@{TeamId=$c.Authority;Name=$c.Name;Host=$c.Host;Me=$actor.Id;Role=$actor.Role;Admin=$admin
+        Rev=Get-TeamRevision $q;Version=$c.Revision;Running=@($active | Where-Object status -EQ running).Count
+        Pending=$plan.Count;Page=$page;Total=$sorted.Count;Today=0;Notify=$c.Notify;Bound=[bool]$c.Authority
+        Center=(!$managed);Members=@();Pairs=@();Log=@();Storage=@();Stats=@();Groups=@()
+        Maintenance=$c.Maintenance;Approval=$c.Approval;Visibility=$c.Visibility;AllowRush=$c.AllowRush
+        Licenses=$c.Licenses;MinMemoryMB=$c.MinMemoryMB;MinDiskMB=$c.MinDiskMB;Hours=$c.Hours;Burst=$c.Burst
+        Protect=$c.Protect;RushLimit=$c.RushLimit;Time=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')}
+    $view.Groups=@(foreach($g in Get-TeamGroups $c){
+        $busy=@($active | Where-Object {$_.status -eq 'running' -and $_.cpuGroup -eq $g.Id}).Count
+        @{Id=$g.Id;Logical=$g.Logical;Physical=$g.Physical;Slots=$g.Slots;Extra=$g.Extra;Busy=$busy}
+    })
+    $view.Today=@($ended | Where-Object {$_.status -eq 'done' -and $_.started -and [datetimeoffset]::Parse($_.started).LocalDateTime.AddSeconds($_.duration).Date -eq [datetime]::Today}).Count
+    $view.Jobs=@(foreach ($j in ($sorted | Select-Object -Skip ($page*80) -First 80)) {
+        $t=$index[$j.teamKey];$r=$rows[$j.teamKey]
+        if (!$r) {$r=ConvertTo-TerminalRow $j}
+        $mine=$j.ownerId -ceq $actor.Id
+        $visible=$admin -or $mine -or $c.Visibility -lt 2
+        $name=if ($mine -or $admin -or !$c.Visibility) {$r.Name} else {'其他作业'}
+        $owner=if ($names[$j.ownerId]) {$names[$j.ownerId]} else {$j.ownerName}
+        $rule=if ($j.status -notin 'running','pending') {''} elseif ($j.approval) {'待审批'} elseif ($t) {$t.Rule} else {$j.teamRule}
+        $group=if($t -and $t.Chosen -ge 0){$t.Chosen}else{$r.Group}
+        if ($rule -eq '加急并行' -and $j.status -eq 'running' -and !@($view.Groups | Where-Object {$_.Id -eq $group -and $_.Busy -gt $_.Slots}).Count){$rule=''}
+        $eta=if ($t -and $c.Maintenance){-1}elseif($t){$t.Delay}else{$r.Eta}
+        $why=switch ($rule) {
+            '加急并行' {'共享处理器组，可能降低当前计算速度'}
+            '加急' {'优先使用可用位置'}
+            '人工调度' {'管理员调整了队列顺序'}
+            '等待保护' {'等待达到保护时长，优先安排'}
+            '空闲回填' {'使用前序作业暂时无法使用的位置'}
+            '资源预留' {'等待其他作业释放整组资源'}
+            '已暂停' {'恢复后重新参加调度'}
+            '待审批' {'等待管理员批准加急'}
+        }
+        $detail=if ($why) {("$why  $($j.ruleTime)  $($j.ruleActor)").Trim()}
+        $dof=if ($visible -and ($mine -or $admin -or !$c.Visibility)) {Get-TeamDof $j} else {'—'}
+        $id=Get-WorkspaceJobId $j.teamKey
+        @{Key=$j.teamKey;Dir=$id;Mine=$mine;Name=$name;Owner=$owner;OwnerId=$j.ownerId;Status=$j.status;Stage=$r.Stage
+            Group=$group;Rule=[string]$rule;Reason=$detail;Dof=[string]$dof;Created=$j.created;When=$r.When;Pct=$r.Pct;Elapsed=$r.Elapsed;Eta=$eta;Export=$r.Export
+            Plus=([bool]$t.UnknownExport -or ($j.status -eq 'running' -and $j.mode -eq 'solve' -and !$r.Export))
+            Ahead=[int]$t.Ahead;Position=[int]$t.Position;CanRead=$mine;Request=$(if($mine){$j.requestId})}
+    })
+    if ($admin) {
+        $view.Members=@($c.Members)
+        $view.Quotas=@($c.Quotas)
+        $view.Root=$c.Root
+        $view.Pairs=@($script:TeamPairs)
+        $view.Log=@($script:TeamDb.History(0) | ForEach-Object { $_.Substring(0,[math]::Min($_.Length,320)) })
+        $view.Storage=@($script:DiskRows)
+        $view.Stats=@(foreach($entry in ($q | Group-Object ownerId)) {
+            $hours=0.0;$cores=0.0;$wait=0.0;$started=0;$ok=0;$failed=0
+            foreach($j in $entry.Group){
+                if ($j.started) {
+                    $started++;$start=[datetimeoffset]::Parse($j.started)
+                    $wait+=($start-[datetimeoffset]::Parse($j.created)).TotalMinutes
+                    $d=if ($j.status -eq 'running'){([datetimeoffset]::Now-$start).TotalHours}else{[double]$j.duration/3600}
+                    $hours+=$d;$cores+=$d*$j.cores
+                }
+                if ($j.status -eq 'done') {$ok++}
+                if ($j.status -eq 'failed') {$failed++}
+            }
+            @{Name=$entry.Group[-1].ownerName;Count=$entry.Count;Hours=[math]::Round($hours,2);Cores=[math]::Round($cores,2)
+              Wait=[math]::Round($wait/[math]::Max(1,$started),1);Rate=$(if($ok+$failed){'{0:P0}' -f ($ok/($ok+$failed))}else{'—'})}
+        })
+    }
+    $view
+}
+function Get-TeamWorkspaceJobs($state,$frame) {
+    foreach ($r in $frame.Jobs) {
+        if (!$r.Mine) {continue}
+        @{Dir=$r.Dir;Name=$r.Name;Status=$r.Status;Stage=$r.Stage;When=$r.When;Group=$r.Group;Pct=$r.Pct
+          Elapsed=$r.Elapsed;Eta=$r.Eta;Export=$r.Export;MonitorOnly=$false}
+    }
+}
+function Test-TeamNumber($v,[int]$min,[int]$max) {
+    if ([string]$v -notmatch '^\d+$' -or [long]$v -lt $min -or [long]$v -gt $max) {throw "数值需在 $min 到 $max 之间"}
+    [int]$v
+}
+function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
+    if (!$actor) {throw '团队授权已失效'}
+    $op=$cmd.Op
+    if ($actor.Role -eq '待同步' -and $op -ne '同步') {throw '请先同步原团队授权'}
+    if ($op -eq '筛选') {
+        if ([string]$cmd.Owner -cnotmatch '^(|#mine|center|[a-f0-9]{32})$' -or ([string]$cmd.Search).Length -gt 128){throw '筛选条件无效'}
+        $state.Filter=@{Owner=[string]$cmd.Owner;Search=[string]$cmd.Search}
+        $state.Page=0
+        return
+    }
+    if ($op -eq '翻页') {$state.Page=Test-TeamNumber $cmd.Page 0 100000;return}
+    if ($op -in '加急','撤回','取消','批准','暂停','恢复','换组','排序') {Set-TeamOrder $c $actor $cmd;return}
+    if ($actor.Role -notin '管理员','负责人','待同步') {throw '需要管理权限'}
+    if ($op -eq '同步') {
+        if (!$c.CenterPair -or $actor.Id -cne 'center' -or $cmd.Id -cnotmatch '^[0-9a-f]{32}$' -or ($c.Authority -and $c.Authority -cne $cmd.Id)) {throw '管理中心不匹配'}
+        $c.Authority=$cmd.Id;$c.Name=[ComsolCli.TeamStore]::Label($cmd.Name)
+        $c.Members=@($c.Members | Where-Object Id -CEQ $c.Local)
+        foreach($m in $cmd.Members){
+            if ($m.Id -cnotmatch '^[0-9a-f]{32}$' -or $m.Id -ceq $c.Local -or $m.Role -notin '管理员','成员') {throw '成员资料无效'}
+            $c.Members+=@([pscustomobject]@{Id=$m.Id;Name=[ComsolCli.TeamStore]::Label($m.Name);Role=$m.Role;Enabled=[bool]$m.Enabled})
+        }
+        $c.Hours=Test-TeamNumber $cmd.Hours 1 168
+        $c.Expires=[datetimeoffset]::UtcNow.AddHours($c.Hours).ToString('o')
+        Save-Team $c ''
+        return
+    }
+    if ($c.Revision -ne $cmd.Version) {throw '设置已变化，请重试'}
+    switch($op) {
+        '成员' {
+            if ($c.CenterPair -or $actor.Role -ne '管理员') {throw '请在管理中心管理成员'}
+            $label=[ComsolCli.TeamStore]::Label($cmd.Name)
+            if ($label -in '团队共享','管理中心','本机负责人') {throw '此名称已用于系统目录或角色'}
+            if (@($c.Members | Where-Object {$_.Id -ne $cmd.Id -and $_.Name -eq $label}).Count){throw '成员重名'}
+            if (!$cmd.Id) {$c.Members+=@([pscustomobject]@{Id=[guid]::NewGuid().ToString('N');Name=$label;Role='成员';Enabled=$true})}
+            else {
+                $m=$c.Members | Where-Object Id -CEQ $cmd.Id
+                if (!$m -or $cmd.Role -notin '管理员','成员') {throw '未知成员或角色'}
+                $m.Name=$label;$m.Role=$cmd.Role;$m.Enabled=[bool]$cmd.Enabled
+                if ($m.Id -eq $c.Local -and (!$m.Enabled -or $m.Role -ne '管理员')){throw '请先迁移管理中心'}
+                if (!@($c.Members | Where-Object {$_.Enabled -and $_.Role -eq '管理员'}).Count) {throw '须保留管理员'}
+            }
+        }
+        '绑定' {
+            if (!$c.CenterPair -or $actor.Id -notin 'center',$c.Local -or $cmd.Pair -ceq $c.CenterPair -or $cmd.Pair -cnotin @($script:TeamPairs.Id)) {throw '请选择本机已配对的控制端'}
+            $c.Bindings=@($c.Bindings | Where-Object Pair -CNE $cmd.Pair)
+            if ($cmd.Member) {
+                $m=$c.Members | Where-Object Id -CEQ $cmd.Member
+                if (!$m -or $m.Id -ceq $c.Local) {throw '成员不存在'}
+                $previous=$c.PairOwners | Where-Object Pair -CEQ $cmd.Pair
+                if ($previous -and $previous.Member -cne $m.Id) {throw '为保护已有文件，请先解除设备配对并重新配对'}
+                if (!$previous) {$c.PairOwners+=@([pscustomobject]@{Pair=$cmd.Pair;Member=$m.Id})}
+                $device=[ComsolCli.TeamStore]::Label($cmd.Name)
+                if ($device -in $c.Bindings.Name) {throw '设备名称重复'}
+                $c.Bindings+=@([pscustomobject]@{Pair=$cmd.Pair;Member=$m.Id;Name=$device;Mask=(Test-TeamNumber $cmd.Mask 0 7);Agent=(Test-TeamNumber $cmd.Agent 0 31)})
+            }
+        }
+        '配额' {
+            if (!$c.CenterPair -or $cmd.Id -cnotin $c.Members.Id) {throw '请选择计算端成员'}
+            $max=Test-TeamNumber $cmd.GB 0 1000000
+            $warn=Test-TeamNumber $cmd.Warn 1 100
+            $c.Quotas=@($c.Quotas | Where-Object Id -CNE $cmd.Id)
+            if ($max) {$c.Quotas+=@([pscustomobject]@{Id=$cmd.Id;GB=$max;Warn=$warn})}
+            $script:LastScan=$null
+        }
+        '处理器组' {
+            if ($cmd.Group -notin [ComsolCli.CpuGroups]::Topology().Id){throw '处理器组不可用'}
+            $c.GroupPolicy=@($c.GroupPolicy | Where-Object Id -NE $cmd.Group)+@([pscustomobject]@{Id=[int]$cmd.Group;Limit=(Test-TeamNumber $cmd.Limit 0 64);Extra=(Test-TeamNumber $cmd.Extra 0 64)})
+        }
+        '设置' {
+            if (!$c.CenterPair){$c.Name=[ComsolCli.TeamStore]::Label($cmd.Name);$c.Hours=Test-TeamNumber $cmd.Hours 1 168}
+            $c.Host=[ComsolCli.TeamStore]::Label($cmd.Host)
+            foreach ($field in 'Maintenance','Approval','AllowRush','Notify') {$c.$field=[bool]$cmd.$field}
+            foreach ($field in 'Licenses','MinMemoryMB','MinDiskMB') {$c.$field=Test-TeamNumber $cmd.$field 0 100000000}
+            foreach ($field in 'Burst','Protect','RushLimit') {$c.$field=Test-TeamNumber $cmd.$field 1 10000}
+            $c.Visibility=Test-TeamNumber $cmd.Visibility 0 2
+        }
+        default {throw '未知团队操作'}
+    }
+    Save-Team $c "$($actor.Name)  $op  $($cmd.Name)"
+}
+function Send-TeamAction($device,$cmd) {
+    $q=[ComsolCli.WorkspaceRequest]::new()
+    $q.Action=10;$q.RemotePath=ConvertTo-Json -InputObject $cmd -Depth 9 -Compress
+    if (!$device.Link.Queue($q)) {throw '设备忙或不支持团队协议'}
+}

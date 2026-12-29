@@ -311,6 +311,29 @@ namespace ComsolCli {
                 if(File.Exists(w[2].profile)||File.Exists(w[2].PolicyFile)||File.Exists(w[2].profile+".route")||
                    !File.Exists(w[0].profile+".route")||!File.Exists(c[2].profile))throw new Exception("wrong pairing removed");
                 for(int i=0;i<2;i++){w[i].Publish("still-"+i);CheckFrame(c[i],"still-"+i);}
+                var ctl=c[0];var node=w[0];
+                var action=new WorkspaceRequest{Action=10,RemotePath="team-test"};
+                if(ctl.Queue(action))throw new Exception("team request sent to legacy worker");
+                TeamManaged=true;
+                try{
+                    node.TeamGrant(7,0);
+                    if(node.DiskMask!=0||node.Allows(2,true)||node.Allows(6,true))throw new Exception("team access defaults");
+                    string frame="{\"HubVersion\":\"v5.0.0\",\"TeamVersion\":1}";
+                    node.Publish(frame);CheckFrame(ctl,frame);
+                    if(!ctl.Queue(action))throw new Exception("team protocol");
+                    var change=Incoming(node);
+                    if(change.RemotePath!="team-test"||change.Action!=10)throw new Exception("team control");
+                    change.Result="同步";change.Accepted=true;change.Completed=true;
+                    if(Reply(ctl,true).Result!="同步")throw new Exception("team receipt");
+                    string nonce=Guid.NewGuid().ToString("N");
+                    if(!ctl.Queue(new WorkspaceRequest{Action=1,Mode=1,Model="sample",Recipes=new string[0],RequestId=nonce,Cores=4,Exclusive=true}))throw new Exception("team submission");
+                    var request=Incoming(node);
+                    if(request.RequestId!=nonce||!request.Exclusive||request.Cores!=4)throw new Exception("team submission fields");
+                    request.Job="ok";request.Accepted=true;request.Completed=true;
+                    Reply(ctl,true);
+                    node.TeamGrant(0,0);
+                    if(node.Allows(0,false)||node.Allows(10,false))throw new Exception("team revoke");
+                }finally{TeamManaged=false;}
                 UpdateProtocol(c[0],w[0]);
                 for(int i=0;i<2;i++){
                     RestartOne(ref w[i],c[i]);

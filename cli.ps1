@@ -7,6 +7,9 @@ param(
     [switch]$Resume,
     [switch]$Diag,
     [switch]$CpuCheck,
+    [switch]$TeamWorker,
+    [switch]$Exclusive,
+    [string]$RequestId='',
     [string]$Models,
     [string[]]$Recipe,
     [string]$ModelIndex = '',
@@ -174,7 +177,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v4.9.2'
+$script:CliVersion = 'v5.0.0'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -1422,6 +1425,17 @@ function Read-QueueFile([string]$path) {
 }
 
 function Get-Queue {
+    if ($script:TeamManaged) {
+        Initialize-TeamRuntime
+        $script:TeamQueueBase=$script:TeamDb.Read('queue')
+        if ($script:TeamQueueBase) {
+            $script:SavedQueueJson=$script:TeamQueueBase
+            $script:QueueRecovered=$false
+            $items=ConvertFrom-Json -InputObject $script:TeamQueueBase
+            $items | ForEach-Object { $_ }
+            return
+        }
+    }
     $backup = $QueueFile + '.bak'
     if (-not [IO.File]::Exists($QueueFile) -and -not [IO.File]::Exists($backup)) {
         $script:SavedQueueJson = $null; $script:QueueRecovered = $false
@@ -1476,6 +1490,7 @@ function Test-JobAlive($procId, $jobDir, $expectedStart) {
 }
 
 function Get-JobName($job) {
+    if ($job.teamKey) {return ([string]$job.displayName+' · '+$job.teamKey.Substring(0,8))}
     $dir = [string]$job.jobDir
     if ($job.resultDir -and $dir -eq (Join-Path ([string]$job.resultDir) 'log')) {
         $name = Split-Path -Leaf ([string]$job.resultDir)
@@ -2687,6 +2702,17 @@ function Start-JobDriver($dir) {
 
 if ($Help) { Show-Help; exit 0 }
 . (Join-Path $ScriptDir 'driver\CpuPlacement.ps1')
+. (Join-Path $ScriptDir 'driver\Team.ps1')
+. (Join-Path $ScriptDir 'driver\TeamControl.ps1')
+. (Join-Path $ScriptDir 'driver\TeamDesktop.ps1')
+$script:TeamMachine=Join-Path $env:ProgramData 'ComsolHub\team.json'
+$script:TeamManaged=[IO.File]::Exists($script:TeamMachine)
+if ($script:TeamManaged) {
+    $machine=[IO.File]::ReadAllText($script:TeamMachine) | ConvertFrom-Json
+    if ($machine.Path -ne $ScriptDir -or $machine.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {throw '本机已启用团队模式，请使用受管安装和计算账户'}
+    $QueueFile=Join-Path $StateDir 'team-queue.json'
+}
+if ($TeamWorker -and (!$script:TeamManaged -or 'S-1-5-6' -notin [Security.Principal.WindowsIdentity]::GetCurrent().Groups.Value)) {throw '只允许调度服务启动工作进程'}
 if ($CpuCheck) { Test-CpuPlacement; exit 0 }
 
 if ($Modules) { Show-Modules; exit 0 }
@@ -2900,6 +2926,11 @@ function Save-Queue($q, [switch]$Submitting) {
         $stream.Write($bytes, 0, $bytes.Length)
         $stream.Flush($true)
     } finally { $stream.Dispose() }
+    if ($script:TeamManaged) {
+        # Commit order, ownership and state together before publishing the JSON mirror.
+        $script:TeamDb.Write('queue',$script:TeamQueueBase,$jsonText,'')
+        $script:TeamQueueBase=$jsonText
+    }
     if ([IO.File]::Exists($QueueFile)) {
         for ($attempt = 0; ; $attempt++) {
             try {
@@ -3284,7 +3315,7 @@ function Invoke-SchedulerLoop($submitted, $recorder) {
     try {
         $initial = @(Get-Queue)
         $active = @($initial | Where-Object { $_.status -in @('pending','running') })
-        if ($DispatchBatch) {
+        if ($DispatchBatch -and !$TeamWorker) {
             $active = @($active | Where-Object { $submitted -contains $_.jobDir })
         } elseif ($submitted) {
             # 旧窗口可能在启动子进程后关闭。接回活动进程，显示范围仍限本次提交。
@@ -3320,7 +3351,7 @@ function Invoke-SchedulerLoop($submitted, $recorder) {
             try {
                 $q = @(Get-Queue)
                 foreach ($job in $q) {
-                    if ($DispatchBatch -and $job.jobDir -notin $sessionIds) { continue }
+                    if (!$TeamWorker -and $DispatchBatch -and $job.jobDir -notin $sessionIds) { continue }
                     # 其他窗口也可能在本轮开始前中断。先核对 phase，再统计跨窗口资源或启动待办。
                     if ($job.status -in @('pending','running')) { Restore-JobWorker $job -OnlyTransition }
                     if ($job.status -eq 'running') {
@@ -3403,12 +3434,18 @@ function Invoke-SchedulerLoop($submitted, $recorder) {
                         }
                     }
                 }
+                if ($TeamWorker) {
+                    $sessionIds=@($q | Where-Object {$_.status -in 'pending','running'} | ForEach-Object {$_.jobDir})
+                    $team=Read-Team
+                    if (!$team -or !$team.Authority -or !$team.CenterPair) {throw '团队授权未完成'}
+                }
                 $occupied = @($q | Where-Object { $_.status -eq 'running' })
                 $reservedCpu = [int64](($occupied | Where-Object { $_.cores -gt 0 } | Measure-Object -Property cores -Sum).Sum)
                 $reservedHeap = [int64](($occupied | Where-Object { $_.heapMB -gt 0 } | Measure-Object -Property heapMB -Sum).Sum)
                 $waiting = @($q | Where-Object { $_.status -eq 'pending' -and $sessionIds -contains $_.jobDir })
                 # 旧队列保留已申请的额度。先启动能容纳的待办，再报告剩余请求。
-                if ($waiting.Count -and -not $occupied.Count) {
+                if ($TeamWorker) { $waiting=@(Get-TeamDispatch $team $q);$pool=Get-MemoryPool $occupied (Get-AvailableHeapPool) }
+                if (!$TeamWorker -and $waiting.Count -and -not $occupied.Count) {
                     if (@($waiting | Where-Object { $_.heapMB -gt $pool }).Count) { $pool = Get-AvailableHeapPool }
                     foreach ($job in $waiting) {
                         if ($job.autoHeap -and $job.heapMB -gt $pool) { $job.heapMB = $pool }
@@ -3423,7 +3460,7 @@ function Invoke-SchedulerLoop($submitted, $recorder) {
                         Set-JobWaitReason $job '等待前项'
                         continue
                     }
-                    if ($job.cores -gt 0 -and $reservedCpu + $job.cores -gt $cpu) {
+                    if (!$TeamWorker -and $job.cores -gt 0 -and $reservedCpu + $job.cores -gt $cpu) {
                         Set-JobWaitReason $job '等待核数'
                         continue
                     }
@@ -3466,7 +3503,7 @@ function Invoke-SchedulerLoop($submitted, $recorder) {
             }
             if ($open.Count -eq 0) { break }
             if ($DispatchBatch) {
-                Wait-BatchActivity $open
+                if ($TeamWorker) {Start-Sleep -Milliseconds 750} else {Wait-BatchActivity $open}
                 continue
             }
             if ($total -gt 1 -or $cur.Count -gt 0) {
@@ -3585,7 +3622,7 @@ function Invoke-SchedulerLoop($submitted, $recorder) {
 }
 
 function Open-QueueGuard {
-    $instFile = Join-Path $StateDir 'cli.lock'
+    $instFile = if ($script:TeamManaged) { Join-Path $StateDir 'team-cli.lock' } else { Join-Path $StateDir 'cli.lock' }
     $guard = $null
     try {
         if ($Diag) { $guard = [IO.File]::Open($instFile, 'OpenOrCreate', 'ReadWrite', 'Read') }
@@ -3614,6 +3651,17 @@ function Open-QueueGuard {
 function Publish-JobBatch($TerminalSession = $null) {
     if ($DryRun -or -not $publishReady -or -not $plans.Count) { throw '没有待提交的作业。' }
     $pairId=$TerminalSession.PairId
+    $team=$null
+    if ($script:TeamManaged) {
+        $team=Read-Team
+        if (!$team -or !$team.CenterPair -or !$team.Authority) {throw '请先完成管理中心授权'}
+        $actor=Get-TeamActor $team $pairId
+        if (!$actor -or !($actor.Mask -band 2) -or $team.Maintenance) {throw '没有提交权限或正在维护'}
+        if ((Get-Service ComsolHubTeam -ErrorAction Stop).Status -ne 'Running') {throw '团队服务未就绪'}
+        if ($RequestId -and $RequestId -cnotmatch '^[a-f0-9]{32}$') {throw '请求 ID 无效'}
+        if (!$RequestId) { $RequestId=[guid]::NewGuid().ToString('N') }
+        if ($cpuMode -eq 'initial-auto') {$cpuMode='legacy-auto'}
+    }
     $outDir = if ($pairId) { $TerminalSession.JobOutputRoot } else { $JobsDir }
     $solvedRoot = Join-Path $Models 'solved'
     if ($pairId) {
@@ -3629,6 +3677,10 @@ function Publish-JobBatch($TerminalSession = $null) {
         $queue = @(Get-Queue)
         Initialize-HandoffStates $queue
         $active = @($queue | Where-Object { $_.status -in @('pending','running') })
+        if ($team) {
+            $prior=@($queue | Where-Object {$_.requestId -ceq $RequestId -and $_.ownerId -ceq $actor.Id})
+            if ($prior.Count) {return $prior}
+        }
         if ($cpuMode -eq 'initial-auto') {
             $assigned = @(Get-InitialCpuAssignments $initialGroups $Cores $plans.Count $active)
             for ($i = 0; $i -lt $plans.Count; $i++) { Set-JobProp $plans[$i] 'cpuGroup' $assigned[$i] }
@@ -3666,13 +3718,29 @@ function Publish-JobBatch($TerminalSession = $null) {
                 throw ('找不到模型，请刷新列表 ' + $m.Name)
             }
             $pairModel=$null
+            if ($team) {
+                $teamKey=[guid]::NewGuid().ToString('N')
+                $stampPath=[IO.Path]::Combine('作业',(Get-Date -Format yyyy-MM),('J'+$teamKey.Substring(0,12)))
+                $Models=[IO.Path]::Combine((Get-TeamMemberRoot $team $actor.Id 'Input'),$stampPath,'输入')
+                $outDir=[IO.Path]::Combine((Get-TeamMemberRoot $team $actor.Id 'Output'),$stampPath)
+                $solvedRoot=[IO.Path]::Combine((Get-TeamMemberRoot $team $actor.Id 'Solved'),$stampPath,'已求解')
+                foreach ($folder in $Models,$outDir,$solvedRoot) {
+                    [ComsolCli.TeamStorage]::Ensure($folder)
+                }
+                if (!$pairId) {
+                    $copy=Join-Path $Models ([IO.Path]::GetFileName($m.FullName))
+                    [IO.File]::Copy($m.FullName,$copy,$false)
+                    $f=[IO.FileInfo]::new($copy)
+                    $m=[pscustomobject]@{Name=$f.Name;FullName=$copy;Entry=(New-ModelEntry $f)}
+                }
+            }
             if ($pairId) {
                 $pairModel=$m.FullName
                 $m=New-PairedInput $TerminalSession.Folder $Models $pairModel $reserved
             }
             $sourceEntry = if ([IO.Path]::GetDirectoryName($m.Entry.Path) -eq $Models.TrimEnd('\','/')) { $m.Entry }
             $n = $plan.outName
-            $resultDir = Get-UnusedJobPath $outDir $plan.modelName '' $reserved -ReuseEmpty:(!$pairId)
+            $resultDir = if ($team) { Join-Path $outDir '导出结果' } else { Get-UnusedJobPath $outDir $plan.modelName '' $reserved -ReuseEmpty:(!$pairId) }
             $jobDir = Join-Path $resultDir 'log'
             $solvedFile = if ($doSolve) { Get-UnusedJobPath $solvedRoot $n '.mph' $reserved }
             $spec = New-Object System.Collections.Generic.List[string]
@@ -3720,7 +3788,7 @@ function Publish-JobBatch($TerminalSession = $null) {
             [IO.Directory]::CreateDirectory($jobDir) | Out-Null
             $createdDirs.Add($jobDir)
             [IO.File]::WriteAllLines((Join-Path $jobDir 'job.properties'), $spec, [Text.UTF8Encoding]::new($false))
-            [pscustomobject]@{
+            $record=[pscustomobject]@{
                 id = $n; model = $m.FullName; displayName = $plan.modelName; recipe = $recipeLabel; comsolBatch = $comsolBatch; driverDir = $driverDir
                 pid = 0; jobDir = $jobDir; outDir = $outDir; resultDir = $resultDir; solvedFile = $solvedFile
                 sourceEntry = $sourceEntry; pairId=$pairId; pairModel=$pairModel
@@ -3730,6 +3798,12 @@ function Publish-JobBatch($TerminalSession = $null) {
                 created = (Get-Date).ToString('o'); started = ''
                 status = 'pending'; mode = $(if ($solveOnly) { 'solve-only' } elseif ($doSolve) { 'solve' } else { 'export' })
             }
+            if ($team) {
+                $fields=@{ownerId=$actor.Id;ownerName=$actor.Name;teamKey=$teamKey;teamId=$team.Authority;teamRank=0;teamRev=0;requestId=$RequestId;
+                    paused=$false;approval=$false;urgent=0;exclusive=[bool]$Exclusive;teamRule='';originalGroup=$plan.cpuGroup;originalCores=$Cores}
+                foreach($field in $fields.Keys){Set-JobProp $record $field $fields[$field]}
+            }
+            $record
             $cpuOrder++
         })
         Save-Queue (@($queue) + @($jobs)) -Submitting
@@ -3775,6 +3849,18 @@ if ($script:DesktopTicket -cnotmatch '^[0-9a-f]{32}$' -or $script:DesktopTicket 
 $script:UseTerminal = -not ($Classic -or $DryRun -or $Resume -or $KillJob -or $Diag -or $DispatchBatch -or
     $Mode -or $Recipe -or $ModelIndex -or $ProgressStyle -or
     (!$script:DesktopTicket -and ($script:IsRedirected -or [Console]::IsInputRedirected)))
+if ($TeamWorker) {
+    $guard=[IO.File]::Open((Join-Path $StateDir 'cli.lock'),'OpenOrCreate','ReadWrite','None')
+    try {
+        $DispatchBatch='team'
+        Initialize-CpuGroups
+        while ($true) {
+            if (@(Get-Queue | Where-Object {$_.status -in 'running','pending'}).Count) { Invoke-Scheduler $null }
+            Start-Sleep -Milliseconds 1000
+        }
+    } finally {$guard.Dispose()}
+}
+if ($script:TeamManaged -and ($DispatchBatch -or $Diag)) { throw '请使用团队调度服务' }
 if ($script:UseTerminal) {
     . (Join-Path $ScriptDir 'driver\ConsoleUi.ps1')
     Start-Terminal
@@ -3906,11 +3992,13 @@ if ($Diag) {
 if ($Resume) {
     Write-Host ''
     Write-Host '  接着跑队列里未完成的作业（已关掉的计算不会被杀）' -ForegroundColor Cyan
+    if ($script:TeamManaged) {Watch-Queue;exit 0}
     Invoke-Scheduler
     exit $script:CliExit
 }
 
 $jobs = @(Publish-JobBatch)
+if ($script:TeamManaged) {Write-Host ('团队作业已入队 '+($jobs.teamKey -join ' '));exit 0}
 Invoke-Scheduler @($jobs | ForEach-Object { $_.jobDir })
 
 } finally { if ($guard) { $guard.Dispose() } }

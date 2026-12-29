@@ -264,7 +264,7 @@ function Invoke-AgentCommand($call,$agent,$devices,$session,$ui,$controllers) {
         if (!$remote) {
             $job=$local.Map[$p.job]
             $path=if ($job.resultDir) {$job.resultDir}else{$job.jobDir}
-            if (![ComsolCli.TerminalLink]::Inside($JobsDir,$path)) {throw 'outside'}
+            if (!$script:TeamManaged -and ![ComsolCli.TerminalLink]::Inside($JobsDir,$path)) {throw 'outside'}
             $state.AgentFiles[$p.job]=$path
             if ($script:DesktopTicket) { [ComsolCli.Workflows.Hub]::Folders['local|'+$p.job]=$path }
             return @{job=$p.job;collected=$true}
@@ -314,7 +314,8 @@ function Send-LocalJobSignal($agent,$link) {
         if ($job.status -notin 'done','failed','killed' -or !(Test-WorkspaceLocalJob $job $prefix)){continue}
         $ended[$job.jobDir]=$true
         if (!$agent.LocalEnded -or !$agent.LocalEnded.ContainsKey($job.jobDir)){
-            [ComsolCli.AgentPipe]::Notify($PSScriptRoot,(Get-WorkspaceJobId $job.jobDir))
+            $signalKey=if($job.teamKey){$job.teamKey}else{$job.jobDir}
+            [ComsolCli.AgentPipe]::Notify($PSScriptRoot,(Get-WorkspaceJobId $signalKey))
         }
     }
     $agent.LocalEnded=$ended

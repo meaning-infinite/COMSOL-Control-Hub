@@ -88,6 +88,18 @@ function Test-WorkspaceLocalJob($job,$prefix) {
 
 function Get-WorkspaceRows($state,$limits=$null,$ui=$null) {
     $local=[bool]$state.LocalOutput
+    if ($local -and $script:TeamManaged) {
+        $team=Read-Team
+        $state.Map=@{}
+        foreach ($j in Get-Queue) {
+            if ($j.ownerId -cne $team.Local -or $j.teamId -cne $team.Authority -or !$j.teamKey){continue}
+            $row=ConvertTo-TerminalRow $j
+            $row.Dir=Get-WorkspaceJobId $j.teamKey
+            $state.Map[$row.Dir]=$j
+            $row
+        }
+        return
+    }
     $comparison=[StringComparison]::OrdinalIgnoreCase
     $prefix=if ($local) {$state.LocalOutput} else {Join-Path $state.Root 'output'}
     $prefix=[IO.Path]::GetFullPath($prefix).TrimEnd('\')+'\'
@@ -165,11 +177,12 @@ function ConvertFrom-WorkspaceFileInfo([string]$text) {
     $file
 }
 function Publish-Workspace($link,$state,$ui) {
+    if ($script:TeamManaged -and !$state.Actor) {return}
     $models=@(Get-WorkspaceFolders (Join-Path $state.Root 'models') | Where-Object { $link.ModelAllowed($_.Id) } |
         Sort-Object Id -Descending | Select-Object -First 512 -Property Id,Name,@{Name='Info';Expression={Get-WorkspaceFileInfo ([IO.Path]::Combine($_.Dir,$_.Name))}})
     $entries=@(Get-Recipes -NamesOnly)
     $recipes=@($entries | ForEach-Object { [string]$_.Name })
-    $rows=@(Get-WorkspaceRows $state $link $ui)
+    $rows=@(if (!$script:TeamManaged) {Get-WorkspaceRows $state $link $ui})
     # Topology-only groups have Idle=0 too. Distinguish missing samples from a fully busy host.
     $ageMs=-1
     $cpu=$ui.ReadLocalSample([ref]$ageMs)
@@ -179,11 +192,18 @@ function Publish-Workspace($link,$state,$ui) {
     # Only size and UTC ticks leave the device. Keep the names array for older clients.
     $view.RecipeInfo=@(foreach ($entry in $entries) { Get-WorkspaceFileInfo $entry.Path })
     $view.TotalSubmitted=$state.TotalSubmitted
+    if ($script:TeamManaged -and $state.Actor) {
+        $view.TeamVersion=1
+        $view.Team=Get-TeamSnapshot $state.Team $state.Actor $state.Page $state.Filter
+        $view.Jobs=@(Get-TeamWorkspaceJobs $state $view.Team)
+        if ($state.Team.Expires -and $state.Actor.Id -ne 'center') {$view.Team.Expires=$state.Team.Expires}
+        $view.TotalSubmitted=$view.Team.Total
+    }
     $view.HubVersion=$link.LocalVersion
     $view.HubUpdate=1
     $view.HubInstalling=[bool]$state.HubInstalling
     if ($link.Allows(6,$true)) { $view.UpdateStatus=$link.UpdateStatus }
-    $link.Publish((ConvertTo-Json -InputObject $view -Compress -Depth 5))
+    $link.Publish((ConvertTo-Json -InputObject $view -Compress -Depth 9))
 }
 
 function Show-WorkspaceOpenFile([string]$Title) {
@@ -285,7 +305,13 @@ function Invoke-WorkspaceRequest($q,$state,$ui,$controllers,$localModel=$null) {
         try { $jobController=Submit-Terminal $request $cat $state.Session $view 3>$null }
         finally { $guard.Dispose() }
         if ($jobController) { [void]$controllers.Add($jobController) }
-        if ($view.SelectedDir) { $q.Job=Get-WorkspaceJobId $view.SelectedDir }
+        if ($view.SelectedDir) {
+            $q.Job=Get-WorkspaceJobId $view.SelectedDir
+            if ($script:TeamManaged) {
+                $entry=Get-Queue | Where-Object jobDir -EQ $view.SelectedDir | Select-Object -First 1
+                $q.Job=Get-WorkspaceJobId $entry.teamKey
+            }
+        }
     } finally { $view.Dispose() }
 }
 
@@ -305,21 +331,45 @@ function Step-WorkspaceServer($link,$state,$session,$ui,$controllers,$name='',$u
         $state.Map=@{}
         $state.Next=[datetime]::MinValue
     }
+    if ($script:TeamManaged) {
+        $state.Team=Read-Team
+        $state.Actor=Get-TeamActor $state.Team $state.Key
+        $link.TeamGrant([int]$state.Actor.Mask,[int]$state.Actor.Agent,[string]$state.Actor.Id)
+        if ($state.TeamRevision -ne $state.Team.Revision) {
+            $state.Next=[datetime]::MinValue;$state.TeamRevision=$state.Team.Revision
+        }
+    }
     $q=$link.Take()
     if ($q) {
         try {
             if (!$link.Allows($q.Action,$q.Agent)) {throw 'denied'}
             if ($q.Action -in 1,2 -and !$link.ModelAllowed($q.Model)) {throw 'scope'}
-            if ($q.Action -eq 3) {
+            if ($q.Action -eq 3 -and !$script:TeamManaged) {
                 $job=$state.Map[$q.Job]
                 $path=if ($job.resultDir) {$job.resultDir}else{$job.jobDir}
                 $pairModel=if ($job.pairModel) { $job.pairModel } else { $job.model }
                 if (!$job -or !$link.VisibleJob($pairModel,$path)) {throw 'scope'}
             }
-            if ($q.Action -eq 6) {
+            if ($q.Action -eq 10) {
+                $cmd=ConvertFrom-Json -InputObject $q.RemotePath
+                Invoke-TeamAction $state.Team $state.Actor $cmd $state
+                $q.Result='已同步'
+            } elseif ($q.Action -eq 3 -and $script:TeamManaged) {
+                $job=@(Get-Queue | Where-Object {$_.ownerId -ceq $state.Actor.Id -and $_.teamId -ceq $state.Team.Authority -and $_.status -eq 'done' -and $_.teamKey -and (Get-WorkspaceJobId $_.teamKey) -ceq $q.Job})
+                if ($job.Count -ne 1 -or !$link.ModelAllowed([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($job[0].pairModel)))) {throw 'scope'}
+                if (!$link.UnscopedJobs) {throw 'scope'}
+                $q.LocalFolder=[string]$job[0].resultDir
+                if (![ComsolCli.TeamStorage]::Within($job[0].jobDir,$q.LocalFolder)) {throw 'scope'}
+                if ([IO.Path]::GetFileName($q.LocalFolder) -ne '导出结果' -or $job[0].jobDir -ne (Join-Path $q.LocalFolder 'log')) {throw 'scope'}
+                $q.TeamResult=$true
+            } elseif ($q.Action -eq 6) {
                 if (!$q.Agent) { throw 'denied' }
                 $q.Result=Request-TerminalUpdate $updater $link
             } else {
+                if ($script:TeamManaged) {
+                    if (!$state.Actor -or !$link.UnscopedJobs) {throw 'scope'}
+                    $RequestId=$q.RequestId;$Exclusive=$q.Exclusive;$Cores=$q.Cores
+                }
                 Invoke-WorkspaceRequest $q $state $ui $controllers
             }
             $q.Accepted=$true
@@ -506,6 +556,9 @@ function Invoke-WorkspaceClient($link,$state,$cmd,$ui,$catalog) {
                 if(![IO.File]::Exists($m.Key)){throw '源文件已变，请刷新'}
                 $q.LocalFile=$m.Key;$q.Action=2
             } else {$q.Action=1;$q.Model=$m.Key}
+            if ($state.Frame.TeamVersion -eq 1 -and $script:DesktopTicket) {
+                $q.Exclusive=$ui.TeamMode -eq '独占组';$q.Cores=$ui.TeamCores;$q.RequestId=[guid]::NewGuid().ToString('N')
+            }
             $q.Mode=$cmd.Mode
             $q.Group=if($cmd.Groups.Length){$cmd.Groups[0]}else{-1}
             $q.Recipes=[string[]]@(if($cmd.Mode -ne 1){foreach($i in $cmd.Recipes){$state.Recipes[$i]}})
@@ -527,7 +580,9 @@ function Step-WorkspaceClient($link,$state,$ui,$catalog,[bool]$active=$true) {
     $visible=$active -and $ui.Remote
     $done=$link.Finish()
     if($done){
-        if ($done.Agent) {
+        if ($done.Action -eq 10) {
+            if (!$done.Accepted){ $ui.Notify('团队操作未生效，请检查权限及最新队列') }
+        } elseif ($done.Agent) {
             $state.AgentDone=$done
         } elseif($done.Accepted -and $done.Action -in 1,2){
             if ($done.Mode -ne 1 -and $done.Job -match '^[a-f0-9]{64}$') { $state.Awaiting[$done.Job]=$true }
@@ -566,6 +621,9 @@ function Step-WorkspaceClient($link,$state,$ui,$catalog,[bool]$active=$true) {
         $data=ConvertFrom-Json -InputObject $frame
         $state.ReceivedAt=$receivedAt
         $state.Frame=$data
+        if ($script:DesktopTicket -and ($data.Team -or $data.Restricted)) {
+            Save-TeamCache $link $data $state
+        }
         if ($data.Restricted) {
             $state.Rows=@(); $state.Models=@(); $state.Recipes=@(); $state.Revision=''
             $state.Message=$null; $state.Submission=$null

@@ -125,6 +125,11 @@ function Rename-HubDevice($hub,$device,[string]$value) {
 }
 
 function Get-HubDisplayName($device) {
+    if ($device.Link.Personal -and $device.State.Frame.Team.Host) { return [string]$device.State.Frame.Team.Host }
+    if ($script:TeamManaged -and $device.State.Team) {
+        $peer=$device.State.Team.Bindings | Where-Object Pair -CEQ $device.Link.Workspace | Select-Object -First 1
+        if ($peer.Name) {return $peer.Name}
+    }
     if ($device.Alias) { return $device.Alias }
     if ($device.Id -eq 'local') { return '本机' }
     if (!$device.Link.Paired) { return '新设备' }

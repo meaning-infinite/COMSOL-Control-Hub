@@ -4,9 +4,12 @@ function Import-CliRuntime([switch]$Desktop) {
     $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CpuGroups.cs')) + [Environment]::NewLine +
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ConsoleUi.cs')) + [Environment]::NewLine +
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PerformanceLog.cs'))
+    foreach ($file in 'TeamCore.cs','TeamStorage.cs') {
+        $source += [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
+    }
     $refs = @('System.dll','System.Core.dll')
     if ($Desktop) {
-        foreach ($file in 'Workflow.cs','WorkflowAgents.cs','WorkflowHub.cs','WorkflowEngine.cs','StudioWorkflow.cs','StudioScroll.cs','StudioLifetime.cs','TerminalTheme.cs','DesktopActions.cs','StudioHosts.cs','StudioHome.cs','StudioJobs.cs','StudioSettings.cs','StudioChanges.cs','StudioFeedback.cs','StudioAbout.cs','StudioTransfer.cs','TerminalWindow.cs') {
+        foreach ($file in 'StudioTeam.cs','Workflow.cs','WorkflowAgents.cs','WorkflowHub.cs','WorkflowEngine.cs','StudioWorkflow.cs','StudioScroll.cs','StudioLifetime.cs','TerminalTheme.cs','DesktopActions.cs','StudioHosts.cs','StudioHome.cs','StudioJobs.cs','StudioSettings.cs','StudioChanges.cs','StudioFeedback.cs','StudioAbout.cs','StudioTransfer.cs','TerminalWindow.cs') {
             $source += [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
         }
         $refs += 'System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll'
