@@ -19,7 +19,7 @@ function Save-DesktopFrame([string]$Page) {
     [Windows.Forms.Application]::DoEvents()
     for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
     $path = Join-Path $destination "studio-$Page.png"
-    $surface = if($Page -in 'settings','thanks','keys','folders','updates','changes' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
+    $surface = if($Page -in 'settings','thanks','keys','folders','updates','changes','phases' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
     $image = [Drawing.Bitmap]::new($surface.ClientSize.Width,$surface.ClientSize.Height)
     $origin=[Drawing.Point]::Empty
     $surface.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$surface.Size))
@@ -124,6 +124,10 @@ try {
     Save-DesktopFrame updates
     $preferences.OpenChanges()
     Save-DesktopFrame changes
+    $log=$preferences.Controls.Find('changeLog',$true)[0]
+    $bar=$log.Controls | Where-Object {$_ -is [Windows.Forms.VScrollBar]}
+    $bar.Value=[Math]::Max(0,$bar.Maximum-$bar.LargeChange+1)
+    Save-DesktopFrame phases
     $preferences.GetType().GetMethod('SelectSection',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($preferences,@(5))
     Save-DesktopFrame thanks
     $dialog=$preferences.GetType().GetField('pages','Instance,NonPublic').GetValue($preferences)[5].Controls[0]

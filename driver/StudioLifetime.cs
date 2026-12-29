@@ -37,25 +37,28 @@ namespace ComsolCli {
             NotifyIcon tray;
             bool choosingClose;
             FormWindowState restoreState=FormWindowState.Normal;
-            CloseMode AskCloseMode() {
+            CloseMode AskCloseMode(out bool remember) {
                 using(var dialog=new Form {Text="关闭 COMSOL Hub",ShowInTaskbar=false,
                     StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
                     MaximizeBox=false,MinimizeBox=false,AutoScaleMode=AutoScaleMode.None,
-                    BackColor=Snow,Font=bodyFont,ClientSize=new Size(U(458),U(202))}) {
+                    BackColor=Snow,Font=bodyFont,ClientSize=new Size(U(458),U(228))}) {
                     var title=new Label {Text="关闭窗口时，如何处理？",Font=sectionFont,ForeColor=Navy,
                         Bounds=new Rectangle(U(24),U(20),U(410),U(32))};
-                    var hint=new Label {Text="收起到系统托盘后，中台会继续在后台运行。\r\n系统会记住选择，可在「设置 → 作业与更新」中修改。",
+                    var hint=new Label {Text="收起到系统托盘后，中台会继续在后台运行。\r\n可随时在「设置 → 常规」中修改关闭方式。",
                         Font=metaFont,ForeColor=Slate,Bounds=new Rectangle(U(24),U(64),U(415),U(62))};
+                    var save=new CheckBox {Name="rememberClose",Text="记住选择",ForeColor=Navy,
+                        Bounds=new Rectangle(U(24),U(121),U(240),U(28)),AutoSize=false};
                     var exit=Tool("直接关闭",delegate {dialog.DialogResult=DialogResult.No;});
                     var hide=Tool("自动关闭到系统托盘",delegate {dialog.DialogResult=DialogResult.Yes;},true);
-                    exit.SetBounds(U(118),U(140),U(108),U(40));
-                    hide.SetBounds(U(238),U(140),U(196),U(40));
-                    dialog.Controls.AddRange(new Control[]{title,hint,hide,exit});
+                    exit.SetBounds(U(118),U(166),U(108),U(40));
+                    hide.SetBounds(U(238),U(166),U(196),U(40));
+                    dialog.Controls.AddRange(new Control[]{title,hint,save,hide,exit});
                     dialog.KeyPreview=true;
                     dialog.KeyDown+=delegate(object sender,KeyEventArgs e){
                         if(e.KeyCode==Keys.Escape) {e.SuppressKeyPress=true;dialog.DialogResult=DialogResult.Cancel;}
                     };
                     var choice=dialog.ShowDialog(this);
+                    remember=save.Checked;
                     return choice==DialogResult.Yes?CloseMode.Tray:choice==DialogResult.No?CloseMode.Exit:CloseMode.Ask;
                 }
             }
@@ -97,10 +100,11 @@ namespace ComsolCli {
                 var mode=engines.Exists(x=>x.Active)?CloseMode.Tray:ui.ReadCloseMode();
                 if(mode==CloseMode.Ask) {
                     choosingClose=true;
-                    try {mode=AskCloseMode();}
+                    bool remember;
+                    try {mode=AskCloseMode(out remember);}
                     finally {choosingClose=false;}
                     if(mode==CloseMode.Ask || quitting || IsDisposed)return;
-                    if(!ui.SaveCloseMode(mode))
+                    if(remember && !ui.SaveCloseMode(mode))
                         MessageBox.Show(this,"未能保存关闭偏好，本次选择仅对当前操作生效。","COMSOL Hub");
                 }
                 if(mode==CloseMode.Tray)HideToTray();

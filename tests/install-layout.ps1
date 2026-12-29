@@ -20,6 +20,15 @@ try {
     [IO.File]::WriteAllText($existing,'custom')
     Install-HubLayout $app
     if ([IO.File]::ReadAllText($existing) -ne 'custom') {throw 'changed shortcut'}
+    $icon=Join-Path $app 'assets/hub.ico'
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $icon))
+    Copy-Item -LiteralPath (Join-Path $repo 'assets/hub.ico') -Destination $icon
+    $link=Join-Path $work 'ComsolHub.exe.lnk'
+    $exe=Join-Path $app 'ComsolHub.exe'
+    if([ComsolInstall.Shortcut]::RefreshIcon($link,($exe+'.other'),$icon)){throw 'Rewrote foreign installation'}
+    if(![ComsolInstall.Shortcut]::RefreshIcon($link,$exe,$icon)){throw 'Legacy icon not migrated'}
+    if([ComsolInstall.Shortcut]::RefreshIcon($link,$exe,$icon)){throw 'Repeated icon change'}
+    if([ComsolInstall.Shortcut]::RefreshIcon($link,$exe,(Join-Path $repo 'assets/hub.ico'))){throw 'Overwrote custom icon'}
     'PASS layout, shortcuts, idempotent update'
 } finally {
     if ([IO.Path]::GetDirectoryName($root) -eq $parent -and [IO.Path]::GetFileName($root) -like 'TEMP_layout_*') {

@@ -121,15 +121,39 @@ try {
            [math]::Abs((Field popup).Top-$bounds.Top-($bounds.Height-(Field popup).Height)/2) -gt 2){throw 'Popup center'}
         $settings=Field preferences
         $tabs=$settings.GetType().GetField('tabs',$flags).GetValue($settings)
+        if($tabs[2].Text -ne '常规'){throw 'Missing general tab'}
         $tabs[4].PerformClick()
         $changes=$settings.Controls.Find('changeLog',$true)[0]
         $query=$settings.Controls.Find('changeSearch',$true)[0]
         $rows=$changes.GetType().GetField('rows',$flags).GetValue($changes)
         $total=$rows.Count
         if(!$changes.Visible -or $tabs[4].Text -ne '更新日志' -or $total -lt 110){throw 'Incomplete change log'}
+        $visibleRows=$changes.GetType().GetField('visibleRows',$flags).GetValue($changes)
+        $bar=$changes.GetType().GetField('bar',$flags).GetValue($changes)
+        function TogglePhase([string]$name){
+            $group=$changes.GetType().GetField($name,$flags).GetValue($changes)
+            $bar.Value=[Math]::Min($group.Top,$bar.Maximum-$bar.LargeChange+1)
+            if(!$group.Toggle.Visible){throw "Missing $name header"}
+            $group.Toggle.PerformClick()
+        }
+        $modern=$visibleRows.Count
+        if(!$modern -or $visibleRows[$modern-1].Tag -ne 'v4.0.0'){throw 'Historical entries not folded'}
+        TogglePhase cli
+        if($visibleRows[$modern].Tag -ne 'v1.22.0'){throw 'CLI boundary'}
+        TogglePhase tui
+        if($visibleRows.Count -ne $total -or $visibleRows[$modern].Tag -ne 'v3.3.0'){throw 'TUI boundary'}
         for($i=1;$i -lt $total;$i++){
             if($rows[$i].Number -gt $rows[$i-1].Number -or $rows[$i].Top -le $rows[$i-1].Top){throw 'Unsorted change log'}
         }
+        TogglePhase cli
+        $beforeSearch=$visibleRows.Count
+        $query.Text='v1.22.0'
+        if($visibleRows.Count -ne 1 -or $visibleRows[0].Tag -ne 'v1.22.0'){throw 'Search ignored collapsed phase'}
+        $query.Clear()
+        if($visibleRows.Count -ne $beforeSearch){throw 'Search lost expansion state'}
+        TogglePhase tui
+        if($visibleRows.Count -ne $modern){throw 'Independent folding'}
+        Write-Output 'PASS independent CLI/TUI sections and cross-phase search'
         foreach($key in 'v4.8.2','2026-12-29','comsol batch'){
             $query.Text=$key
             if(!$rows.Count -or $rows.Count -ge $total){throw "Change log query $key"}
@@ -387,20 +411,25 @@ try {
         $ui.TransferFolder=$scratch
         $file=Join-Path $scratch 'window-close.txt'
         try {
-            function ChooseClose([string]$option) {
+            function ChooseClose([string]$option,[bool]$remember=$false) {
                 $callback=[Action]{
                     $dialog=$form.OwnedForms | Where-Object Text -eq '关闭 COMSOL Hub' | Select-Object -First 1
                     if(!$dialog){return}
                     $dialog.Opacity=0
+                    $box=$dialog.Controls.Find('rememberClose',$true)[0]
+                    $box.Checked=$remember
                     $button=$dialog.Controls | Where-Object Text -eq $option
                     if($button){$button.PerformClick()}else{$dialog.Close()}
                 }
                 $null=$form.BeginInvoke($callback)
                 $form.Close()
             }
-            ChooseClose 'cancel'
+            ChooseClose 'cancel' $true
             if(!$form.Visible -or [IO.File]::Exists($file)){throw 'Cancelled close persisted'}
             ChooseClose '自动关闭到系统托盘'
+            if($form.Visible -or !(Field tray).Visible -or [IO.File]::Exists($file)){throw 'Unchecked close persisted'}
+            (Field tray).ContextMenuStrip.Items[0].PerformClick()
+            ChooseClose '自动关闭到系统托盘' $true
             if($form.Visible -or !(Field tray).Visible -or [IO.File]::ReadAllText($file) -ne 'Tray'){throw 'tray close'}
             (Field tray).ContextMenuStrip.Items[0].PerformClick()
             if(!$form.Visible -or (Field tray).Visible){throw 'tray restore'}
@@ -414,7 +443,7 @@ try {
             $settings.Controls.Find('closeMode0',$true)[0].PerformClick()
             (Field popup).Close()
             if([IO.File]::ReadAllText($file) -ne 'Ask'){throw 'Cannot reset close preference'}
-            ChooseClose '直接关闭'
+            ChooseClose '直接关闭' $true
             if([IO.File]::ReadAllText($file) -ne 'Exit' -or $ui.Next(0).Kind -ne 'Quit'){throw 'exit choice'}
             Write-Output 'PASS first close, cancel, tray, restore, remember and exit'
         } finally {

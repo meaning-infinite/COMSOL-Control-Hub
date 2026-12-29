@@ -21,4 +21,19 @@ function Install-HubLayout([string]$Application,[string]$ModelsPath,[string]$Out
             [IO.File]::Move($temp,$link)
         } finally { [IO.File]::Delete($temp) }
     }
+    $exe=Join-Path $Application 'ComsolHub.exe'
+    $icon=Join-Path $Application 'assets/hub.ico'
+    if (![IO.File]::Exists($exe) -or ![IO.File]::Exists($icon)) { return }
+    if (!('ComsolInstall.Shortcut' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'Shortcut.cs') }
+    $links=@((Join-Path $parent 'ComsolHub.exe.lnk'))
+    $programs=[Environment]::GetFolderPath('Programs')
+    if ($programs) {
+        foreach ($name in 'ComsolHub.lnk','COMSOL Hub.lnk','ComsolHub.exe.lnk') {
+            $links+=Join-Path $programs $name
+        }
+    }
+    foreach ($file in $links) {
+        try { [void][ComsolInstall.Shortcut]::RefreshIcon($file,$exe,$icon) }
+        catch { Write-Verbose $_.Exception.Message }
+    }
 }

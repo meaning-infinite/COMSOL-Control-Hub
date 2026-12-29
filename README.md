@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.9.1" src="https://img.shields.io/badge/version-v4.9.1-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.9.2" src="https://img.shields.io/badge/version-v4.9.2-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -53,7 +53,7 @@
 
 点击左上角版本号，或打开「设置 → 更新日志」，可按版本、日期或关键词查找历次更新。
 
-首次关闭窗口时，可以选择直接退出或收起到系统托盘。以后可在「设置 → 作业与更新」中更改。
+关闭窗口时可以选择退出或收起到系统托盘。勾选「记住选择」后，下次不再询问。可在「设置 → 常规」中更改。
 
 默认将解文件写到 `models/solved/`，将导出结果和日志写到同级的 `output/`。提交成功后清空模型选择，保留配方和 CPU 组。
 

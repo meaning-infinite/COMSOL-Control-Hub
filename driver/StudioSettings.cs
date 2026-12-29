@@ -55,13 +55,15 @@ namespace ComsolCli
                 wrap.Controls.Add(field); card.Controls.Add(wrap); layout();
                 return field;
             }
-            static readonly string[] Sections={"介绍","工作目录","作业与更新","快捷键","更新日志","赞赏"};
+            static readonly string[] Sections={"介绍","工作目录","常规","快捷键","更新日志","赞赏"};
             readonly Button[] tabs=new Button[Sections.Length], toggles=new Button[5];
             readonly TextBox[] fields=new TextBox[4];
             readonly System.Windows.Forms.Panel[] pages=new System.Windows.Forms.Panel[Sections.Length];
-            readonly Label directoryHelp, updateInfo;
+            readonly Label directoryHelp;
+            Label updateInfo;
             const string DirectoryHelp="重启后生效。已有文件留在原处。";
-            readonly Button check, install, save;
+            readonly Button save;
+            Button check,install;
             bool saving;
             static readonly string[] names={"models","output","recipes"};
 
@@ -171,7 +173,23 @@ namespace ComsolCli
                 save=RightButton(footer,"保存目录",12,116,SavePaths);
                 save.ForeColor=Color.White;
 
-                var closing=Card(pages[2],0,62);
+                BuildGeneral();
+                BuildChanges();
+                pages[5].Controls.Add(new Thanks(ui.installation));
+                SelectSection(1);
+                Sync();
+            }
+
+            static void Preview(Control card,string title,string value,int y) {
+                var label=Caption(card,title,y,false);
+                label.Width-=200;
+                var current=Caption(card,value,y,false);
+                current.SetBounds(card.Width-194,y,176,36);
+                current.TextAlign=ContentAlignment.MiddleRight;
+                current.Anchor=AnchorStyles.Top|AnchorStyles.Right;
+            }
+            void BuildGeneral() {
+                var closing=Card(pages[2],0,58);
                 Caption(closing,"关闭主窗口时",12,true).Width-=406;
                 var modes=new Button[3];
                 Action showMode=delegate {
@@ -199,12 +217,22 @@ namespace ComsolCli
                 }
                 closing.VisibleChanged+=delegate {if(closing.Visible)showMode();};
                 showMode();
-                var jobs=Card(pages[2],74,62);
+                var appearance=Card(pages[2],70,168);
+                Caption(appearance,"外观与语言",6,true).Width-=128;
+                var note=Caption(appearance,"即将上线",6,false);
+                note.SetBounds(appearance.Width-130,6,112,36);
+                note.ForeColor=Blue;
+                note.TextAlign=ContentAlignment.MiddleRight;
+                note.Anchor=AnchorStyles.Top|AnchorStyles.Right;
+                Preview(appearance,"界面风格","浅色",43);
+                Preview(appearance,"界面语言","简体中文",82);
+                Preview(appearance,"界面缩放","跟随系统",121);
+                var jobs=Card(pages[2],250,62);
                 Option(jobs,AutoArchive,13);
-                var updates=Card(pages[2],148,218);
+                var updates=Card(pages[2],324,218);
                 Caption(updates,"更新偏好",8,true);
                 for(int id=0;id<=Route;id++) Option(updates,id,43+id*41);
-                var release=Card(pages[2],378,122);
+                var release=Card(pages[2],554,122);
                 Caption(release,"当前版本   "+ui.version,9,true).Width-=360;
                 updateInfo=Caption(release,"",45,false);
                 updateInfo.Height=40;
@@ -216,12 +244,7 @@ namespace ComsolCli
                 install.Left-=132;
                 install.BackColor=Blue;
                 install.ForeColor=Color.White;
-                BuildChanges();
-                pages[5].Controls.Add(new Thanks(ui.installation));
-                SelectSection(1);
-                Sync();
             }
-
             void BuildShortcuts(SmoothDetails list) {
                 var filter=new StudioPanel {BackColor=Snow,Dock=DockStyle.Top,Height=60,Width=816};
                 var title=Caption(filter,"查找快捷键",12,true);
