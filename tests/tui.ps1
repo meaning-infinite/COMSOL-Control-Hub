@@ -241,7 +241,7 @@ try {
     Press N
     Assert ((Frame) -match '模型 +已选 0' -and (Frame) -match '配方 +已选 2') 'new submission clears only model selections'
     Press Enter; Press Enter -Ctrl
-    Assert ($null -eq $ui.Next(0) -and (Frame) -match '请重新选择模型') 'Enter and Ctrl+Enter cannot repeat a submission'
+    Assert ($null -eq $ui.Next(0) -and (Frame) -match '请选择要提交的模型') 'Enter and Ctrl+Enter cannot repeat a submission'
     Press M
     Press Spacebar
     Press Tab

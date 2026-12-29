@@ -200,6 +200,8 @@ function Publish-Workspace($link,$state,$ui) {
         $view.TotalSubmitted=$view.Team.Total
     }
     $view.HubVersion=$link.LocalVersion
+    $view.ComsolVersions=[string[]]@($script:ComsolReleases.Keys | Where-Object {$_})
+    $view.DefaultComsol=$script:DefaultRelease
     $view.HubUpdate=1
     $view.HubInstalling=[bool]$state.HubInstalling
     if ($link.Allows(6,$true)) { $view.UpdateStatus=$link.UpdateStatus }
@@ -287,6 +289,7 @@ function Invoke-WorkspaceRequest($q,$state,$ui,$controllers,$localModel=$null) {
     })
     if (($q.Mode -eq 1 -and $recipes.Count) -or ($q.Mode -ne 1 -and !$recipes.Count)) {throw 'mode'}
     $request=[ComsolCli.UiCommand]::new()
+    $request.ComsolVersion=$q.ComsolVersion
     $request.Mode=$q.Mode
     $request.Models=[int[]]@(0)
     $request.Recipes=[int[]]@(for ($i=0;$i -lt $recipes.Count;$i++) { $i })
@@ -566,6 +569,8 @@ function Invoke-WorkspaceClient($link,$state,$cmd,$ui,$catalog) {
             if ($state.Frame.TeamVersion -eq 1 -and $script:DesktopTicket) {
                 $q.Exclusive=$ui.TeamMode -eq '独占组';$q.Cores=$ui.TeamCores;$q.RequestId=[guid]::NewGuid().ToString('N')
             }
+            if ($cmd.ComsolVersion -and $cmd.ComsolVersion -cnotin $state.Frame.ComsolVersions) {throw "计算端不支持所选 COMSOL $($cmd.ComsolVersion)"}
+            $q.ComsolVersion=$cmd.ComsolVersion
             $q.Mode=$cmd.Mode
             $q.Group=if($cmd.Groups.Length){$cmd.Groups[0]}else{-1}
             $q.Recipes=[string[]]@(if($cmd.Mode -ne 1){foreach($i in $cmd.Recipes){$state.Recipes[$i]}})

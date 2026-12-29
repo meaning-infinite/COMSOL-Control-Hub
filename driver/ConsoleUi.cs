@@ -8,7 +8,7 @@ namespace ComsolCli
     public sealed class UiCommand
     {
         public string Kind, Policy, JobDir, DeviceId, Name;
-        public string WorkRoot;
+        public string WorkRoot, ComsolVersion;
         public int Mode;
         public bool StayOnCreate, PreserveSelection, Remote;
         public int[] Models, Recipes, Groups;
@@ -326,7 +326,7 @@ namespace ComsolCli
         {
             public CpuGroup[] layout = new CpuGroup[0], sample;
             public long sampleTick;
-            public string sampledAt = "";
+            public string sampledAt = "", comsolVersion = "";
             public Dictionary<int,WorkerCpu> workerCpu = new Dictionary<int,WorkerCpu>();
             public readonly HashSet<string> dismissed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public UiJob[] snapshot = new UiJob[0], jobs = new UiJob[0], records = new UiJob[0];
@@ -1159,12 +1159,12 @@ namespace ComsolCli
             workspace.recipes.CommitNumbers();
             if (Models.Count == 0) {
                 workspace.pane = 0;
-                notice = Models.Items.Length == 0 ? "没有可用模型" : "请重新选择模型   空格选中当前行";
+                notice = Models.Items.Length == 0 ? "没有可用模型" : "请选择要提交的模型";
                 return;
             }
             if (workspace.mode != 1 && workspace.recipes.Count == 0) { workspace.pane = 1; notice = workspace.recipes.Items.Length == 0 ? "没有可用配方" : "请选择配方"; return; }
             Send(new UiCommand {
-                Kind = "Submit", StayOnCreate = stayOnCreate, Mode = workspace.mode, Models = Models.Selected(),
+                Kind = "Submit", ComsolVersion = workspace.comsolVersion, StayOnCreate = stayOnCreate, Mode = workspace.mode, Models = Models.Selected(),
                 Recipes = workspace.mode == 1 ? new int[0] : workspace.recipes.Selected(),
                 Policy = workspace.cpu != 0 ? "batch-manual" : Models.Count > 1 ? "initial-auto" : "legacy-auto",
                 Groups = workspace.cpu == 0 ? new int[0] : new int[] { workspace.layout[workspace.cpu - 1].Id }, Sample = workspace.sample

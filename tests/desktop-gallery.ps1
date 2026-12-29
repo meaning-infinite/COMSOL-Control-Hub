@@ -99,6 +99,7 @@ try {
     $form.ClientSize=[Drawing.Size]::new($Width,$Height)
     $form.Show()
     $ui.Notify('')
+    $ui.SetTeam('{"Device":"local","Solvers":"6.2|6.4","DefaultSolver":"6.4"}')
     Save-DesktopFrame create
     Send-DesktopKey P
     Save-DesktopFrame progress

@@ -48,7 +48,7 @@ function New-TeamProfile([string]$name,[string]$owner,[string]$centerPair='',[st
     $c=[pscustomobject]@{
         Id=$id; Name=[ComsolCli.TeamStore]::Label($name);Local=$local;Host=[Environment]::MachineName
         CenterPair=$centerPair; Revision=0;Members=@($member);Bindings=@();PairOwners=@();Roots=@();GroupPolicy=@();Quotas=@()
-        Root=$storage;RootSelected=[bool]$centerPair;Expires='';Authority='';Hours=24
+        Root=$storage;RootSelected=[bool]$centerPair;Expires='';Authority='';Hours=0
         Maintenance=$false;Licenses=0;MinMemoryMB=0;MinDiskMB=1024;Approval=$false
         AllowRush=$true;RushLimit=1;Burst=2;Protect=12;Visibility=0;Notify=$true
     }

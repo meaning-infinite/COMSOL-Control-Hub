@@ -106,6 +106,20 @@ function Complete-TeamCopy($c) {
         $script:MigrationPhase='confirm'
     } finally {$lock.Dispose()}
 }
+# Remember grants before sending them. A disconnected worker with an unlimited
+# grant must acknowledge revocation before its center can be removed.
+function Get-UnlimitedWorkers($c) {
+    $raw=$script:TeamDb.Read("leases/$($c.Id)")
+    if ($raw) {$raw.Split(',') | Where-Object {$_}}
+}
+function Set-UnlimitedWorker($c,$id,[bool]$active) {
+    $key="leases/$($c.Id)"
+    $raw=$script:TeamDb.Read($key)
+    $ids=@($raw -split ',' | Where-Object {$_})
+    if (($id -cin $ids) -eq $active) {return}
+    if ($active) {$ids+=$id} else {$ids=@($ids | Where-Object {$_ -cne $id})}
+    $script:TeamDb.Write($key,$raw,($ids -join ','),'')
+}
 function Step-TeamDesktop($hub,$ui) {
     try {
         $json=$ui.TakeTeam()
@@ -150,8 +164,9 @@ function Step-TeamDesktop($hub,$ui) {
                         $frame=$w.State.Frame.Team
                         if (!$frame.TeamJoin -or $frame.Running -or $frame.Pending) {throw '请先升级在线计算端并排空作业'}
                     }
-                    if ($workers.Count) {
-                        $c | Add-Member -NotePropertyName Closing -NotePropertyValue @($workers.Id) -Force
+                    $targets=@(@($workers.Id)+@(Get-UnlimitedWorkers $c) | Where-Object {$_} | Sort-Object -Unique)
+                    if ($targets.Count) {
+                        $c | Add-Member -NotePropertyName Closing -NotePropertyValue $targets -Force
                         Save-Team $c '开始解散团队，停止续期'
                     }else{Remove-TeamCenter $c;$c=$null;$ui.Notify('团队已解散，离线授权到期后失效')}
                 }
@@ -281,12 +296,16 @@ function Step-TeamDesktop($hub,$ui) {
             if ($c -and !$c.Closing -and !$c.CenterPair -and $entry.Link.Online -and $frame.Me -eq 'center' -and
                 (!$frame.Renew -or $frame.Renew -ceq $c.Id) -and (!$frame.TeamId -or $frame.TeamId -ceq $c.Id) -and ($entry.SentRev -ne $c.Revision -or $now -gt $entry.TeamRenew -or $frame.Bound -eq $false)){
                 try {
-                    Send-TeamAction $entry @{Op='同步';Id=$c.Id;Name=$c.Name;Members=$c.Members;Hours=$c.Hours;ShareActivity=($c.ShareActivity -ne $false)}
+                    $hours=$c.Hours
+                    if (!$hours -and !$frame.UnlimitedLease) {$hours=24}
+                    if (!$hours) {Set-UnlimitedWorker $c $entry.Id $true}
+                    elseif ($frame.Bound -and $frame.Hours -gt 0) {Set-UnlimitedWorker $c $entry.Id $false}
+                    Send-TeamAction $entry @{Op='同步';Id=$c.Id;Name=$c.Name;Members=$c.Members;Hours=$hours;ShareActivity=($c.ShareActivity -ne $false)}
                     $entry.TeamRenew=$now.AddMinutes(5);$entry.SentRev=$c.Revision
                 } catch {$entry.TeamRenew=$now}
             }
             if (!$frame.TeamId -or ($scope -and $frame.TeamId -cne $scope) -or $frame.Center) {continue}
-            @{Id=$entry.Id;Name=$frame.Host;Version=$entry.Link.PeerVersion;Update=$entry.State.Frame.UpdateStatus;Running=$frame.Running;Pending=$frame.Pending;Online=$entry.Link.Online
+            @{Id=$entry.Id;Name=$frame.Host;Solvers=($entry.State.Frame.ComsolVersions -join ' · ');Limited=(!$c.Hours -and !$frame.UnlimitedLease);Version=$entry.Link.PeerVersion;Update=$entry.State.Frame.UpdateStatus;Running=$frame.Running;Pending=$frame.Pending;Online=$entry.Link.Online
               Team=$frame.Name;Groups=$frame.Groups;ShareActivity=($frame.Admin -or $frame.ShareActivity -ne $false);Activity=$frame.Activity;Today=$frame.Today;Maintenance=$frame.Maintenance}
         })
         if ($c.CenterPair -and $c.RootSelected) {Get-TeamDiskRows $c}
@@ -363,7 +382,12 @@ function Step-TeamDesktop($hub,$ui) {
             }
             $device.TeamActive=$running
         }
-        $payload=@{View=$v;Devices=$devices;LocalMembers=@($c.Members);Title=$c.Name;Device=$ui.ActiveDeviceId;Online=($ui.ActiveDeviceId -eq 'local' -or $device.Link.Online)}
+        $releases=if ($ui.ActiveDeviceId -eq 'local') {$script:ComsolReleases.Keys} else {$device.State.Frame.ComsolVersions}
+        $default=if ($ui.ActiveDeviceId -eq 'local') {$script:DefaultRelease} else {$device.State.Frame.DefaultComsol}
+        $pool=@(foreach ($node in $devices) {
+            if ($node.Online -and $node.Id -ne 'local' -and !$node.Maintenance) {$hub.Devices[$node.Id].State.Frame.ComsolVersions}
+        })
+        $payload=@{Solvers=($releases -join '|');DefaultSolver=$default;Pool=(($pool | Sort-Object -Unique) -join '|');View=$v;Devices=$devices;LocalMembers=@($c.Members);Title=$c.Name;Device=$ui.ActiveDeviceId;Online=($ui.ActiveDeviceId -eq 'local' -or $device.Link.Online)}
         if ($ui.PSObject.Methods['SetTeamOffer']) {
             $code=[string]$hub.Offer.Link.TeamCode
             $ui.SetTeamOffer($(if($code){$hub.Offer.Request+'|'+$code}else{''}))
@@ -379,7 +403,15 @@ function Submit-TeamAuto($hub,$ui,$request,$catalog) {
     if ($request.Models.Count -ne 1) {throw '团队自动分配每次请选择一个本机模型，可连续提交'}
     $m=$catalog.Source[$request.Models[0]]
     $recipes=@(foreach($i in $request.Recipes){$catalog.Recipes[$i].Name})
-    $team=(Read-Team).Id
+    $profile=Read-Team
+    $team=if ($profile.CenterPair) {$profile.Authority} else {$profile.Id}
+    if (!$team -and !$request.Remote) {
+        $teams=@(foreach ($d in $hub.Devices.Values) {
+            if ($d.Link.Personal -and $d.Link.Online -and $d.State.Frame.Team.TeamId) {$d.State.Frame.Team.TeamId}
+        })
+        $teams=@($teams | Sort-Object -Unique)
+        if ($teams.Count -eq 1) {$team=$teams[0]}
+    }
     if ($request.Remote){
         $source=$hub.Devices[$request.DeviceId].State
         $team=$source.Frame.Team.TeamId
@@ -397,6 +429,7 @@ function Submit-TeamAuto($hub,$ui,$request,$catalog) {
     $choices=@(foreach($d in $hub.Devices.Values){
         $v=$d.State.Frame;$t=$v.Team
         if (!$d.Link.Personal -or !$d.Link.Online -or $t.TeamId -cne $team -or $t.Maintenance -or !$v.AllowUpload -or
+            ($request.ComsolVersion -and $request.ComsolVersion -cnotin $v.ComsolVersions) -or
             $v.HubInstalling -or @($recipes|Where-Object {$_ -cnotin $v.Recipes}).Count -or (Get-AgentFrameAge $d.State) -gt 10000) {continue}
         $slots=0;$free=0
         foreach($g in $t.Groups){
@@ -413,9 +446,10 @@ function Submit-TeamAuto($hub,$ui,$request,$catalog) {
         [pscustomobject]@{Device=$d;Delay=$delay+$transfer;Free=$free;Idle=($v.Groups|Measure-Object Idle -Sum).Sum}
     })
     $best=$choices | Sort-Object Delay,@{Expression='Free';Descending=$true},@{Expression='Idle';Descending=$true} | Select-Object -First 1
-    if (!$best){throw '没有在线、授权且配方兼容的团队计算端'}
+    if (!$best){throw ("没有在线、授权且配方兼容的团队计算端"+$(if ($request.ComsolVersion) {" · 需要 COMSOL $($request.ComsolVersion)"}))}
     $target=$best.Device
     $q=[ComsolCli.WorkspaceRequest]::new()
+    $q.ComsolVersion=$request.ComsolVersion
     $q.Action=2;$q.LocalFile=$model;$q.Mode=$request.Mode;$q.Group=-1;$q.Recipes=[string[]]$recipes;$q.Cores=$ui.TeamCores
     $q.RequestId=[guid]::NewGuid().ToString('N')
     if (!$target.Link.Queue($q)){throw '设备忙，请稍后再试'}

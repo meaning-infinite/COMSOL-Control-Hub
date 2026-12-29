@@ -7,6 +7,8 @@
 
 ## 开发
 
+- UI/UX 遵循 [Microsoft Fluent 2](https://fluent2.microsoft.design/components/web/react/core/dialog/usage)。优先行内操作，明确焦点、键盘行为和图标提示，弹窗按任务组织并检查不同缩放下的布局。
+
 - 面向公共电脑。改动接入 `run.bat` 调用的 `cli.ps1`，兼容 Windows PowerShell 5.1、远程控制台和不同 COMSOL 安装路径。
 - `.ps1`、`.psd1` 用 UTF-8 BOM，`.bat` 用 ASCII、CRLF。
 - 修改 `driver/ExportDriver.java` 后用 COMSOL 自带 JDK 编译为 Java 11，编译参数见 `update.ps1` 的 `Repair-Driver`。主类和内部类随源码提交。

@@ -90,9 +90,13 @@ namespace ComsolCli {
                         var host=Caption(v.Text("Name"),Slate);host.Font=metaFont;host.TextAlign=ContentAlignment.MiddleRight;
                         host.SetBounds(U(203),U(15),U(276),U(33));body.Controls.Add(host);
                         var hours=new TextBox{BorderStyle=BorderStyle.None,TextAlign=HorizontalAlignment.Center,ForeColor=Ocean,BackColor=Paper,MaxLength=3};
-                        int current;hours.Text=Int32.TryParse(v.Text("Hours"),out current)?Math.Max(1,Math.Min(168,current)).ToString():"24";
+                        int current;
+                        bool limited=Int32.TryParse(v.Text("Hours"),out current)&&current>0;
+                        var limit=new TeamToggle{Checked=limited,AccessibleName="限制离线授权时长"};
+                        hours.Text=limited?current.ToString():"24";hours.Visible=limited;
+                        limit.Click+=delegate{hours.Visible=limit.Checked;body.Invalidate();if(limit.Checked){hours.Focus();hours.SelectAll();}};
                         var share=new TeamToggle{Checked=v.Text("ShareActivity")!="False",AccessibleName="共享作业趋势"};
-                        var start=new TeamToggle{Checked=Yes(v,"AutoStart"),AccessibleName="登录 Windows 时打开 Hub"};
+                        var start=new TeamToggle{Checked=Yes(v,"AutoStart"),AccessibleName="开机自启动"};
                         var backup=new TeamButton{Text="导出备份",Selected=true,Font=bodyFont};
                         var close=new TeamButton{Text="解散团队",Font=bodyFont};
                         int y=55;
@@ -101,25 +105,32 @@ namespace ComsolCli {
                             var text=Caption(label,Navy);text.Font=bodyFont;text.SetBounds(U(61),U(top+8),U(310),U(24));
                             var note=Caption(detail,Slate);note.Font=metaFont;note.SetBounds(U(61),U(top+32),U(309),U(23));
                             action.SetBounds(U(385),U(top+14),U(106),U(32));
-                            if(action==hours){action.SetBounds(U(392),U(top+21),U(80),U(26));hours.AccessibleName=label;}
+                            if(action==limit){
+                                hours.AccessibleName="离线授权小时数";hours.SetBounds(U(305),U(top+20),U(53),U(26));
+                                text.Width=note.Width=U(230);body.Controls.Add(hours);
+                            }
                             body.Controls.AddRange(new[]{text,note,action});
                             body.Paint+=delegate(object s,PaintEventArgs e){
                                 int scroll=body.AutoScrollPosition.Y;
                                 DrawTeamIcon(e.Graphics,glyph,U(25),U(top+20)+scroll,U(19),action==close?Color.Firebrick:Ocean);
                                 using(var p=new Pen(Stroke))e.Graphics.DrawLine(p,U(24),U(top)+scroll,U(482),U(top)+scroll);
-                                if(action==hours)DrawSurface(e.Graphics,Paper,U(383),U(top+13)+scroll,U(98),U(35),U(5),Stroke);
+                                if(action==limit){
+                                    if(limit.Checked)DrawSurface(e.Graphics,Paper,U(298),U(top+13)+scroll,U(67),U(35),U(5),Stroke);
+                                    else WriteLine(e.Graphics,"不限",metaFont,Slate,new Rectangle(U(312),U(top+13)+scroll,U(55),U(35)));
+                                }
                             };
                             y+=64;
                         };
-                        item("\uE823","离线授权时长（小时）","中控离线后，成员仍可提交和取回作业。",hours);
+                        item("\uE823","限制离线授权时长（小时）","关闭后，撤权需等计算端重新联网。",limit);
                         item("\uE9D2","向成员展示作业趋势","在团队概览显示近七天的完成与失败数量。",share);
-                        item("\uE7E8","登录 Windows 时打开 Hub","仅影响本机，便于中控上线后自动同步。",start);
+                        item("\uE7E8","开机自启动","登录本机后自动打开 Hub，同步团队数据。",start);
                         item("\uE74E","备份管理数据","保存成员、策略和管理记录，不含模型文件。",backup);
-                        item("\uE74D","停止团队协作","停止续期并撤销在线授权，保留已有文件。",close);
+                        item("\uE74D","停止团队协作","撤销成员授权，保留已有文件和作业记录。",close);
                         backup.Click+=delegate{TeamAction("备份");};
                         close.Click+=delegate{d.DialogResult=DialogResult.Cancel;BeginInvoke(new Action(()=>EditTeam("解散")));};
                         var save=Tool("保存设置",delegate{
-                            if(!Int32.TryParse(hours.Text,out current)||current<1||current>168){
+                            if(!limit.Checked)current=0;
+                            else if(!Int32.TryParse(hours.Text,out current)||current<1||current>168){
                                 hours.Focus();hours.SelectAll();title.Text="请输入 1–168 小时";title.ForeColor=Color.Firebrick;return;
                             }
                             d.DialogResult=DialogResult.OK;

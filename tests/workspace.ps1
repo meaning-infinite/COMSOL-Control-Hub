@@ -42,6 +42,7 @@ function Switch-FixtureGrants($connection,[int[]]$indices) {
 }
 function Submit-Terminal($request,$catalog,$terminalSession,$view) {
     if($Root -ne $base -and $Root -ne $expectedRoot -or $catalog.Source.Count -ne 1 -or $request.Mode -ne 1 -or $catalog.Source[0].Name -ne '样本.mph'){throw 'wrong submission'}
+    $script:chosenRelease=$request.ComsolVersion
     $script:dispatches++
     if($expectedRoot){
         $testJob=[IO.Directory]::CreateDirectory((Join-Path $JobsDir 'mock')).FullName
@@ -103,10 +104,12 @@ try {
     $state=New-WorkspaceState
     $state.Root=$base
     $state.Session=@{}
+    $script:ComsolReleases=[ordered]@{'6.2'=($base+'\fake.exe');'6.4'=($base+'\other.exe')}
     Publish-Workspace $pair $state $ui
     $flags=[Reflection.BindingFlags]'NonPublic,Instance'
     $json=$pair.GetType().GetField('published',$flags).GetValue($pair)
     $state.Frame=ConvertFrom-Json -InputObject $json
+    Verify-Device (($state.Frame.ComsolVersions -join ',') -eq '6.2,6.4') 'publish version numbers only'
     Verify-Device ($state.Frame.Jobs.Count -eq 1 -and !$json.Contains('别人的结果') -and !$json.Contains('TEMP_devices_')) 'workspace scope and privacy'
     Show-Workspace $state ([pscustomobject]@{Source=@()}) $ui
     $frame=$ui.Frame(115,30)-join ''
@@ -124,9 +127,9 @@ try {
     Verify-Device ($cmd.Kind -eq 'Submit' -and $cmd.Remote) 'submit stays on selected device'
     $ui.Notify('')
     $q=[ComsolCli.WorkspaceRequest]::new()
-    $q.Action=1;$q.Mode=1;$q.Group=-1;$q.Recipes=[string[]]@();$q.Model=$m
+    $q.ComsolVersion='6.2';$q.Action=1;$q.Mode=1;$q.Group=-1;$q.Recipes=[string[]]@();$q.Model=$m
     Invoke-WorkspaceRequest $q $state $ui ([Collections.ArrayList]::new())
-    Verify-Device ($dispatches -eq 1) 'allowlisted model reaches mock scheduler'
+    Verify-Device ($dispatches -eq 1 -and $chosenRelease -eq '6.2') 'allowlisted model reaches mock scheduler'
     $q.Model='..\unexpected'
     try {Invoke-WorkspaceRequest $q $state $ui ([Collections.ArrayList]::new())}catch{}
     Verify-Device ($dispatches -eq 1) 'unlisted model rejected'

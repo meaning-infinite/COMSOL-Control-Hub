@@ -7,7 +7,7 @@ namespace ComsolCli {
     using Map=System.Collections.Generic.Dictionary<string,object>;
 
     public sealed partial class Terminal {
-        sealed partial class Window {
+        sealed partial class Window : IMessageFilter {
             readonly TeamButton teamRename=new TeamButton{Symbol="\uE70F",AccessibleName="改名"};
             readonly TeamButton renameOK=new TeamButton{Symbol="\uE73E",AccessibleName="保存名称"};
             readonly TeamButton renameCancel=new TeamButton{Symbol="\uE711",AccessibleName="取消改名"};
@@ -114,27 +114,61 @@ namespace ComsolCli {
                 tg.ColumnWidthChanged+=delegate{PlaceRow();};
                 tg.SizeChanged+=delegate{PlaceRow();};
                 tg.CellMouseMove+=delegate(object s,DataGridViewCellMouseEventArgs e){
-                    tg.Cursor=canEditRows&&e.RowIndex>=0&&e.ColumnIndex==tg.Columns.Count-1?Cursors.Hand:Cursors.Default;
+                    int tool=MemberTool(e);
+                    string hint=tool==2?"修改成员名称":tool==1?"生成成员邀请":tool==0?(shownTab==1?"权限管理":"编辑设备授权"):"";
+                    tg.Cursor=hint!=""?Cursors.Hand:Cursors.Default;
+                    if(hint==""&&shownTab==1&&e.ColumnIndex==0&&e.RowIndex>=0)
+                        hint=Convert.ToString(tg.Rows[e.RowIndex].Cells[0].Value);
+                    if(teamHints.GetToolTip(tg)!=hint)teamHints.SetToolTip(tg,hint);
                 };
+                tg.MouseLeave+=delegate{teamHints.SetToolTip(tg,"");};
                 tg.CellMouseClick+=delegate(object s,DataGridViewCellMouseEventArgs e){
-                    if(!canEditRows||e.RowIndex<0||e.ColumnIndex!=tg.Columns.Count-1||e.Button!=MouseButtons.Left)return;
+                    int tool=MemberTool(e);
+                    if(tool<0||Editing||e.Button!=MouseButtons.Left)return;
                     var r=(Map)tg.Rows[e.RowIndex].Tag;
-                    if(Editing){teamInfo.Text="请先保存或取消本行修改";return;}
-                    int zone=(tg.Columns[e.ColumnIndex].Width-e.X)/U(34);
-                    if(shownTab==1&&zone==0)GoToAccess();
-                    else if(shownTab==1&&zone==1){
+                    if(shownTab==1&&tool==0)GoToAccess();
+                    else if(tool==1){
                         if(Yes(r,"Enabled"))OfferDialog(true,r);
                         else teamInfo.Text="请先启用该成员";
                     }else BeginRow(false);
                 };
-                tg.CellToolTipTextNeeded+=delegate(object s,DataGridViewCellToolTipTextNeededEventArgs e){
-                    if(canEditRows&&e.RowIndex>=0&&e.ColumnIndex==tg.Columns.Count-1)
-                        e.ToolTipText=shownTab==1?"编辑成员   /   复制成员邀请   /   权限管理":"编辑设备授权";
+                teamPane.Disposed+=delegate{Application.RemoveMessageFilter(this);};
+                teamEditor.Leave+=delegate{
+                    if(Editing&&shownTab==1&&!addingMember&&IsHandleCreated)
+                        BeginInvoke(new Action(()=>{if(!IsDisposed&&!teamEditor.ContainsFocus)FinishMemberEdit();}));
                 };
+            }
+            // Labels and empty panels do not take focus. Watch clicks only for
+            // the duration of an existing member edit, including those surfaces.
+            bool IMessageFilter.PreFilterMessage(ref Message m){
+                if(m.Msg==0x201||m.Msg==0x204||m.Msg==0xA1){
+                    var target=Control.FromChildHandle(m.HWnd);
+                    if(target!=null&&target.FindForm()==this&&target!=teamEditor&&!teamEditor.Contains(target))
+                        FinishMemberEdit();
+                }
+                return false;
+            }
+            void FinishMemberEdit(){
+                if(Editing&&!addingMember&&shownTab==1)CommitEditor(false);
+            }
+            int NamePencil(string name,int width){
+                int text=TextRenderer.MeasureText(name,bodyFont,Size.Empty,TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine).Width;
+                return Math.Min(width-U(24),U(56)+text);
+            }
+            int MemberTool(DataGridViewCellMouseEventArgs e){
+                if(!canEditRows||e.RowIndex<0||e.ColumnIndex<0||e.RowIndex>=tg.Rows.Count||Editing&&editingRow==e.RowIndex)return -1;
+                var cell=tg.Rows[e.RowIndex].Cells[e.ColumnIndex];
+                int width=cell.Size.Width;
+                if(Math.Abs(e.Y-cell.Size.Height/2)>U(16))return -1;
+                if(shownTab==1&&e.ColumnIndex==0)
+                    return Math.Abs(e.X-NamePencil(Convert.ToString(cell.Value),width)-U(8))<=U(13)?2:-1;
+                if(e.ColumnIndex!=tg.Columns.Count-1)return -1;
+                int zone=(width-e.X)/U(34);
+                return zone<(shownTab==1?2:1)?zone:-1;
             }
             void PaintRowTools(DataGridViewCellPaintingEventArgs e){
                 e.PaintBackground(e.CellBounds,true);
-                var icons=shownTab==1?new[]{"\uE72E","\uE715","\uE70F"}:new[]{"\uE70F"};
+                var icons=shownTab==1?new[]{"\uE72E","\uE715"}:new[]{"\uE70F"};
                 for(int k=0;k<icons.Length;k++)DrawTeamIcon(e.Graphics,icons[k],e.CellBounds.Right-U(25+34*k),e.CellBounds.Top+(e.CellBounds.Height-U(16))/2,U(16),Ocean);
                 e.Handled=true;
             }
@@ -185,6 +219,7 @@ namespace ComsolCli {
                 PlaceRow();
             }
             void EndRow(bool refresh=true){
+                Application.RemoveMessageFilter(this);
                 if(editingRow>=0&&editingRow<tg.Rows.Count)tg.Rows[editingRow].Height=U(44);
                 teamEditor.Visible=false;addingMember=false;editKey="";editSource=null;editingRow=-1;
                 teamFind.Enabled=addPerson.Enabled=true;
@@ -214,7 +249,8 @@ namespace ComsolCli {
                     unbind.Enabled=bound;
                     for(int i=0;i<8;i++)SetRight(accessRights[i],((i<3?(bound?(int)Num(r,"Mask"):7):(int)Num(r,"Agent"))&rightBits[i])!=0);
                 }
-                teamFind.Enabled=addPerson.Enabled=false;
+                teamFind.Enabled=addPerson.Enabled=!access&&!create;
+                if(!access&&!create)Application.AddMessageFilter(this);
                 if(create){teamFind.Text="";RefreshPage();tg.CurrentCell=tg.Rows[0].Cells[0];}
                 tg.FirstDisplayedScrollingRowIndex=Math.Max(0,tg.CurrentCell.RowIndex-Math.Max(0,tg.DisplayedRowCount(false)-4));
                 TrackEditor();editName.Focus();editName.SelectAll();
@@ -229,6 +265,9 @@ namespace ComsolCli {
                 }
                 var name=editName.Text.Trim();
                 if(!remove&&!ValidLabel(name)){teamInfo.Text="请输入 1 至 32 个可见字符";return;}
+                if(!access&&!addingMember&&name==r.Text("Name")&&roleMember.Text==r.Text("Role")&&editEnabled.Checked==Yes(r,"Enabled")){
+                    EndRow();return;
+                }
                 var args=new Map{{"Name",name},{"Version",editVersion}};
                 if(access){
                     if(!Yes(TV,"CanBind"))return;

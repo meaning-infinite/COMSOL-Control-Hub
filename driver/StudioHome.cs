@@ -242,12 +242,51 @@ namespace ComsolCli
             readonly Label projects=Caption("计算概览",Navy), cpuTitle=Caption("CPU 分配",Navy);
             readonly Label summary=Caption("",Slate);
             readonly CpuStrip cpu=new CpuStrip();
-            Button previous,next,submit,again,archive;
+            Button previous,next,submit,again,archive,solver;
+            string[] SolverOptions(){
+                if(ui.teamData.Text("Device")!=ui.activeId)return new string[0];
+                return ui.teamData.Text(ui.TeamMode=="团队自动"?"Pool":"Solvers").Split('|')
+                    .Where(x=>System.Text.RegularExpressions.Regex.IsMatch(x,@"\A[1-9][0-9]?\.[0-9]{1,2}\z")).Distinct().ToArray();
+            }
+            ContextMenuStrip SolverMenu(){
+                var target=ui.workspace;
+                var menu=new ContextMenuStrip{Font=bodyFont,BackColor=Snow,ForeColor=Navy,ShowImageMargin=false,ShowCheckMargin=true};
+                string current=ui.TeamMode=="团队自动"?"":ui.teamData.Text("DefaultSolver");
+                foreach(var value in new[]{""}.Concat(SolverOptions())){
+                    string release=value;
+                    var item=new ToolStripMenuItem(release!=""?"COMSOL "+release:"计算端默认"+(current==""?"":"  "+current)){
+                        Checked=target.comsolVersion==release,Padding=new Padding(U(6))};
+                    item.Click+=delegate{
+                        Modify(delegate{if(ui.workspace==target)target.comsolVersion=release;});
+                    };
+                    menu.Items.Add(item);
+                }
+                return menu;
+            }
+            void ChooseSolver(){
+                var menu=SolverMenu();
+                menu.Closed+=delegate{if(IsHandleCreated)BeginInvoke(new Action(menu.Dispose));else menu.Dispose();};
+                menu.Show(solver,new Point(0,0),ToolStripDropDownDirection.AboveRight);
+            }
+            void BindSolver(){
+                var options=SolverOptions();
+                var release=ui.workspace.comsolVersion;
+                bool missing=release!=""&&!options.Contains(release);
+                string current=ui.TeamMode=="团队自动"?"":ui.teamData.Text("DefaultSolver");
+                solver.Visible=options.Length>0||release!="";
+                solver.Text="COMSOL "+(release!=""?release:options.Contains(current)?current:"默认")+"  ▾";
+                solver.ForeColor=missing?Color.Firebrick:Navy;
+                solver.Font=metaFont;
+                string hint=missing?"该版本不可用，请重新选择":release!=""?"作业将使用 COMSOL "+release:"跟随计算端默认版本，点击指定版本";
+                if(teamHints.GetToolTip(solver)!=hint)teamHints.SetToolTip(solver,hint);
+            }
             void BuildHome() {
                 home.BackColor=Paper;
                 previous=Tool("‹",delegate {strip.ScrollBy(-1);});
                 next=Tool("›",delegate {strip.ScrollBy(1);});
                 archive=Tool("归档模型",delegate {Modify(delegate { ui.workspace.pane=0; ui.Key(ConsoleKey.R,'\0',false,false); });});
+                solver=Tool("COMSOL 默认",ChooseSolver);solver.AccessibleName="选择 COMSOL 版本";
+                home.Controls.Add(solver);
                 submit=Tool("提交作业",delegate {Run(ConsoleKey.Enter);},true);
                 again=Tool("连续提交",delegate {Run(ConsoleKey.Enter,true);});
                 home.Controls.Add(teamMode);
@@ -401,15 +440,17 @@ namespace ComsolCli
                     missing[i].Visible=picks[i].RowCount==0;
                     if(missing[i].Visible) missing[i].BringToFront();
                 }
-                int cy=bottom+U(12),btn=U(106),edge=w-btn*2-gap;
+                int cy=bottom+U(12),btn=U(w<U(850)?92:106),picker=solver.Visible?U(139)+gap:0,edge=w-btn*2-gap-picker;
+                if(solver.Visible)solver.SetBounds(w-btn-picker,cy+U(31),picker-gap,U(37));
                 cpuTitle.SetBounds(0,cy,U(94),U(30));
                 teamMode.SetBounds(0,cy+U(31),U(91),U(35));
                 cpu.SetBounds(U(96),cy,Math.Min(edge-U(110),Math.Max(U(428),(ui.workspace.layout.Length+1)*U(132))),U(68));
-                summary.SetBounds(edge,cy,2*btn+gap,U(25));
+                summary.SetBounds(edge,cy,w-edge,U(25));
                 again.SetBounds(edge,cy+U(31),btn,U(37));
                 submit.SetBounds(w-btn,cy+U(31),btn,U(37));
             }
             void BindHome() {
+                BindSolver();
                 teamMode.Visible=TeamProgress()||ui.teamData.Rows("Devices").Any();
                 strip.Bind(ui);
                 projects.Font=cpuTitle.Font=totals[0].Font=totals[1].Font=sectionFont;

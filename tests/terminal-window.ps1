@@ -73,11 +73,13 @@ try {
         $form.WindowState='Normal'
         $form.Opacity=0
         $form.ShowInTaskbar=$false
+        $ui.SetTeam('{"Device":"local","Solvers":"6.2|6.4","DefaultSolver":"6.4"}')
         $form.Show()
         foreach ($case in @(@(1024,650,96),@(1366,728,120),@(1920,1040,144),@(2560,1392,168),@(3840,2080,192))) {
             $type.GetMethod('ScaleFor',$flags).Invoke($form,@($case[2]))
             $form.ClientSize=[Drawing.Size]::new($case[0],$case[1])
             $form.Render()
+            if(!(Field solver).Visible -or (Field solver).Text -notmatch '6.4' -or (Field solver).Right -gt (Field submit).Left -or (Field again).Right -gt (Field solver).Left -or (Field cpu).Right -gt (Field again).Left){throw "COMSOL picker layout at $case"}
             if((Field strip).Count -ne 2 -or (Field picks)[0].Height -lt 70 -or
                 (Field submit).Right -gt (Field home).Width -or (Field picks)[1].Left -lt (Field picks)[0].Right) {
                 throw "Layout collision at $case"
@@ -327,10 +329,15 @@ try {
         $form.Render()
         if ($cpuStrip.Selected -ne 2){throw 'Group click lost after sampling'}
         Write-Output 'PASS continuous column drag and CPU choice across refresh'
+        $menu=$type.GetMethod('SolverMenu',$flags).Invoke($form,@())
+        try {
+            if($menu.Items.Count -ne 3 -or !$menu.Items[0].Checked){throw 'Default solver'}
+            $menu.Items[1].PerformClick()
+        } finally {$menu.Dispose()}
         (Field picks)[0].Pick.Invoke(1)
         Press 'Control,Enter'
         $request=$ui.Next(0)
-        if($request.Groups.Count -ne 1 -or $request.Groups[0] -ne 1 -or $request.Kind -ne 'Submit' -or !$request.StayOnCreate -or $request.Models.Count -ne 2){throw 'Continuous submit'}
+        if($request.ComsolVersion -ne '6.2' -or $request.Groups.Count -ne 1 -or $request.Groups[0] -ne 1 -or $request.Kind -ne 'Submit' -or !$request.StayOnCreate -or $request.Models.Count -ne 2){throw 'Continuous submit'}
         $ui.Submitted('first',$true,1)
         Press Enter
         if($ui.Next(0)){throw 'Duplicate submission'}

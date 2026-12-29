@@ -314,11 +314,12 @@ namespace ComsolCli {
                 var ctl=c[0];var node=w[0];
                 var action=new WorkspaceRequest{Action=10,RemotePath="team-test"};
                 if(ctl.Queue(action))throw new Exception("team request sent to legacy worker");
+                if(ctl.Queue(new WorkspaceRequest{Action=1,ComsolVersion="6.4"}))throw new Exception("solver selection sent to legacy worker");
                 TeamManaged=true;
                 try{
                     node.TeamGrant(7,0);
                     if(node.DiskMask!=0||node.Allows(2,true)||node.Allows(6,true))throw new Exception("team access defaults");
-                    string frame="{\"HubVersion\":\"v5.0.0\",\"TeamVersion\":1}";
+                    string frame="{\"HubVersion\":\"v5.0.0\",\"TeamVersion\":1,\"ComsolVersions\":[\"6.2\",\"6.4\"]}";
                     node.Publish(frame);CheckFrame(ctl,frame);
                     if(!ctl.Queue(action))throw new Exception("team protocol");
                     var change=Incoming(node);
@@ -326,11 +327,12 @@ namespace ComsolCli {
                     change.Result="同步";change.Accepted=true;change.Completed=true;
                     if(Reply(ctl,true).Result!="同步")throw new Exception("team receipt");
                     string nonce=Guid.NewGuid().ToString("N");
-                    if(!ctl.Queue(new WorkspaceRequest{Action=1,Mode=1,Model="sample",Recipes=new string[0],RequestId=nonce,Cores=4,Exclusive=true}))throw new Exception("team submission");
+                    if(!ctl.Queue(new WorkspaceRequest{Action=1,Mode=1,Model="sample",Recipes=new string[0],RequestId=nonce,Cores=4,Exclusive=true,ComsolVersion="6.2"}))throw new Exception("team submission");
                     var request=Incoming(node);
-                    if(request.RequestId!=nonce||!request.Exclusive||request.Cores!=4)throw new Exception("team submission fields");
+                    if(request.ComsolVersion!="6.2"||request.RequestId!=nonce||!request.Exclusive||request.Cores!=4)throw new Exception("team submission fields");
                     request.Job="ok";request.Accepted=true;request.Completed=true;
                     Reply(ctl,true);
+                    if(ctl.Queue(new WorkspaceRequest{Action=1,ComsolVersion="..\\x.exe"}))throw new Exception("remote solver path");
                     node.TeamGrant(0,0);
                     if(node.Allows(0,false)||node.Allows(10,false))throw new Exception("team revoke");
                 }finally{TeamManaged=false;}
@@ -406,12 +408,13 @@ namespace ComsolCli {
             using(var a=new TerminalLink(root,first,true))using(var b=new TerminalLink(root,second,true)){
                 Wait(a,"ready");Wait(b,"ready");
                 if(!a.Paired||!b.Paired||!a.Online||!b.Online||!a.Personal||b.Personal)throw new Exception("restore");
-                b.Publish("snapshot");
-                var q=new WorkspaceRequest{Action=2,Mode=1,Group=-1,LocalFile=model,Recipes=new string[0]};
+                string personalFrame="{\"HubVersion\":\"v5.2.0\",\"ComsolVersions\":[\"6.2\",\"6.4\"]}";
+                b.Publish(personalFrame);CheckFrame(a,personalFrame);
+                var q=new WorkspaceRequest{Action=2,ComsolVersion="6.4",Mode=1,Group=-1,LocalFile=model,Recipes=new string[0]};
                 if(!a.Queue(q))throw new Exception("queue");
                 WorkspaceRequest inbound=null;
                 for(int i=0;i<200&&inbound==null;i++){Thread.Sleep(40);inbound=b.Take();}
-                if(inbound==null||inbound.Action!=2||!Same(sample,File.ReadAllBytes(Path.Combine(root,"workspaces",b.Workspace,"models",inbound.Model,"测试.mph"))))throw new Exception("upload");
+                if(inbound==null||inbound.Action!=2||inbound.ComsolVersion!="6.4"||!Same(sample,File.ReadAllBytes(Path.Combine(root,"workspaces",b.Workspace,"models",inbound.Model,"测试.mph"))))throw new Exception("upload");
                 inbound.Accepted=true;inbound.Completed=true;
                 Wait(a,"ready");
                 if(!a.Finish().Accepted)throw new Exception("reply");

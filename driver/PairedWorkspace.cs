@@ -324,7 +324,7 @@ namespace ComsolCli {
         public int Action,Mode,Group;
         public string Model,Job,LocalFile,LocalFolder,FileName,SavedFile;
         public string[] Recipes,DiskRows;
-        public string RemotePath,Edit,RequestId; public bool Exclusive,TeamResult; public int Cores;
+        public string RemotePath,Edit,RequestId,ComsolVersion; public bool Exclusive,TeamResult; public int Cores;
         public volatile bool Completed;
         public bool Accepted,Agent,FolderTransfer,MoveAfter;
         public string Result="";
@@ -333,7 +333,10 @@ namespace ComsolCli {
         WorkspaceRequest request, incoming, finished;
         const int UpdateWire=4,VersionWire=5;
         string localVersion="",peerVersion="",announcedVersion="",updateStatus="";
-        bool peerUpdates,peerTeam;
+        bool peerUpdates,peerTeam,peerSolvers;
+        static bool SolverRelease(string value){
+            return value!=null && System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[1-9][0-9]?\.[0-9]{1,2}\z");
+        }
         int peerDisk;
         bool peerFolders;
         int peerEdit;
@@ -353,7 +356,7 @@ namespace ComsolCli {
         // Legacy peers never receive new opcodes. A nested key or a version string
         // inside a job label does not constitute a capability announcement.
         void ReadCapabilities(string frame){
-            peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;peerUpdates=false;peerVersion="";
+            peerSolvers=peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;peerUpdates=false;peerVersion="";
             if(!frame.Contains("\"HubVersion\"")&&!frame.Contains("\"DiskMask\""))return;
             try{
                 var data=new JavaScriptSerializer().DeserializeObject(frame) as Dictionary<string,object>;
@@ -363,6 +366,7 @@ namespace ComsolCli {
                 if(data!=null&&data.TryGetValue("DiskMask",out cap)&&cap is int)peerDisk=(int)cap&7;
                 if(data!=null&&data.TryGetValue("HubVersion",out version)&&ValidVersion(version as string)){
                     peerVersion=(string)version;
+                    peerSolvers=data.TryGetValue("ComsolVersions",out cap)&&cap is object[];
                     peerTeam=data.TryGetValue("TeamVersion",out cap)&&Object.Equals(cap,1);
                     peerUpdates=data.TryGetValue("HubUpdate",out cap)&&Object.Equals(cap,1);
                 }
@@ -388,6 +392,7 @@ namespace ComsolCli {
             lock(gate){
                 if(updateReserved||!online||!personal||stage!="ready"||request!=null||finished!=null||source!="")return false;
                 if(q==null||q.Action<1||q.Action>10||q.Action==10&&(!peerTeam||q.Agent||q.FolderTransfer||q.Edit!=null||q.RemotePath==null||q.RemotePath.Length>100000)||q.Action==6&&(!q.Agent||!peerUpdates||!Allows(6,true)))return false;
+                if(!String.IsNullOrEmpty(q.ComsolVersion)&&(!peerSolvers||q.Action>2||!SolverRelease(q.ComsolVersion)))return false;
                 if(q.Action>=7&&q.Action<=9&&(q.Agent||(peerDisk&(1<<(q.Action-7)))==0||q.RemotePath==null||q.RemotePath.Length>1024))return false;
                 if(q.MoveAfter&&(!q.FolderTransfer||peerEdit<1||q.Action==9&&!CanEdit(peerDisk,peerEdit,"move")))return false;
                 if(q.Edit!=null&&(q.Action!=8||q.Agent||q.FolderTransfer||String.IsNullOrEmpty(q.LocalFile)||q.LocalFile.Length>1024||!CanEdit(peerDisk,peerEdit,q.Edit)))return false;
@@ -401,7 +406,7 @@ namespace ComsolCli {
         void ResetExchange(){
             lock(gate){
                 incoming=null;lastSent=received=answer=source=destination="";
-                peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;serving=peerUpdates=false;peerVersion=announcedVersion="";
+                peerSolvers=peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;serving=peerUpdates=false;peerVersion=announcedVersion="";
                 if(request!=null){request.Accepted=false;request.Result=request.FolderTransfer?"文件夹传输中断，请检查路径、权限和磁盘空间。":"连接中断，请核对远程进度。";finished=request;request=null;}
             }
         }
@@ -581,7 +586,11 @@ namespace ComsolCli {
                 Complete(q);
             } else try{
                 int wire=q==null?(announcement==""?0:VersionWire):q.Action==10?32:peerTeam&&q.Action<=2?32+q.Action:q.Action>=7?q.Action+9:q.Action==6?UpdateWire:q.Action==4?6:q.Action==5?7:q.Action;
-                w.Write((byte)(wire+(q!=null&&q.Agent?8:0)));
+                // 0x40 adds a version field to a negotiated submit, preserving agent/team bits.
+                bool versioned=q!=null&&!String.IsNullOrEmpty(q.ComsolVersion);
+                if(versioned&&!peerSolvers)throw new InvalidDataException("计算端不支持选择 COMSOL 版本");
+                w.Write((byte)(wire+(q!=null&&q.Agent?8:0)+(versioned?64:0)));
+                if(versioned)PutText(w,q.ComsolVersion);
                 if(wire==VersionWire){PutText(w,announcement);announcedVersion=announcement;}
                 if(q!=null){
                     if(q.Action>=7)PutText(w,q.RemotePath);
@@ -658,7 +667,7 @@ namespace ComsolCli {
                         q.Result=GetText(r,4096);
                         if(q.Result.Length==0)q.Result=q.Accepted?(q.Action==4?"已发送到计算端":"未收到文件"):"文件未传输";
                     }else if(q.Accepted){q.Job=GetText(r,128);q.Result="已提交至远程计算端";}
-                    else q.Result=q.Action==3?"结果未就绪或超出单次传输范围":"未提交，请检查模型、配方与 CPU 组";
+                    else q.Result=q.Action==3?"结果未就绪或超出单次传输范围":"未提交，请检查模型、配方与 CPU 组"+(versioned?"，并确认计算端仍可使用 COMSOL "+q.ComsolVersion:"");
                     LogRequest(q,clock.Elapsed.TotalMilliseconds);
                     Complete(q);
                 }
@@ -1111,6 +1120,13 @@ namespace ComsolCli {
             int wire=r.ReadByte();
             r.BaseStream.ReadTimeout=TransferTimeout;
             bool agent=(wire&8)!=0;if(agent)wire-=8;
+            string solver=null;
+            if((wire&64)!=0){
+                wire-=64;
+                if(wire!=1&&wire!=2&&wire!=33&&wire!=34)throw new InvalidDataException();
+                solver=GetText(r,5);
+                if(!SolverRelease(solver))throw new InvalidDataException();
+            }
             bool teamSubmit=wire==33||wire==34;
             if(wire>=32&&wire<=34&&!ManagedPeer)throw new InvalidDataException();
             if(wire==32){
@@ -1191,6 +1207,7 @@ namespace ComsolCli {
                         q.RequestId=GetText(r,32);q.Exclusive=r.ReadBoolean();q.Cores=r.ReadInt32();
                         if(!System.Text.RegularExpressions.Regex.IsMatch(q.RequestId,@"\A[a-f0-9]{32}\z")||q.Cores<0||q.Cores>64)throw new InvalidDataException();
                     }
+                    q.ComsolVersion=solver;
                     q.Mode=r.ReadInt32();q.Group=r.ReadInt32();
                     int count=r.ReadInt32();
                     if(q.Mode<0||q.Mode>2||q.Group< -1||q.Group>65535||count<0||count>32||

@@ -170,6 +170,11 @@ namespace ComsolCli {
                         using(var b=new SolidBrush(Ice))g.FillEllipse(b,x,mid-U(14),U(28),U(28));
                         if(name!="")TextRenderer.DrawText(g,System.Globalization.StringInfo.GetNextTextElement(name),metaFont,new Rectangle(x,mid-U(14),U(28),U(28)),Ocean,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
                         x+=U(36);
+                        if(canEditRows){
+                            int pencil=box.Left+NamePencil(name,box.Width);
+                            DrawTeamIcon(g,"\uE70F",pencil,mid-U(8),U(16),Ocean);
+                            box.Width=pencil-box.Left-U(3);
+                        }
                     }else{
                         DrawTeamIcon(g,"\uE7F8",x,mid-U(9),U(18),Ocean);x+=U(28);
                     }
@@ -287,7 +292,7 @@ namespace ComsolCli {
                 var r=SelectedTeam;
                 if(shownTab==3&&r!=null){
                     string label=r.Text("Status")=="pending"?"前面还有 "+r.Text("Ahead")+" 个模型    ":"";
-                    teamDetail.Text=label+r.Text("Name")+"    "+r.Text("Stage")+"    "+r.Text("Rule")+"    "+Timing(r)+(r.Text("Dof")=="—"?"":"    自由度 "+r.Text("Dof"));
+                    teamDetail.Text=label+r.Text("Name")+(r.Text("ComsolVersion")==""?"":"    COMSOL "+r.Text("ComsolVersion"))+"    "+r.Text("Stage")+"    "+r.Text("Rule")+"    "+Timing(r)+(r.Text("Dof")=="—"?"":"    自由度 "+r.Text("Dof"));
                 }else if(TV.Text("Note")!="")teamDetail.Text=TV.Text("Note");
                 else if(shownTab==2&&disks.CurrentRow!=null)teamDetail.Text=((Map)disks.CurrentRow.Tag).Text("Info");
                 else teamDetail.Text=shownTab==1?"等待时间按已启动作业取平均。成功率只统计已完成或失败的作业。":
@@ -368,24 +373,26 @@ namespace ComsolCli {
                     case 3:columns="顺序|成员|模型|组|状态|自由度|预计时间|调度";
                         actions="加急 撤回 换组 取消 "+(local?"":"下载 ")+"隐藏"+(admin?" 批准 暂停 恢复 置顶 置底":"");break;
                     case 4:columns="时间|操作记录";break;
-                    case 0:columns="计算端|状态|运行中|排队|并行占用|运行 / 上限|今日完成"+(center?"|软件版本":"");break;
+                    case 0:columns="计算端|状态|运行中|排队|并行占用|"+(center?"COMSOL 版本|今日完成|Hub 版本":"运行 / 上限|今日完成");break;
                     default:columns="已配对的控制端";actions=local?(Yes(v,"Managed")?"接入":"创建 加入团队 部署计算端"):"";break;
                     }
+                    tg.ShowCellToolTips=!canEditRows;
                     if(canEditRows)columns+="|操作";
                     TeamColumns(tg,columns,U(100));
                     if(canEditRows){
                         if(tab==1){
+                            tg.Columns[0].MinimumWidth=U(140);tg.Columns[0].FillWeight=220;
                             tg.Columns[1].MinimumWidth=U(92);tg.Columns[2].MinimumWidth=U(90);
                             foreach(int i in new[]{3,5,7})tg.Columns[i].MinimumWidth=U(60);
                         }
                         var tools=tg.Columns[tg.Columns.Count-1];tools.AutoSizeMode=DataGridViewAutoSizeColumnMode.None;
-                        tools.MinimumWidth=U(42);tools.Width=U(tab==1?108:56);tools.Resizable=DataGridViewTriState.False;
+                        tools.MinimumWidth=U(42);tools.Width=U(tab==1?84:56);tools.Resizable=DataGridViewTriState.False;
                         tools.HeaderCell.Style.Alignment=DataGridViewContentAlignment.MiddleCenter;
                     }
                     if(tab==4){tg.Columns[0].FillWeight=25;tg.Columns[1].FillWeight=100;}
                     if(tab==0){
                         tg.Columns[4].FillWeight=166;
-                        if(center)tg.Columns[7].FillWeight=131;
+                        if(center){tg.Columns[5].FillWeight=184;tg.Columns[5].MinimumWidth=U(115);tg.Columns[7].FillWeight=131;}
                     }
                     if(tab==5){
                         tg.Columns[1].FillWeight=180;tg.Columns[3].FillWeight=212;tg.Columns[4].FillWeight=250;
@@ -408,7 +415,8 @@ namespace ComsolCli {
                     tab==4?"最近 100 条管理记录":
                     "运行 "+v.Text("Running")+"     排队 "+v.Text("Pending")+"     今日完成 "+v.Text("Today")+"     "+
                     String.Join("      ",v.Rows("Groups").Select(g=>"G"+g.Text("Id")+"   "+g.Text("Busy")+" / "+g.Text("Slots")+(Num(g,"Busy")>Num(g,"Slots")?"  加急并行":""))));
-                if(Yes(v,"Closing"))teamInfo.Text="正在解散团队，等待在线计算端确认…";
+                if(tab==0&&center&&devices.Any(d=>Yes(d,"Online")&&Yes(d,"Limited")))teamInfo.Text="旧版计算端仅支持 24 小时离线授权，请更新计算端。";
+                if(Yes(v,"Closing"))teamInfo.Text="正在解散团队，等待计算端联网确认撤权…";
                 if(Yes(v,"Dissolved"))teamInfo.Text="团队已解散，请在齿轮中退出团队。";
                 else if(tab==0&&local&&Yes(v,"Worker")&&!Yes(v,"RootSelected"))teamInfo.Text="请在齿轮中设置团队根目录，完成后才能接单。";
                 string query=teamFind.Text.Trim();
@@ -432,9 +440,10 @@ namespace ComsolCli {
                         int used=(int)r.Rows("Groups").Sum(g=>Math.Min(Num(g,"Busy"),Num(g,"Slots")));
                         var model=new Map(r){{"Total",live?cap:0},{"Used",used}};
                         var overviewRow=new[]{r.Text("Name"),!live?"离线":Yes(r,"Maintenance")?"维护中":"在线",live?r.Text("Running"):"—",live?r.Text("Pending"):"—",
-                            used+"/"+cap,live?r.Text("Running")+" / "+cap:"—",live&&r.Text("Today")!=""?r.Text("Today"):"—"};
+                            used+"/"+cap,center?(r.Text("Solvers")==""?"—":r.Text("Solvers")):live?r.Text("Running")+" / "+cap:"—",live&&r.Text("Today")!=""?r.Text("Today"):"—"};
                         string release=r.Text("Update")!=""?r.Text("Update"):r.Text("Version");
                         add(tg,model,center?overviewRow.Concat(new[]{release==""?"—":release}).ToArray():overviewRow);
+                        if(center&&count>0&&tg.Rows[count-1].Tag==model)tg.Rows[count-1].Cells[5].ToolTipText=r.Text("Solvers");
                         if(count>0&&tg.Rows[count-1].Tag==model)tg.Rows[count-1].Cells[0].ToolTipText=r.Text("Name")+"   "+r.Text("Version")+"   "+r.Text("Update");
                     }
                     break;
@@ -590,7 +599,7 @@ namespace ComsolCli {
                             DialogNote(body,ref y,"新作业使用所选空目录，已有作业继续使用原路径。");
                             RootPicker(body,ref y,read,m);break;
                         case "解散":
-                            DialogNote(body,ref y,"撤销在线授权，离线授权到期失效。保留配对、文件和历史。");
+                            DialogNote(body,ref y,"不限时授权需等计算端联网撤销。保留配对、文件和历史。");
                             field("Name","输入完整团队名确认","");break;
                         case "更换中心":
                             if(peers.Count==0){MessageBox.Show(this,"请先配对新的管理电脑");return;}

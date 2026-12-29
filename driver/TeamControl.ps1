@@ -3,7 +3,7 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
     if (!$actor) {throw '未授权'}
     if ($actor.Role -eq '已解散') {return @{TeamId=$c.Authority;Dissolved=$true;Me='center';Bound=$false;Groups=@();Jobs=@()}}
     if ($actor.Role -eq '待同步') {
-        return @{TeamId='';Renew=$c.Authority;Me='center';Host=$c.Host;Name=$c.Name;Jobs=@();Groups=@();Bound=$false}
+        return @{UnlimitedLease=1;TeamId='';Renew=$c.Authority;Me='center';Host=$c.Host;Name=$c.Name;Jobs=@();Groups=@();Bound=$false}
     }
     $admin=$actor.Role -in '管理员','负责人'
     $managed=[bool]$c.CenterPair
@@ -41,7 +41,7 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
         Maintenance=$c.Maintenance;Approval=$c.Approval;Visibility=$c.Visibility;AllowRush=$c.AllowRush
         Licenses=$c.Licenses;MinMemoryMB=$c.MinMemoryMB;MinDiskMB=$c.MinDiskMB;Hours=$c.Hours;Burst=$c.Burst
         Protect=$c.Protect;RushLimit=$c.RushLimit;Time=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')}
-    $view.Dissolved=[bool]$c.Dissolved;$view.TeamJoin=1;$view.RootSelected=[bool]$c.RootSelected
+    $view.Dissolved=[bool]$c.Dissolved;$view.TeamJoin=1;$view.UnlimitedLease=1;$view.RootSelected=[bool]$c.RootSelected
     $view.Worker=$managed -and [bool]$c.Authority
     if (!$managed) {$view.TeamId=$c.Id}
     $view.Groups=@(if ($view.Worker) {foreach($g in Get-TeamGroups $c){
@@ -85,7 +85,7 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
         $dof=if ($visible -and ($mine -or $admin -or !$c.Visibility)) {Get-TeamDof $j} else {'—'}
         $id=Get-WorkspaceJobId $j.teamKey
         @{Key=$j.teamKey;Dir=$id;Mine=$mine;Name=$name;Owner=$owner;OwnerId=$j.ownerId;Status=$j.status;Stage=$r.Stage
-            Group=$group;Rule=[string]$rule;Reason=$detail;Dof=[string]$dof;Created=$j.created;When=$r.When;Pct=$r.Pct;Elapsed=$r.Elapsed;Eta=$eta;Export=$r.Export
+            ComsolVersion=$j.comsolVersion;Group=$group;Rule=[string]$rule;Reason=$detail;Dof=[string]$dof;Created=$j.created;When=$r.When;Pct=$r.Pct;Elapsed=$r.Elapsed;Eta=$eta;Export=$r.Export
             Plus=([bool]$t.UnknownExport -or ($j.status -eq 'running' -and $j.mode -eq 'solve' -and !$r.Export))
             Ahead=[int]$t.Ahead;Position=[int]$t.Position;CanRead=$mine;Request=$(if($mine){$j.requestId})}
     })
@@ -176,8 +176,8 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
             if ($m.Id -cnotmatch '^[0-9a-f]{32}$' -or $m.Id -ceq $c.Local -or $m.Role -notin '管理员','成员') {throw '成员资料无效'}
             $c.Members+=@([pscustomobject]@{Id=$m.Id;Name=[ComsolCli.TeamStore]::Label($m.Name);Role=$m.Role;Enabled=[bool]$m.Enabled})
         }
-        $c.Hours=Test-TeamNumber $cmd.Hours 1 168
-        $c.Expires=[datetimeoffset]::UtcNow.AddHours($c.Hours).ToString('o')
+        $c.Hours=Test-TeamNumber $cmd.Hours 0 168
+        $c.Expires=if ($c.Hours) {[datetimeoffset]::UtcNow.AddHours($c.Hours).ToString('o')} else {[datetimeoffset]::MaxValue.ToString('o')}
         Save-Team $c ''
         return
     }
@@ -237,7 +237,7 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
             $c.GroupPolicy=@($c.GroupPolicy | Where-Object Id -NE $cmd.Group)+@([pscustomobject]@{Id=[int]$cmd.Group;Limit=(Test-TeamNumber $cmd.Limit 0 64);Extra=(Test-TeamNumber $cmd.Extra 0 64)})
         }
         '设置' {
-            if (!$c.CenterPair){$c.Hours=Test-TeamNumber $cmd.Hours 1 168}
+            if (!$c.CenterPair){$c.Hours=Test-TeamNumber $cmd.Hours 0 168}
             if (!$c.CenterPair) {
                 if ($null -ne $cmd.Notify) {$c.Notify=[bool]$cmd.Notify}
                 $c | Add-Member -NotePropertyName ShareActivity -NotePropertyValue ($cmd.ShareActivity -ne $false) -Force

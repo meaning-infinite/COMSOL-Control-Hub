@@ -439,7 +439,16 @@ namespace ComsolCli
                     if(key==Keys.Escape) { SendPair("pairCancel"); return true; }
                     return base.ProcessCmdKey(ref msg,data);
                 }
+                // Only the active page owns Enter, Escape and text input.
+                if(page==teamPane) {
+                    if(titleEditing && (key==Keys.Enter || key==Keys.Escape)) { EndTeamRename(key==Keys.Enter); return true; }
+                    if(Editing && key==Keys.Escape && !editChoice.DroppedDown) { EndRow(); return true; }
+                    if(Editing && editName.Focused && key==Keys.Enter) { CommitEditor(false); return true; }
+                    return base.ProcessCmdKey(ref msg,data);
+                }
                 if(ctrl && key==Keys.D) { Run(ConsoleKey.D,true); return true; }
+                if(page==home && solver.Focused && (key==Keys.Enter||key==Keys.Space||key==Keys.Down)) { ChooseSolver(); return true; }
+                if(page==home && key==Keys.Enter && ui.Models.Count==0 && ui.Models.Numbers.Length==0) return true;
                 if(page==home && HomeKey(data)) return true;
                 if(page==transfers) {
                     if(transfers.HandleShortcut(data)) return true;

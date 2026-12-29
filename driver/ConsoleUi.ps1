@@ -219,7 +219,41 @@ function Start-BatchController([string]$id) {
     [Diagnostics.Process]::Start($si)
 }
 
+# Only local discovery supplies paths. The wire carries a release number.
+function Get-ComsolRelease([string]$path) {
+    if (![IO.File]::Exists($path) -or [IO.Path]::GetFileName($path) -ine 'comsolbatch.exe') {return}
+    try {
+        $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+        foreach ($value in $info.ProductVersion,$info.FileVersion) {
+            if ($value -match '^([1-9][0-9]?)[.,]([0-9]{1,2})(?:[., ]|$)') {return "$($Matches[1]).$($Matches[2])"}
+        }
+    } catch {return}
+    if ($path -match '(?i)[\\/]COMSOL[ _-]?([1-9])\.?([0-9])(?:[\\/]|$)') {return "$($Matches[1]).$($Matches[2])"}
+}
+function Get-ComsolInventory([string]$primary) {
+    $inventoryScan=$true
+    $map=[ordered]@{}
+    $all=@($primary)
+    if (Get-Command Find-Comsol -CommandType Function -ErrorAction SilentlyContinue) {$all+=@(Find-Comsol -Quiet)}
+    foreach ($path in $all) {
+        $release=Get-ComsolRelease $path
+        if ($release -and !$map.Contains($release)) {$map[$release]=[IO.Path]::GetFullPath($path)}
+    }
+    $map
+}
+function Resolve-JobBatch([string]$release,[string]$fallback) {
+    if (!$release) {return $fallback}
+    if ($release -cnotmatch '\A[1-9][0-9]?\.[0-9]{1,2}\z' -or !$script:ComsolReleases -or
+        !$script:ComsolReleases.Contains($release) -or (Get-ComsolRelease $script:ComsolReleases[$release]) -cne $release) {
+        throw "计算端未安装所选 COMSOL $release，请刷新版本列表"
+    }
+    $script:ComsolReleases[$release]
+}
+
 function Submit-Terminal($TuiRequest, $catalog, $terminalSession, $ui) {
+    # Function-local scope is inherited by Publish-JobBatch, never another request.
+    $comsolBatch=Resolve-JobBatch $TuiRequest.ComsolVersion $comsolBatch
+    $jobComsolVersion=Get-ComsolRelease $comsolBatch
     $Stamp = Get-Date -Format 'yyyyMMddHHmm'
     $solveOnly = $TuiRequest.Mode -eq 1
     $doSolve = $TuiRequest.Mode -ne 2
@@ -326,6 +360,8 @@ function Start-Terminal {
             if (Start-TerminalDesktop $Models $comsolBatch $restart) { return }
         } catch { Write-Verbose $_.Exception.Message }
     }
+    $script:ComsolReleases=Get-ComsolInventory $comsolBatch
+    $script:DefaultRelease=Get-ComsolRelease $comsolBatch
     if ($script:DesktopTicket) { Import-CliRuntime -Desktop }
     Initialize-CpuGroups
     $ui = [ComsolCli.Terminal]::new($script:CliVersion, [ComsolCli.CpuGroups]::Topology())

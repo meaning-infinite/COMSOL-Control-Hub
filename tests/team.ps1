@@ -9,7 +9,7 @@ $QueueFile=Join-Path $StateDir 'queue.json'
 [void][IO.Directory]::CreateDirectory($StateDir)
 function Assert-Team($test,[string]$why){if(!$test){throw $why}}
 try {
-    foreach ($file in 'CpuPlacement','Workspace','Team','TeamControl','TeamDesktop') {. (Join-Path $repo "driver/$file.ps1")}
+    foreach ($file in 'CpuPlacement','ConsoleUi','Workspace','Team','TeamControl','TeamDesktop') {. (Join-Path $repo "driver/$file.ps1")}
     Import-CliRuntime -Desktop
     Initialize-CpuGroups
     Initialize-WorkspaceTypes
@@ -51,7 +51,27 @@ try {
         try {Initialize-TeamRoot $invalid}catch{$failed=$true}
         Assert-Team $failed 'reject missing, relative, state and non-empty roots'
     }
+    $fakeBatch=@(foreach ($version in '62','64') {
+        $folder=Join-Path $Root "COMSOL$version\Multiphysics\bin\win64"
+        [void][IO.Directory]::CreateDirectory($folder)
+        $exe=Join-Path $folder 'comsolbatch.exe'
+        [IO.File]::WriteAllText($exe,'fake')
+        $exe
+    })
+    function Find-Comsol([switch]$Quiet) {$fakeBatch}
+    $script:ComsolReleases=Get-ComsolInventory $fakeBatch[1]
+    Assert-Team ($script:ComsolReleases.Count -eq 2 -and (Resolve-JobBatch '6.2' $fakeBatch[1]) -eq $fakeBatch[0] -and (Resolve-JobBatch '6.4' $fakeBatch[0]) -eq $fakeBatch[1] -and (Resolve-JobBatch '' $fakeBatch[1]) -eq $fakeBatch[1]) 'per submission version and default'
+    foreach ($invalid in '6.3',$fakeBatch[0]) {
+        $failed=$false
+        try {Resolve-JobBatch $invalid $fakeBatch[1]}catch{$failed=$true}
+        Assert-Team $failed 'never silently fall back or accept client paths'
+    }
     $c=New-TeamProfile '光子学课题组' '张三'
+    Assert-Team ($c.Hours -eq 0) 'unlimited unless opted in'
+    Set-UnlimitedWorker $c 'offline' $true
+    Assert-Team ('offline' -in @(Get-UnlimitedWorkers (Read-Team))) 'remember offline grants'
+    Set-UnlimitedWorker $c 'offline' $false
+    Assert-Team (!@(Get-UnlimitedWorkers $c).Count) 'clear confirmed finite grants'
     $actor=Get-TeamActor $c ''
     $old=Read-Team
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='成员';Name='李四';Version=1})
@@ -69,13 +89,32 @@ try {
     $remoteFrame=@{Host='服务器';TeamId=$c.Id;Admin=$true;Groups=@(@{Id=0;Slots=2;Busy=1});Stats=@(@{Id='center';Count=4;Hours=10});Running=1;Today=1}
     $fixture=@{Devices=@{
         local=@{Id='local';State=@{}}
-        cpu=@{Id='cpu';Link=@{Personal=$true;Online=$true};State=@{Frame=@{Team=$remoteFrame}}}
+        cpu=@{Id='cpu';Link=@{Personal=$true;Online=$true};State=@{Frame=@{Team=$remoteFrame;ComsolVersions=@('6.2','6.4')}}}
         other=@{Id='other';Link=@{Personal=$true;Online=$true};State=@{Frame=@{Team=@{Host='其他团队';TeamId='other'}}}}
     }}
     Step-TeamDesktop $fixture $fakeUi
     $out=$fakeUi.Payload
     Assert-Team ($out.View.Center -and $out.Devices.Count -eq 1 -and $out.Devices[0].Id -eq 'cpu' -and $out.View.Groups[0].Device -eq 'cpu') 'center aggregates authorized workers only'
     Assert-Team ($out.View.Stats[0].Id -eq $c.Local -and $out.View.Stats[0].Count -eq 4) 'center submissions map to administrator'
+    Assert-Team ($out.Devices[0].Solvers -eq '6.2 · 6.4' -and $out.Pool -eq '6.2|6.4') 'center version list'
+    $router=[pscustomobject]@{TeamCores=0}
+    $router | Add-Member ScriptMethod Notify {param($msg)}
+    $fixture.Devices.cpu.State.Frame.AllowUpload=$true
+    $fixture.Devices.cpu.State.Frame.Groups=@([pscustomobject]@{Idle=4})
+    $fixture.Devices.cpu.State.Frame.Team.Groups[0].Physical=4
+    $fixture.Devices.cpu.State.ReceivedAt=[Diagnostics.Stopwatch]::GetTimestamp()
+    $fixture.Devices.cpu.Link | Add-Member ScriptMethod Queue {param($q) $this['Dispatch']=$q;return $true}
+    $cmd=[ComsolCli.UiCommand]@{Mode=1;Models=[int[]]@(0);Recipes=[int[]]@();ComsolVersion='6.2'}
+    $catalog=@{Source=@([IO.FileInfo]::new($log))}
+    Submit-TeamAuto $fixture $router $cmd $catalog
+    $first=$fixture.Devices.cpu.Link.Dispatch
+    $cmd.ComsolVersion='6.4'
+    Submit-TeamAuto $fixture $router $cmd $catalog
+    Assert-Team ($first.ComsolVersion -eq '6.2' -and $fixture.Devices.cpu.Link.Dispatch.ComsolVersion -eq '6.4') 'independent automatic version requests'
+    $failed=$false
+    $cmd.ComsolVersion='6.3'
+    try {Submit-TeamAuto $fixture $router $cmd $catalog}catch{$failed=$_.Exception.Message -like '*6.3*'}
+    Assert-Team $failed 'no automatic fallback to installed version'
     $priorName=$c.Name
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='改名';Name='光学组';Version=$c.Revision})
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='设置';Name='旧名称';Notify=$true;Hours=24;Version=$c.Revision})
@@ -90,7 +129,14 @@ try {
     try {Invoke-TeamAction $c $actor ([pscustomobject]@{Op='绑定';Pair='a'*32;Member=$c.Members[1].Id;Name='Invalid';Version=$c.Revision;Mask=8;Agent=0})}catch{$rejected=$true}
     Assert-Team ($rejected -and $c.Bindings.Count -eq 1 -and $c.Bindings[0].Name -eq 'Lab · 01') 'invalid grant preserves previous binding'
     Assert-Team (!(Get-TeamActor $c ('a'*32))) 'lease expired'
-    $c.Expires=[datetimeoffset]::UtcNow.AddHours(24).ToString('o')
+    $sync=[pscustomobject]@{Op='同步';Id=$c.Authority;Members=@($c.Members[1]);Hours=0;Name=$c.Name}
+    Invoke-TeamAction $c (Get-TeamActor $c $c.CenterPair) $sync
+    $c=Read-Team
+    Assert-Team ((Get-TeamActor $c ('a'*32)) -and [datetimeoffset]::Parse($c.Expires).Year -eq 9999) 'unlimited lease only after authenticated sync'
+    $sync.Hours=24
+    Invoke-TeamAction $c (Get-TeamActor $c $c.CenterPair) $sync
+    Assert-Team ([datetimeoffset]::Parse($c.Expires) -lt [datetimeoffset]::UtcNow.AddHours(25)) 'optional finite lease'
+
     $member=Get-TeamActor $c ('a'*32)
     Assert-Team ($member.Name -eq '李四' -and $member.Agent -eq 0) 'member binding'
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='配额';Id=$member.Id;GB=5;Warn=85;Version=$c.Revision})
@@ -138,7 +184,7 @@ try {
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.1.0',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.2.0',[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
         $v.Host='计算服务器 A';$v.Storage=@(@{Name='D:\';Total=2TB;Used=1.4TB;Info='剩余 614.4 GB'},@{Name='张三';Total=1.4TB;Used=840GB;Info='输入 12 GB · 解 820 GB · 结果 8 GB'})
@@ -146,7 +192,7 @@ try {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
             })
-            @{Id="target$i";Version="v5.1.0";Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+            @{Id="target$i";Version="v5.2.0";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})
@@ -202,6 +248,23 @@ try {
                     $beginRow.Invoke($form,@($false))
                     $editor=Get-BoardControl 'teamEditor'
                     Assert-Team ($editor.Visible -and $editor.Parent -eq $grid -and $editor.Top -eq $grid.GetRowDisplayRectangle($grid.CurrentCell.RowIndex,$false).Top) 'inline editor follows selected row'
+                }
+                if ($i -eq 6) {
+                    $keys=$type.GetMethod('ProcessCmdKey',[Reflection.BindingFlags]'Instance,NonPublic')
+                    foreach ($key in 'Escape','Enter','Outside'){
+                        (Get-BoardControl 'editName').Text='改名'+$key
+                        if ($key -eq 'Outside'){
+                            $message=[Windows.Forms.Message]::Create((Get-BoardControl 'teamHeading').Handle,0x201,[IntPtr]::Zero,[IntPtr]::Zero)
+                            [void]([Windows.Forms.IMessageFilter]$form).PreFilterMessage([ref]$message)
+                        }else{
+                            [void]$keys.Invoke($form,[object[]]@([Windows.Forms.Message]::new(),[Windows.Forms.Keys]$key))
+                        }
+                        $value=$ui.TakeTeam()
+                        Assert-Team (!$editor.Visible -and !$ui.Next(0)) "edit closes without workspace submission $key"
+                        if ($key -eq 'Escape') {Assert-Team (!$value) 'Esc discards'}
+                        else {Assert-Team (($value|ConvertFrom-Json).Name -eq ('改名'+$key)) "rename $key"}
+                        $beginRow.Invoke($form,@($false))
+                    }
                 }
                 if ($i -eq 7) {
                     (Get-BoardControl 'editSave').PerformClick()
