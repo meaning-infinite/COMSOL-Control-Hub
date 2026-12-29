@@ -236,6 +236,21 @@ if($lines -ge 1 -and $lines -le 6) {
         $previous=$pixel
     }
     if ($list.TopItem.Index -ne $lines) { throw "wheel moved $($list.TopItem.Index) instead of $lines" }
+    foreach($delta in 120,-120) {
+        $message=[Windows.Forms.Message]::Create($list.Handle,0x20a,[IntPtr]($delta * 65536),[IntPtr]::Zero)
+        $wheel.Invoke($list,[object[]]@($message))
+        $startRow=$list.TopItem.Index
+        $last=$previous
+        foreach($frame in 1..25) {
+            $motion.Step()
+            $rect=$list.GetItemRect($list.TopItem.Index)
+            $pixel=$list.TopItem.Index*$rect.Height+$list.PixelOffset
+            if(($pixel-$last)*$delta -gt 0 -or $rect.Top -ne $origin){throw 'Reverse wheel jitter'}
+            if($frame -le 3 -and $list.TopItem.Index -ne $startRow){throw 'Native list moved during animation'}
+            $last=$pixel
+        }
+        $previous=$last
+    }
     'PASS high-resolution wheel deltas use the system line count'
 }
 if($list.ContextMenuStrip.Items.Count -ne 6){throw 'file menu'}

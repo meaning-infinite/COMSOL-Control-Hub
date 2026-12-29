@@ -88,12 +88,15 @@ try {
         if ((Field brand).Text -ne 'COMSOL Hub' -or (Field version).Text -ne 'v9.8.7') {throw 'brand layout'}
         if([Windows.Forms.SystemInformation]::MouseWheelScrollLines -gt 0) {
             $grid=(Field picks)[0]
-            $grid.FirstDisplayedScrollingRowIndex=0
+            $grid.GetType().GetField('pixels',$flags).GetValue($grid).Value=0
+            $track=$grid.GetType().GetField('pixels',$flags).GetValue($grid)
+            if(!$track.Visible -or $track.Right -ne $grid.ClientSize.Width -or
+               $grid.GetCellDisplayRectangle(2,-1,$false).Right -ne $track.Left){throw 'Scrollbar gutter mismatch'}
             $fixed=$grid.Bounds
             $wheel=[Windows.Forms.MouseEventArgs]::new('None',0,10,50,-30)
             $grid.GetType().GetMethod('OnMouseWheel',$flags).Invoke($grid,@($wheel))
             $grid.GetType().GetField('motion',$flags).GetValue($grid).Step()
-            if($grid.Bounds -ne $fixed -or $grid.GetType().GetField('offset',$flags).GetValue($grid) -le 0){throw 'grid wheel'}
+            if($grid.Bounds -ne $fixed -or $grid.ScrollPosition -le 0){throw 'grid wheel'}
             $view=[Activator]::CreateInstance($ui.GetType().GetNestedType('JobViewport','NonPublic'))
             try {
                 $view.Size=[Drawing.Size]::new(400,165)
@@ -255,6 +258,20 @@ try {
         $form.Render()
         GridMouse OnMouseUp ($edge+45)
         if ($col.Width -ne $original+45) {throw 'Column drag lost during CPU update'}
+        $last=$grid.Columns[2].Width
+        $right=$grid.GetCellDisplayRectangle(2,-1,$false).Right
+        if($right -ne $grid.ClientSize.Width){throw 'Unoccupied header area'}
+        GridMouse OnMouseDown $right
+        GridMouse OnMouseMove ($right-100)
+        GridMouse OnMouseUp ($right-100)
+        if($grid.Columns[2].Width -ne $last){throw 'Outer edge dragged'}
+        $inside=$grid.GetCellDisplayRectangle(1,-1,$false).Right
+        GridMouse OnMouseDown $inside
+        GridMouse OnMouseMove ($inside+2000)
+        GridMouse OnMouseUp ($inside+2000)
+        if($grid.Columns[2].Width -ne $grid.Columns[2].MinimumWidth -or
+           $grid.GetCellDisplayRectangle(2,-1,$false).Right -ne $right){throw 'Divider not constrained'}
+        Write-Output 'PASS workspace right edge locked with no scrollbar gap'
         $cpuStrip=Field cpu
         $cell=$cpuStrip.GetType().GetProperty('Cell',$flags).GetValue($cpuStrip)
         $click=[Windows.Forms.MouseEventArgs]::new('Left',1,($cell*2+12),12,0)
@@ -342,6 +359,46 @@ try {
         $moved=$ui.Next(0)
         if ($moved.Kind -ne 'Reorder' -or $moved.DeviceId -ne 'local' -or $moved.Name -ne 'other'){throw 'drag order'}
         Write-Output 'PASS offline details, route shortcuts and device drag'
+        $scratch=Join-Path ([IO.Path]::GetTempPath()) ('TEMP_lifetime_'+[guid]::NewGuid().ToString('N'))
+        $null=[IO.Directory]::CreateDirectory($scratch)
+        $ui.TransferFolder=$scratch
+        $file=Join-Path $scratch 'window-close.txt'
+        try {
+            function ChooseClose([string]$option) {
+                $callback=[Action]{
+                    $dialog=$form.OwnedForms | Where-Object Text -eq '关闭 COMSOL Hub' | Select-Object -First 1
+                    if(!$dialog){return}
+                    $dialog.Opacity=0
+                    $button=$dialog.Controls | Where-Object Text -eq $option
+                    if($button){$button.PerformClick()}else{$dialog.Close()}
+                }
+                $null=$form.BeginInvoke($callback)
+                $form.Close()
+            }
+            ChooseClose 'cancel'
+            if(!$form.Visible -or [IO.File]::Exists($file)){throw 'Cancelled close persisted'}
+            ChooseClose '自动关闭到系统托盘'
+            if($form.Visible -or !(Field tray).Visible -or [IO.File]::ReadAllText($file) -ne 'Tray'){throw 'tray close'}
+            (Field tray).ContextMenuStrip.Items[0].PerformClick()
+            if(!$form.Visible -or (Field tray).Visible){throw 'tray restore'}
+            ChooseClose 'cancel'
+            if($form.Visible -or !(Field tray).Visible){throw 'tray choice not remembered'}
+            (Field tray).ContextMenuStrip.Items[0].PerformClick()
+            if($ui.Next(0)){throw 'Close while busy queued an exit'}
+            $ui.Notify('')
+            Press 'Control,Oemcomma'
+            $settings.GetType().GetMethod('SelectSection',$flags).Invoke($settings,@(2))
+            $settings.Controls.Find('closeMode0',$true)[0].PerformClick()
+            (Field popup).Close()
+            if([IO.File]::ReadAllText($file) -ne 'Ask'){throw 'Cannot reset close preference'}
+            ChooseClose '直接关闭'
+            if([IO.File]::ReadAllText($file) -ne 'Exit' -or $ui.Next(0).Kind -ne 'Quit'){throw 'exit choice'}
+            Write-Output 'PASS first close, cancel, tray, restore, remember and exit'
+        } finally {
+            $ui.TransferFolder=$null
+            [IO.File]::Delete($file)
+            [IO.Directory]::Delete($scratch)
+        }
         Write-Output 'PASS keyboard, device rename, confirmation, archive, submission and cross-device dashboard isolation'
     } finally { $form.Dispose() }
 } finally { $ui.Dispose() }

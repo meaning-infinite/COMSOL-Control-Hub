@@ -179,7 +179,7 @@ namespace ComsolCli
                     if(WindowState==FormWindowState.Minimized) return;
                     try {
                         Render();
-                        if(page==home) strip.Animate();
+                        if(Visible && page==home) strip.Animate();
                         MoveIndicator();
                     } catch(Exception ex) {
                         timer.Stop();
@@ -372,18 +372,13 @@ namespace ComsolCli
                     if(page==transfers || transfers.NeedsSync) transfers.Sync();
                 } finally { rendering=false; }
             }
-            protected override void OnFormClosing(FormClosingEventArgs e) {
-                if(quitting || e.CloseReason==CloseReason.WindowsShutDown) return;
-                e.Cancel=true;
-                lock(ui.sync) if(!ui.busy && !ui.installing) ui.commands.Add(new UiCommand{Kind="Quit"});
-            }
             protected override void Dispose(bool disposing) {
                 if(disposing) {
                     ready=false;
-                    timer.Dispose(); popup.Dispose();
-                                if(appIcon!=null) appIcon.Dispose();
+                    timer.Dispose(); popup.Dispose(); DisposeTray();
+                    if(appIcon!=null) appIcon.Dispose();
                     if(logo.Image!=null) logo.Image.Dispose();
-                        }
+                }
                 base.Dispose(disposing);
                 if(disposing) { foreach(var font in fonts.Values) font.Dispose(); fonts.Clear(); }
             }

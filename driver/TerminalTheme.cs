@@ -18,44 +18,39 @@ namespace ComsolCli
             public int[] Order=new int[0];
             public int AnchorIndex;
             int sort=-1,unit,hover=-1,indexShown=-1;
-            bool descending,customizing,custom;
+            bool descending,custom;
             string marks="";
             public int ItemHeight { get { return RowTemplate.Height; } }
             readonly WheelMotion motion;
-            int offset;
-            int BodyHeight {get{return ClientSize.Height-ColumnHeadersHeight-(HorizontalScrollBar.Visible?HorizontalScrollBar.Height:0);}}
-            int MovePixels(int dy) {
-                int first=FirstDisplayedScrollingRowIndex;
-                if(first<0||ItemHeight<=0||BodyHeight<1)return 0;
-                int old=first*ItemHeight+offset;
-                int next=Math.Max(0,Math.Min(RowCount*ItemHeight-BodyHeight,old+dy));
-                if(next/ItemHeight!=first)FirstDisplayedScrollingRowIndex=next/ItemHeight;
-                offset=next%ItemHeight;
-                hover=-1; Invalidate();
-                return next-old;
+            readonly VScrollBar pixels=new VScrollBar();
+            int BodyHeight {get{return Math.Max(0,ClientSize.Height-ColumnHeadersHeight);}}
+            public int ScrollPosition {get{return pixels.Value;}}
+            int MovePixels(int dy) { return WheelMotion.Shift(pixels,dy); }
+            void RefreshBody() {
+                hover=-1;
+                Invalidate(new Rectangle(0,ColumnHeadersHeight,ClientSize.Width,BodyHeight));
             }
             protected override void OnMouseWheel(MouseEventArgs e) {
                 motion.Wheel(e.Delta,ItemHeight,Math.Max(1,BodyHeight));
                 if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;
             }
             int RowAt(int y) {
-                int first=FirstDisplayedScrollingRowIndex;
-                if(first<0||y<ColumnHeadersHeight||y>=ColumnHeadersHeight+BodyHeight)return -1;
-                int row=first+(y-ColumnHeadersHeight+offset)/ItemHeight;
+                if(y<ColumnHeadersHeight||y>=ClientSize.Height)return -1;
+                int row=(y-ColumnHeadersHeight+ScrollPosition)/ItemHeight;
                 return row<Order.Length?row:-1;
             }
             // Headers are native. Render the virtual rows independently so the
             // clipped first and last cells share the same origin as hit testing.
             protected override void OnRowPrePaint(DataGridViewRowPrePaintEventArgs e) { e.Handled=true; }
             void DrawBody(Graphics g) {
-                int first=FirstDisplayedScrollingRowIndex;
+                int first=ScrollPosition/ItemHeight;
                 if(first<0||Data==null||BodyHeight<=0)return;
                 int top=ColumnHeadersHeight;
                 var body=new Rectangle(0,top,ClientSize.Width,BodyHeight);
                 var save=g.Save();
                 g.IntersectClip(body);
                 g.FillRectangle(Brushes.White,body);
-                int y=top-offset;
+                int y=top-ScrollPosition%ItemHeight;
                 for(int i=first;i<Order.Length&&y<body.Bottom;i++,y+=ItemHeight) {
                     bool selected=Enabled&&Data.Marked(Order[i]);
                     if(selected||i==hover)
@@ -76,7 +71,11 @@ namespace ComsolCli
             }
             public PickList() {
                 motion=new WheelMotion(this,MovePixels);
-                VerticalScrollBar.Scroll+=delegate { motion.Stop(); offset=0; Invalidate(); };
+                ScrollBars=ScrollBars.None;
+                pixels.Scroll+=delegate { motion.Stop(); };
+                pixels.ValueChanged+=delegate { RefreshBody(); };
+                Controls.Add(pixels);
+                AllowUserToResizeColumns=false;
                 DoubleBuffered=true; BorderStyle=BorderStyle.None; BackgroundColor=Snow;
                 CellBorderStyle=DataGridViewCellBorderStyle.None;
                 ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.Single;
@@ -90,22 +89,27 @@ namespace ComsolCli
                 DefaultCellStyle.Padding=new Padding(4,0,4,0);
                 foreach(string title in new[]{"名称","修改日期","大小"})
                     Columns.Add(new DataGridViewTextBoxColumn { HeaderText=title, MinimumWidth=56,
-                        SortMode=DataGridViewColumnSortMode.Programmatic,Resizable=DataGridViewTriState.True });
+                        SortMode=DataGridViewColumnSortMode.Programmatic,Resizable=DataGridViewTriState.False });
                 Columns[2].DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleRight;
-                ColumnWidthChanged+=delegate { if(!customizing && unit>0) custom=true; };
+                Resize+=delegate { FitColumns(); };
                 ColumnHeaderMouseClick+=delegate(object sender,DataGridViewCellMouseEventArgs e) {
                     if(e.Button==MouseButtons.Left && e.ColumnIndex>=0 && Cursor!=Cursors.VSplit) SortBy(e.ColumnIndex);
                 };
-                ColumnDividerDoubleClick+=delegate(object sender,DataGridViewColumnDividerDoubleClickEventArgs e) {
-                    if(e.ColumnIndex>=0) { e.Handled=true; custom=true; AutoResizeColumn(e.ColumnIndex,DataGridViewAutoSizeColumnMode.AllCells); }
-                };
+            }
+            void ResizePair(int left,int width) {
+                var a=Columns[left]; var b=Columns[left+1];
+                int total=a.Width+b.Width;
+                int next=Math.Max(a.MinimumWidth,Math.Min(width,total-b.MinimumWidth));
+                if(a.Width==next)return;
+                custom=true;
+                a.Width=next; b.Width=total-next;
             }
             // Native grids use a reversible desktop line which disappears on repaint.
             // Capture the pointer and resize the real column for the entire drag.
             int drag=-1,origin,initial;
             int Divider(Point location) {
                 if(location.Y<0 || location.Y>=ColumnHeadersHeight) return -1;
-                for(int i=0;i<Columns.Count;i++) {
+                for(int i=0;i<Columns.Count-1;i++) {
                     var rect=GetCellDisplayRectangle(i,-1,false);
                     if(rect.Width>0 && Math.Abs(location.X-rect.Right)<=Math.Max(4,unit/24)) return i;
                 }
@@ -119,16 +123,16 @@ namespace ComsolCli
                     return;
                 }
                 int hit=Divider(e.Location);
+                if(e.X>=GetCellDisplayRectangle(Columns.Count-1,-1,false).Right-Math.Max(4,unit/24))return;
                 if(hit<0 || e.Button!=MouseButtons.Left) { base.OnMouseDown(e); return; }
                 custom=true;
-                if(e.Clicks>1) { AutoResizeColumn(hit,DataGridViewAutoSizeColumnMode.AllCells); return; }
+                if(e.Clicks>1) { ResizePair(hit,Columns[hit].GetPreferredWidth(DataGridViewAutoSizeColumnMode.AllCells,true)); return; }
                 drag=hit; origin=e.X; initial=Columns[drag].Width;
                 Capture=true; Cursor=Cursors.VSplit;
             }
             protected override void OnMouseMove(MouseEventArgs e) {
                 if(drag>=0) {
-                    var column=Columns[drag];
-                    column.Width=Math.Min(65536,Math.Max(column.MinimumWidth,initial+e.X-origin));
+                    ResizePair(drag,initial+e.X-origin);
                     Cursor=Cursors.VSplit; Invalidate(); return;
                 }
                 if(e.Y>=ColumnHeadersHeight){SetHover(RowAt(e.Y)); Cursor=Cursors.Default;return;}
@@ -146,7 +150,11 @@ namespace ComsolCli
                 base.OnMouseCaptureChanged(e);
             }
             protected override void OnPaint(PaintEventArgs e) {
-                base.OnPaint(e);
+                if(e.ClipRectangle.Top<ColumnHeadersHeight) {
+                    base.OnPaint(e);
+                    if(pixels.Visible)
+                        using(var brush=new SolidBrush(Ice))e.Graphics.FillRectangle(brush,pixels.Left,0,pixels.Width,ColumnHeadersHeight);
+                }
                 DrawBody(e.Graphics);
                 if(drag>=0) {
                     int x=GetCellDisplayRectangle(drag,-1,false).Right;
@@ -155,22 +163,34 @@ namespace ComsolCli
             }
             public void Fit(int scale,Font body,Font meta) {
                 if(unit!=scale) {
-                    motion.Stop();offset=0;
+                    motion.Stop();pixels.Value=0;
                     unit=scale; custom=false;
                     Font=body; ColumnHeadersDefaultCellStyle.Font=meta;
                     Columns[1].DefaultCellStyle.Font=Columns[2].DefaultCellStyle.Font=meta;
                     RowTemplate.Height=scale*34/100; ColumnHeadersHeight=scale*31/100;
                     if(RowCount>0) { int count=RowCount; RowCount=0; RowCount=count; }
                 }
-                if(custom) return;
-                int width=ClientSize.Width-SystemInformation.VerticalScrollBarWidth;
-                int date=width<scale*44/10?scale*105/100:scale*147/100;
-                int size=width<scale*44/10?scale*74/100:scale*88/100;
-                customizing=true;
-                try {
-                    Columns[0].Width=Math.Max(scale*108/100,width-date-size);
-                    Columns[1].Width=date; Columns[2].Width=size;
-                } finally { customizing=false; }
+                FitColumns();
+            }
+            void FitColumns() {
+                if(unit==0||Columns.Count!=3)return;
+                int total=RowCount*ItemHeight, page=Math.Max(1,BodyHeight);
+                int gutter=total>page?SystemInformation.VerticalScrollBarWidth:0;
+                int width=ClientSize.Width-gutter;
+                pixels.SetBounds(width,ColumnHeadersHeight,gutter,page);
+                pixels.Maximum=Math.Max(0,total-1);
+                pixels.SmallChange=ItemHeight; pixels.LargeChange=page;
+                pixels.Value=Math.Min(pixels.Value,Math.Max(0,total-page));
+                pixels.Visible=gutter>0;
+                int min=Columns[0].MinimumWidth;
+                if(width<3*min)return;
+                bool compact=width<unit*44/10;
+                int size=custom?Columns[2].Width:unit*(compact?74:88)/100;
+                int date=custom?Columns[1].Width:unit*(compact?105:147)/100;
+                size=Math.Max(min,Math.Min(size,width-2*min));
+                date=Math.Max(min,Math.Min(date,width-size-min));
+                Columns[0].Width=width-size-date;
+                Columns[1].Width=date; Columns[2].Width=size;
             }
             CatalogFile FileAt(int index) {
                 return Data.Files==null?null:Data.Files[index];
@@ -196,19 +216,24 @@ namespace ComsolCli
             public void Bind(ChoiceList list) {
                 bool reset=Data!=list;
                 if(reset) {
-                    motion.Stop();offset=0;
+                    if(Data==null || !Array.TrueForAll(Order,i=>i<list.Items.Length && Data.Items[i]==list.Items[i])) {
+                        motion.Stop();pixels.Value=0;
+                    }
                     Data=list; hover=-1; AnchorIndex=list.Index;
                     Order=new int[list.Items.Length];
                     for(int i=0;i<Order.Length;i++) Order[i]=i;
                     SortRows();
-                    if(RowCount!=Order.Length) RowCount=Order.Length;
+                    if(RowCount!=Order.Length) {RowCount=Order.Length; FitColumns();}
                 }
                 string stamp=String.Join(",",list.Selected());
                 if(!reset && indexShown==list.Index && stamp==marks) return;
                 if(indexShown!=list.Index && RowCount>0 && IsHandleCreated && Visible) {
-                    int row=Array.IndexOf(Order,list.Index),first=FirstDisplayedScrollingRowIndex;
-                    int n=Math.Max(1,DisplayedRowCount(false));
-                    if(row>=0 && (row<first || row>=first+n)) FirstDisplayedScrollingRowIndex=Math.Max(0,row-n/2);
+                    int row=Array.IndexOf(Order,list.Index);
+                    int top=row*ItemHeight;
+                    if(row>=0 && (top+ItemHeight<=ScrollPosition || top>=ScrollPosition+BodyHeight)) {
+                        motion.Stop();
+                        MovePixels(top-BodyHeight/2-ScrollPosition);
+                    }
                 }
                 indexShown=list.Index; marks=stamp; Invalidate();
             }
@@ -220,8 +245,13 @@ namespace ComsolCli
             protected override void OnMouseLeave(EventArgs e) { SetHover(-1); base.OnMouseLeave(e); }
             void SetHover(int row) {
                 if(hover==row) return;
+                int previous=hover;
                 hover=row;
-                Invalidate();
+                foreach(int i in new[]{previous,row})if(i>=0) {
+                    int y=ColumnHeadersHeight+i*ItemHeight-ScrollPosition;
+                    int top=Math.Max(ColumnHeadersHeight,y);
+                    if(top<y+ItemHeight)Invalidate(new Rectangle(0,top,ClientSize.Width,y+ItemHeight-top));
+                }
             }
             protected override void OnCellValueNeeded(DataGridViewCellValueEventArgs e) {
                 if(e.RowIndex<0 || e.RowIndex>=Order.Length) return;
@@ -360,7 +390,12 @@ namespace ComsolCli
                 }
                 g.Restore(save);
                 int offset=(int)(left+(kind>=5?29:37)*scale);
-                WriteLine(g,Text,Font,ink,new Rectangle(offset,0,Width-offset-4,Height));
+                // Give three ideographs the same optical span as the four-character labels.
+                if(kind==0 && Text.Length==3) {
+                    int span=TextRenderer.MeasureText(g,"作业进度",Font,Size.Empty,TextFormatFlags.NoPadding).Width;
+                    for(int i=0;i<3;i++)
+                        WriteLine(g,Text.Substring(i,1),Font,ink,new Rectangle(offset+(3*span*i+4)/8,0,span/2,Height));
+                } else WriteLine(g,Text,Font,ink,new Rectangle(offset,0,Width-offset-4,Height));
             }
         }
 

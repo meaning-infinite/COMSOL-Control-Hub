@@ -171,13 +171,40 @@ namespace ComsolCli
                 save=RightButton(footer,"保存目录",12,116,SavePaths);
                 save.ForeColor=Color.White;
 
-                var jobs=Card(pages[2],0,104);
-                Caption(jobs,"作业归档",8,true);
-                Option(jobs,AutoArchive,49);
-                var updates=Card(pages[2],116,254);
+                var closing=Card(pages[2],0,62);
+                Caption(closing,"关闭主窗口时",12,true).Width-=406;
+                var modes=new Button[3];
+                Action showMode=delegate {
+                    var selected=ui.ReadCloseMode();
+                    for(int i=0;i<modes.Length;i++) {
+                        bool current=(CloseMode)i==selected;
+                        modes[i].BackColor=current?Blue:Pale;
+                        modes[i].ForeColor=current?Snow:Blue;
+                        modes[i].AccessibleDescription=current?"已选择":"";
+                    }
+                };
+                int right=18;
+                string[] labels={"询问我","直接关闭","自动关闭到系统托盘"};
+                for(int i=modes.Length-1;i>=0;i--) {
+                    int index=i, width=i==2?164:94;
+                    var button=MakeButton(closing,labels[i],closing.Width-right-width,13,width,delegate {
+                        if(!ui.SaveCloseMode((CloseMode)index))
+                            MessageBox.Show(this,"无法保存关闭偏好，请检查本机状态目录的写入权限。","COMSOL Hub");
+                        showMode();
+                    });
+                    button.Name="closeMode"+i;
+                    button.Anchor=AnchorStyles.Top|AnchorStyles.Right;
+                    modes[i]=button;
+                    right+=width+6;
+                }
+                closing.VisibleChanged+=delegate {if(closing.Visible)showMode();};
+                showMode();
+                var jobs=Card(pages[2],74,62);
+                Option(jobs,AutoArchive,13);
+                var updates=Card(pages[2],148,230);
                 Caption(updates,"更新偏好",8,true);
-                for(int id=0;id<=Route;id++) Option(updates,id,49+id*50);
-                var release=Card(pages[2],382,110);
+                for(int id=0;id<=Route;id++) Option(updates,id,46+id*44);
+                var release=Card(pages[2],390,110);
                 Caption(release,"当前版本   "+ui.version,9,true).Width-=360;
                 updateInfo=Caption(release,"",46,false);
                 updateInfo.Height=52;

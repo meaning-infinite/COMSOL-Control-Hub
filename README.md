@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.8.0" src="https://img.shields.io/badge/version-v4.8.0-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.8.1" src="https://img.shields.io/badge/version-v4.8.1-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -36,15 +36,11 @@
 
   把 Agent 留在自己的电脑上，按设备和操作分别授权。现在可以基于中台编写调度脚本，后续计划内置自动化工作流。
 
-### 可参考的 Agent 自动化工作流
-
-![Agent 分析结果并决定结束或迭代参数，本地调度器预检建模、选机提交，远程中台调度求解后回传结果，校验归档并写入数据库](assets/agent-workflow.png)
-
 ### 尚有极大优化空间，欢迎提 [issues](https://github.com/meaning-infinite/COMSOL-Hub/issues)、[PR](https://github.com/meaning-infinite/COMSOL-Hub/pulls)！
 
-## 工作区
+## 软件界面展示（示例数据）
 
-![工作区。已选择两个模型、一份配方，CPU 组为自动。](assets/studio-workspace-v4.8.png)
+![工作区。已选择两个模型、一份配方，CPU 组为自动。](assets/studio-workspace-v4.8.1.png)
 
 <p align="center"><sub>首页同时显示各计算端的运行和排队项目。图中作业、设备和负载均为模拟数据。</sub></p>
 
@@ -54,6 +50,8 @@
 2. 把 `.mph` 放入模型目录，默认是工具文件夹同级的 `models/`。也可以从资源管理器拖入本机列表添加快捷方式。列表自动刷新。
 3. 选择计算目标、运行模式、模型和 CPU 组。需要导出时再选配方。点击「提交作业」进入进度页，或用「连续提交」留在工作区。
 4. 点击首页项目卡片切换到对应设备的作业进度。
+
+首次关闭窗口时，可以选择直接退出或收起到系统托盘。以后可在「设置 → 作业与更新」中更改。
 
 默认将解文件写到 `models/solved/`，将导出结果和日志写到同级的 `output/`。提交成功后清空模型选择，保留配方和 CPU 组。
 
@@ -66,6 +64,14 @@
 3. **两端分别核对权限**　新配对默认全开，包含 Agent、远程更新及人工浏览、读取和新增磁盘文件。只与可信设备配对，在设备详情中关闭不需要的权限。已有配对沿用原授权。
 
 点击侧栏下方的设备切换提交目标。拖动设备管理中的列表行即可调整顺序。两端更新至 v4.7.0 后，在「文件传输」一侧选择文件或文件夹，另一侧打开接收目录，点击中间的「传输」。也可以右键整理文件，或在两侧之间复制粘贴。
+
+## 可参考的 Agent 自动化工作流
+
+![Agent 分析结果并决定结束或迭代参数，本地调度器预检建模、选机提交，远程中台调度求解后回传结果，校验归档并写入数据库](assets/agent-workflow.png)
+
+### 详细版
+
+![主 Agent、子 Agent 与本地调度器协作，通过 MCP 控制中台下发作业、取回结果、归档和唤醒下一轮分析](assets/agent-workflow-detail.png)
 
 ## 使用与反馈
 

@@ -12,6 +12,7 @@ namespace ComsolCli {
             readonly Control owner;
             readonly Func<int,int> apply;
             double pending;
+            public Action Settled;
             public WheelMotion(Control control,Func<int,int> move){
                 owner=control; apply=move;
                 timer.Tick+=delegate { Step(); };
@@ -33,9 +34,9 @@ namespace ComsolCli {
             public void Step(){
                 if(!owner.Visible||owner.IsDisposed){Stop();return;}
                 int distance=(int)Math.Round(pending);
-                if(distance==0){timer.Stop();return;}
+                if(distance==0){timer.Stop();if(Settled!=null)Settled();return;}
                 int delta=Math.Sign(distance)*(int)Math.Ceiling(Math.Abs(distance)*.29);
-                if(apply(delta)!=delta)Stop();else pending-=delta;
+                if(apply(delta)!=delta){Stop();if(Settled!=null)Settled();}else pending-=delta;
             }
             public static int Shift(ScrollBar bar,int delta){
                 int old=bar.Value;
@@ -53,8 +54,10 @@ namespace ComsolCli {
             int offset;
             public int PixelOffset {get{return offset;}}
             public SmoothDetails(){
+                DoubleBuffered=true;
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
                 motion=new WheelMotion(this,MovePixels);
+                motion.Settled=CommitPosition;
                 ColumnWidthChanged+=delegate {Invalidate();};
                 SelectedIndexChanged+=delegate {if(offset!=0)Invalidate();};
             }
@@ -71,16 +74,25 @@ namespace ComsolCli {
                 int old=first*row+offset;
                 int limit=Math.Max(0,Items.Count*row-(ClientSize.Height-bounds.Top));
                 int dest=Math.Max(0,Math.Min(limit,old+dy));
-                int shift=dest/row-first;
-                if(shift!=0){
-                    const int Redraw=11, Scroll=0x1014;
-                    SendMessage(Handle,Redraw,IntPtr.Zero,IntPtr.Zero);
-                    try{SendMessage(Handle,Scroll,IntPtr.Zero,(IntPtr)(shift*row));}
-                    finally{SendMessage(Handle,Redraw,(IntPtr)1,IntPtr.Zero);}
-                }
-                offset=dest%row;
-                Invalidate();
+                // Keep the native origin stable throughout a gesture. Toggling
+                // WM_SETREDRAW on each row boundary repaints the header and bars.
+                offset=dest-first*row;
+                Invalidate(new Rectangle(0,bounds.Top,ClientSize.Width,ClientSize.Height-bounds.Top));
                 return dest-old;
+            }
+            void CommitPosition(){
+                if(offset==0||Items.Count==0||TopItem==null)return;
+                int first=TopItem.Index;
+                int height=GetItemRect(first).Height;
+                if(height<=0)return;
+                int position=first*height+offset;
+                int shift=position/height-first;
+                if(shift==0)return;
+                // One native scroll for keyboard navigation, hit testing and the thumb.
+                const int Scroll=0x1014;
+                SendMessage(Handle,Scroll,IntPtr.Zero,(IntPtr)(shift*height));
+                offset=position-TopItem.Index*height;
+                Invalidate(); Update();
             }
             protected override void OnPaint(PaintEventArgs e){
                 if(Items.Count==0 || TopItem==null)return;
@@ -90,7 +102,9 @@ namespace ComsolCli {
                 var g=e.Graphics;
                 var state=g.Save();
                 g.IntersectClip(new Rectangle(0,row.Top,ClientSize.Width,ClientSize.Height));
-                int y=row.Top-offset;
+                int position=Math.Max(0,first*row.Height+offset);
+                first=position/row.Height;
+                int y=row.Top-position%row.Height;
                 for(int i=first;i<Items.Count && y<ClientSize.Height;i++,y+=row.Height){
                     if(y+row.Height<e.ClipRectangle.Top||y>=e.ClipRectangle.Bottom)continue;
                     var item=Items[i];
@@ -117,9 +131,12 @@ namespace ComsolCli {
                     motion.Wheel((short)(m.WParam.ToInt64()>>16),GetItemRect(0).Height,ClientSize.Height);
                     return;
                 }
-                if(motion!=null && (m.Msg==0x115||m.Msg==0x100||m.Msg==0x1009||m.Msg==5))StopMotion();
+                if(motion!=null && (m.Msg==0x115||m.Msg==0x100||m.Msg==0x1009||m.Msg==5)){
+                    if(m.Msg==0x100 || m.Msg==5)CommitPosition();
+                    StopMotion();
+                }
                 // Native hit tests use unshifted row coordinates.
-                if(m.Msg==0x201||m.Msg==0x204)motion.Stop();
+                if(m.Msg==0x201||m.Msg==0x204){motion.Stop();CommitPosition();}
                 if(offset!=0 && m.Msg>=0x200 && m.Msg<=0x209 && (Control.MouseButtons==MouseButtons.None||m.Msg!=0x200)){
                     long point=m.LParam.ToInt64();
                     m.LParam=new IntPtr(point+((long)offset<<16));
@@ -136,21 +153,30 @@ namespace ComsolCli {
             public SmoothBox(){
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
                 motion=new WheelMotion(this,MovePixels);
+                motion.Settled=CommitPosition;
                 SelectedIndexChanged+=delegate {Invalidate();};
+            }
+            void CommitPosition(){
+                if(offset==0||Items.Count==0)return;
+                int position=TopIndex*ItemHeight+offset;
+                if(position/ItemHeight==TopIndex)return;
+                TopIndex=position/ItemHeight;
+                offset=position-TopIndex*ItemHeight;
+                Invalidate(); Update();
             }
             int MovePixels(int dy){
                 if(Items.Count==0)return 0;
                 int old=TopIndex*ItemHeight+offset;
                 int next=Math.Max(0,Math.Min(Items.Count*ItemHeight-ClientSize.Height,old+dy));
-                if(next/ItemHeight!=TopIndex)TopIndex=next/ItemHeight;
-                offset=next%ItemHeight;
+                offset=next-TopIndex*ItemHeight;
                 Invalidate();
                 return next-old;
             }
             protected override void OnPaint(PaintEventArgs e){
                 var g=e.Graphics;
-                int x=-GetScrollPos(Handle,0),y=-offset;
-                for(int i=TopIndex;i>=0 && i<Items.Count && y<ClientSize.Height;i++,y+=ItemHeight){
+                int position=Math.Max(0,TopIndex*ItemHeight+offset);
+                int x=-GetScrollPos(Handle,0),y=-(position%ItemHeight);
+                for(int i=position/ItemHeight;i>=0 && i<Items.Count && y<ClientSize.Height;i++,y+=ItemHeight){
                     var rect=new Rectangle(x,y,Math.Max(ClientSize.Width,HorizontalExtent),ItemHeight);
                     bool selected=i==SelectedIndex;
                     if(DrawMode==DrawMode.OwnerDrawFixed)
@@ -165,6 +191,9 @@ namespace ComsolCli {
                 if(m.Msg==0x20a && Items.Count>0){
                     motion.Wheel((short)(m.WParam.ToInt64()>>16),ItemHeight,ClientSize.Height);
                     return;
+                }
+                if(motion!=null&&(m.Msg==0x201||m.Msg==0x204||m.Msg==0x100||m.Msg==5)){
+                    motion.Stop();CommitPosition();
                 }
                 if(motion!=null&&(m.Msg==0x115 || m.Msg==0x100 || m.Msg==0x184 || m.Msg==5)){
                     motion.Stop();offset=0;
