@@ -5,8 +5,13 @@ namespace ComsolCli
     using System.Collections.Generic;
     using System.Globalization;
 
+    // A settings tab owns its reply. Closing it drops the reference, not the in-flight command.
+    internal sealed class SettingsFeedback {
+        internal string Text = "";
+    }
     public sealed class UiCommand
     {
+        internal SettingsFeedback Reply;
         public string Kind, Policy, JobDir, DeviceId, Name;
         public string WorkRoot, ComsolVersion;
         public int Mode;
@@ -361,6 +366,25 @@ namespace ComsolCli
         bool busy { get { return pendingCommand || restoringDevice; } set { pendingCommand=value; } }
         bool dirty = true, blocks = true;
         string windowHint = "";
+        volatile string teamOffer="";
+        // Only a matching invitation may consume its asynchronous result.
+        string offerRequest="",offerResult="";
+        internal DateTime offerResultUntil;
+        void WatchOffer(string request) {
+            lock(sync) { offerRequest=request;offerResult="";dirty=true; }
+        }
+        public void SetOfferResult(string request,string message) {
+            lock(sync) {
+                if(String.IsNullOrEmpty(request)||request!=offerRequest)return;
+                offerResult=message??"";
+                offerResultUntil=DateTime.UtcNow.AddSeconds(10);
+                if(teamOffer.StartsWith(request+"|",StringComparison.Ordinal))teamOffer="";
+                dirty=true;
+            }
+        }
+        string OfferResult(string request) {
+            lock(sync) { return request==offerRequest?offerResult:""; }
+        }
         string notice = "", confirmation = "", prompt = "";
         UiCommand pendingConfirmation;
         string tick = "✓", pointer = "›", rule = "━", ellipsis = "…";
@@ -929,10 +953,10 @@ namespace ComsolCli
             notice = "";
             dirty = true;
         }
-        void SettingAction() {
+        void SettingAction(SettingsFeedback reply=null) {
             if(setting==Install) {
                 string reason=InstallBlockReason();
-                if(reason.Length!=0) { notice=reason; dirty=true; return; }
+                if(reason.Length!=0) { if(reply!=null) reply.Text=reason; else notice=reason; dirty=true; return; }
             }
             if (busy || installing) return;
             if (setting >= options.Length) {
@@ -940,9 +964,9 @@ namespace ComsolCli
                 Send(new UiCommand { Kind = setting == SendFileSetting ? "SendFile" : "ReceiveFile" });
                 return;
             }
-            if (setting < switches.Length) Send(new UiCommand { Kind = "Toggle", Mode = setting });
-            else if (!checking && setting == Install && updateVersion.Length != 0) Send(new UiCommand { Kind = "Install" });
-            else if (!checking) Send(new UiCommand { Kind = "Check" });
+            if (setting < switches.Length) Send(new UiCommand { Reply=reply, Kind = "Toggle", Mode = setting });
+            else if (!checking && setting == Install && updateVersion.Length != 0) Send(new UiCommand { Reply=reply, Kind = "Install" });
+            else if (!checking) Send(new UiCommand { Reply=reply, Kind = "Check" });
         }
         void ToggleHistory() {
             if (busy || installing) return;
@@ -1103,6 +1127,14 @@ namespace ComsolCli
             workspace.workerCpu = new Dictionary<int,WorkerCpu>();
             dirty = true;
         }
+        public void CompleteCommand(UiCommand command,string message) {
+            if(command.Reply==null) { Notify(message); return; }
+            lock(sync) {
+                command.Reply.Text=message??"";
+                busy=false;
+                dirty=true;
+            }
+        }
         public void Notify(string message) {
             lock (sync) {
                 busy = false;
@@ -1145,7 +1177,8 @@ namespace ComsolCli
                 if(cmd.Kind=="Kill"||cmd.Kind=="Archive"||cmd.Kind=="Restore"){notice="请在计算端管理此项";return;}
             }
             busy = true;
-            notice = cmd.Kind == "Submit" ? "正在提交…" : "正在处理…";
+            if(cmd.Reply!=null) cmd.Reply.Text="正在处理…";
+            else notice = cmd.Kind == "Submit" ? "正在提交…" : "正在处理…";
             commands.Add(cmd);
         }
         void Submit(bool stayOnCreate) {

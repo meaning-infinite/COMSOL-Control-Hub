@@ -51,20 +51,20 @@ function Step-TeamLinks($hub,$ui,$c) {
         if ($offer.Link.Paired) {
             $offer.Node.TeamPending=$false
             $hub.Offer=$null
-            $ui.Notify('计算端已配对，等待根目录和团队授权同步')
+            $ui.SetOfferResult($offer.Request,'计算端已配对，等待根目录和团队授权同步')
         } elseif ($offer.Link.TeamError -or $now -gt $offer.Until -or $offer.Team -cne $c.Id -or $c.Closing) {
-            $offer.Link.Dispose();$hub.Offer=$null;$ui.Notify('邀请已结束，请重新生成')
+            $offer.Link.Dispose();$hub.Offer=$null;$ui.SetOfferResult($offer.Request,'邀请已结束，请重新生成')
         } elseif ($null -ne $offer.Link.TeamReply) {
             $member=$c.Members | Where-Object {$_.Id -ceq $offer.Member -and $_.Enabled}
             $hub.Offer=$null
-            if (!$member) {throw '该成员已停用'}
+            if (!$member) {$offer.Link.Dispose();$ui.SetOfferResult($offer.Request,'该成员已停用');return}
             $codes=$offer.Link.TeamReply
             $offer.Link.Dispose()
             for ($i=0;$i -lt $offer.Targets.Count;$i++) {
                 $d=$offer.Targets[$i]
                 $d.JoinRequest=@{Member=$member.Id;Code=$codes[$i];Until=$now.AddMinutes(2)}
             }
-            $ui.Notify("已接受 $($member.Name) 的加入请求，正在直连 $($codes.Count) 台计算端")
+            $ui.SetOfferResult($offer.Request,"已接受 $($member.Name) 的加入请求，正在直连 $($codes.Count) 台计算端")
         }
     }
     if ($hub.Joining) {
@@ -95,6 +95,7 @@ function Step-TeamLinks($hub,$ui,$c) {
                 $ui.SetWorkerStatus($e.Request,'error','连接失败，请检查网络或重新生成邀请')
                 $hub.WorkerEnrollment=$null
                 if (!$d.Link.Paired) {$d.Link.Dispose()}
+                continue
             }
             $ui.Notify('连接失败，请检查邀请有效期、网络和防火墙');continue
         }

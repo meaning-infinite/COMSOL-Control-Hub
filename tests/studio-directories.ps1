@@ -76,6 +76,24 @@ try {
         $command=$ui.Next(10)
         if ($command.Kind -ne 'SavePaths' -or $command.WorkRoot -ne $workspace -or $command.Name -ne 'custom' -or
             $command.Policy -ne $request.Policy -or $command.JobDir -ne $request.JobDir) { throw 'save command' }
+        $help=$page.GetType().GetField('directoryHelp',$flags).GetValue($page)
+        $busy=$ui.GetType().GetProperty('busy',$flags)
+        $ui.GetType().GetMethod('WatchOffer',$flags).Invoke($ui,@('current'))
+        $ui.SetOfferResult('current','邀请已结束，请重新生成')
+        $page.Sync()
+        if(!$busy.GetValue($ui) -or $help.Text -ne '正在处理…'){throw 'Invitation completed a settings command'}
+        $ui.CompleteCommand($command,'目录已保存')
+        $ui.Notify('无关的后台消息')
+        $page.Sync()
+        if($help.Text -ne '目录已保存' -or $page.GetType().GetProperty('Status',$flags).GetValue($page)){throw 'Inline notice duplicated or replaced'}
+        $page.GetType().GetField('save',$flags).GetValue($page).PerformClick()
+        $late=$ui.Next(10)
+        $page.OpenKeys()
+        $ui.CompleteCommand($late,'迟到的回执')
+        $page.OpenFolders()
+        $page.Sync()
+        if($help.Text -match '回执|目录已保存|后台消息' -or $ui.GetType().GetField('notice',$flags).GetValue($ui) -ne '无关的后台消息'){throw 'Late feedback crossed tab boundary'}
+        'PASS directory feedback, busy state and stale replies'
     } finally { $page.Dispose() }
     'PASS settings directories and dry run'
 } finally {

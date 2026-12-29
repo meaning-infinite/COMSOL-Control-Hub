@@ -628,6 +628,10 @@ function Step-TeamDesktop($hub,$ui) {
         }
         $ui.SetTeam(($payload | ConvertTo-Json -Compress -Depth 10))
     } catch {
+        if ($cmd.Op -in '邀请成员','接入计算端') {
+            $ui.SetOfferResult($cmd.Request,$_.Exception.GetBaseException().Message)
+            return
+        }
         if ($cmd.Op -eq '接入' -or $hub.WorkerEnrollment) {
             $rid=if ($cmd.Op -eq '接入') {$cmd.Request} else {$hub.WorkerEnrollment.Request}
             $failure=$_.Exception.GetBaseException()
@@ -635,6 +639,7 @@ function Step-TeamDesktop($hub,$ui) {
             if ($failure.Data['InstallDiagnostic']) {$summary+=[string][char]30+$failure.Data['InstallDiagnostic']}
             $ui.SetWorkerStatus($rid,'error',$summary)
             if (!$cmd -or $hub.WorkerEnrollment.Request -eq $rid) {$hub.WorkerEnrollment=$null}
+            if ($cmd.Op -eq '接入') {return}
         }
         $script:NextTeam=[datetime]::UtcNow.AddSeconds(3)
         $ui.Notify('团队 · '+$_.Exception.GetBaseException().Message)

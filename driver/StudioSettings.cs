@@ -64,7 +64,12 @@ namespace ComsolCli
             const string DirectoryHelp="重启后生效。已有文件留在原处。";
             readonly Button save;
             Button check,install;
-            bool saving;
+            SettingsFeedback reply=new SettingsFeedback();
+            bool inlineReply;
+            internal string Status { get { return inlineReply?"":reply.Text; } }
+            internal void ResetFeedback() {
+                lock(ui.sync) { reply=new SettingsFeedback(); inlineReply=false; ui.dirty=true; }
+            }
             static readonly string[] names={"models","output","recipes"};
 
             public SettingsPage(Terminal ui, Action refresh) {
@@ -368,6 +373,7 @@ namespace ComsolCli
                 toggles[id]=button;
             }
             void SelectSection(int index) {
+                ResetFeedback();
                 if(index==4) changes.LoadEntries();
                 if(index==0 && pages[0].Controls.Count==0) pages[0].Controls.Add(new Guide(ui.installation,zoom));
                 for(int i=0;i<pages.Length;i++) {
@@ -404,7 +410,7 @@ namespace ComsolCli
                 refresh();
             }
             void SetOption(int id) {
-                Run(delegate { ui.setting=id; ui.SettingAction(); });
+                Run(delegate { ResetFeedback(); ui.setting=id; ui.SettingAction(reply); });
             }
             void Browse(int index) {
                 using(var dialog=new FolderBrowserDialog {SelectedPath=fields[index].Text,Description="选择本机目录"}) {
@@ -418,8 +424,8 @@ namespace ComsolCli
             void SavePaths() {
                 Run(delegate {
                     if(ui.remote) return;
-                    saving=true;
-                    ui.Send(new UiCommand {Kind="SavePaths",WorkRoot=fields[0].Text,Name=fields[1].Text,JobDir=fields[2].Text,Policy=fields[3].Text});
+                    ResetFeedback(); inlineReply=true;
+                    ui.Send(new UiCommand {Reply=reply,Kind="SavePaths",WorkRoot=fields[0].Text,Name=fields[1].Text,JobDir=fields[2].Text,Policy=fields[3].Text});
                 });
             }
             public void Sync() {
@@ -428,10 +434,7 @@ namespace ComsolCli
                     save.Enabled=ready&&!ui.remote&&!String.IsNullOrWhiteSpace(fields[0].Text);
                     save.BackColor=save.Enabled?Blue:Pale;
                     directoryHelp.Text=ui.remote?"请切换回本机后保存目录。":DirectoryHelp;
-                    if(saving) {
-                        if(ui.notice.Length>0) directoryHelp.Text=ui.notice;
-                        if(ready && ui.notice.Length==0) saving=false;
-                    }
+                    if(inlineReply && reply.Text.Length>0) directoryHelp.Text=reply.Text;
                     for(int i=0;i<toggles.Length;i++) {
                         toggles[i].Text=ui.SettingValue(i);
                         toggles[i].Enabled=ready;

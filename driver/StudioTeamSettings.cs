@@ -243,7 +243,7 @@ namespace ComsolCli {
             }
             void OfferDialog(bool member,Map person){
                 if(teamDialog||!Yes(TV,"Center"))return;
-                string request=Guid.NewGuid().ToString("N"),prior=ui.teamOffer.Split('|')[0];
+                string request="",prior=ui.teamOffer.Split('|')[0];
                 if(prior!=""&&MessageBox.Show(this,"上一份邀请仍在等待使用。撤销它并生成新邀请？","生成邀请",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
                 teamDialog=true;
                 try{
@@ -268,12 +268,20 @@ namespace ComsolCli {
                             var until=DateTime.UtcNow;
                             timer.Tick+=delegate{
                                 if(!sent)return;
-                                if(ui.teamOffer.StartsWith(request+"|",StringComparison.Ordinal)){make.Text="复制邀请";make.Enabled=true;note.Text="邀请已生成。仅发送给指定的可信设备。";}
-                                else if(DateTime.UtcNow>until){note.Text=String.IsNullOrEmpty(ui.notice)?"邀请已失效，请重新生成。":ui.notice;make.Text="重新生成";make.Enabled=true;sent=false;ips.Enabled=true;}
+                                string result=ui.OfferResult(request);
+                                if(result.Length>0){
+                                    note.Text=result;make.Text="重新生成";make.Enabled=ips.Enabled=true;sent=false;
+                                }
+                                else if(ui.teamOffer.StartsWith(request+"|",StringComparison.Ordinal)){make.Text="复制邀请";make.Enabled=true;note.Text="邀请已生成。仅发送给指定的可信设备。";}
+                                else if(DateTime.UtcNow>until){note.Text="邀请已失效，请重新生成。";prior=request;make.Text="重新生成";make.Enabled=true;sent=false;ips.Enabled=true;}
                             };
                             make.Click+=delegate{
                                 if(!sent){
+                                    request=Guid.NewGuid().ToString("N");
+                                    ui.WatchOffer(request);
+                                    copiedOffer="";
                                     sent=SendTeam(op,new Map{{"Request",request},{"Replace",prior},{"Address",ips.Text},{"Id",person.Text("Id")}});
+                                    if(!sent)note.Text="请等待上一项操作完成";
                                     if(sent){make.Enabled=ips.Enabled=false;until=DateTime.UtcNow.AddSeconds(10);make.Text="正在准备邀请…";timer.Start();}
                                     return;
                                 }
@@ -282,10 +290,11 @@ namespace ComsolCli {
                                 try{
                                     var data=new DataObject();data.SetText(current.Substring(request.Length+1),TextDataFormat.UnicodeText);
                                     data.SetData("ExcludeClipboardContentFromMonitorProcessing",false,new System.IO.MemoryStream(new byte[4]));
-                                    Clipboard.SetDataObject(data,true,3,60);copied=true;d.DialogResult=DialogResult.OK;
+                                    Clipboard.SetDataObject(data,true,3,60);copied=true;copiedOffer=request;d.DialogResult=DialogResult.OK;
                                 }catch{note.Text="剪贴板暂时不可用，请重试。";}
                             };
                             d.ShowDialog(this);
+                            if(!copied && request!="")ui.WatchOffer("");
                             if(sent&&!copied)SendTeam("取消邀请",new Map{{"Request",request}});
                         }
                     }

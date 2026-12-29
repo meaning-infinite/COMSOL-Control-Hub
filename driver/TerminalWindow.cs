@@ -162,6 +162,7 @@ namespace ComsolCli
                 preferences.Dock=DockStyle.Fill; popupStatus.Dock=DockStyle.Bottom; popupStatus.Height=U(33);
                 popupStatus.Padding=new Padding(14,0,0,0);
                 popup.Controls.Add(preferences); popup.Controls.Add(popupStatus);
+                popup.VisibleChanged+=delegate { if(!popup.Visible) preferences.ResetFeedback(); };
                 popup.FormClosing+=delegate(object sender,FormClosingEventArgs e) {
                     if(e.CloseReason==CloseReason.UserClosing) { e.Cancel=true; popup.Hide(); }
                 };
@@ -311,6 +312,8 @@ namespace ComsolCli
                 if(index==6) { ShowFeedback(); return; }
                 Modify(delegate {
                     ui.CloseLink(); ui.deviceMenu=ui.settings=false;
+                    if(index!=8)copiedOffer="";
+                    if(!ui.busy)ui.notice="";
                     transfer=index==2;flowOpen=index==7;teamOpen=index==8;
                     if(teamOpen){teamTab=0;return;}
                     if(flowOpen){if(flows.Controls.Count==0)GuardFlow(()=>FlowHome(-1));return;}
@@ -324,6 +327,10 @@ namespace ComsolCli
                 try {
                     lock(ui.sync) {
                         ui.ExpireSample();
+                        if(copiedOffer!="" && (ui.offerRequest!=copiedOffer ||
+                            ui.offerResult!="" && DateTime.UtcNow>=ui.offerResultUntil)){
+                            copiedOffer="";ui.dirty=true;
+                        }
                         // The local CPU sampler also runs while a peer is the active target.
                         long now=Stopwatch.GetTimestamp();
                         if(ui.dirty || now-lastMeterCheck>=Stopwatch.Frequency) {
@@ -381,7 +388,9 @@ namespace ComsolCli
                         page.Enabled=!confirm && !ui.installing && !ui.restoringDevice;
                         rail.Enabled=!confirm && !ui.renaming && !ui.installing && !ui.restoringDevice;
                         status.ForeColor=confirm?Color.Firebrick:Slate;
+                        string teamResult=index==8 && copiedOffer!=""?ui.OfferResult(copiedOffer):"";
                         status.Text=confirm?ui.prompt.Replace(" Y ","").Replace(" / 其他键取消",""):
+                            teamResult!=""&&!ui.busy?teamResult:
                             ui.notice.Length>0?ui.notice.Replace("   U 撤销","").Replace("后按 F5","后刷新").Replace("按 F3","选择添加设备").Replace("再按 F4","再选择线路").Replace("按 D 下载","下载").Replace("空格选中当前行","选择模型"):ui.confirmation.Length>0?ui.confirmation.Replace("    P 查看进度","") :
                             ui.linkPct>=0?ui.linkNote+"   "+ui.linkPct+"%":ui.restoringDevice?"正在恢复计算目标…":
                             index==0?(ui.remote?"远程工作区    "+ui.Active.Name:"模型目录    "+ui.ModelsPath):"";
@@ -392,7 +401,7 @@ namespace ComsolCli
                         else if(page==devicesPage) BindDevices();
                         if(popup.Visible) {
                             preferences.Sync();
-                            if(popupStatus.Text!=ui.notice) popupStatus.Text=ui.notice;
+                            if(popupStatus.Text!=preferences.Status) popupStatus.Text=preferences.Status;
                         }
                     }
                     if(page==transfers || transfers.NeedsSync) transfers.Sync();

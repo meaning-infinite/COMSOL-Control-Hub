@@ -123,6 +123,25 @@ try {
            [math]::Abs((Field popup).Top-$bounds.Top-($bounds.Height-(Field popup).Height)/2) -gt 2){throw 'Popup center'}
         $settings=Field preferences
         $tabs=$settings.GetType().GetField('tabs',$flags).GetValue($settings)
+        # Keep the actual modeless popup open as an invitation expires on the main window.
+        . (Join-Path $repo 'driver/TeamJoin.ps1')
+        $ui.Notify('主窗口测试')
+        $form.Render()
+        if((Field status).Text -ne '主窗口测试' -or (Field popupStatus).Text){throw 'Main notice leaked into settings'}
+        $watch=$ui.GetType().GetMethod('WatchOffer',$flags)
+        $result=$ui.GetType().GetMethod('OfferResult',$flags)
+        $watch.Invoke($ui,@('new'))
+        $ui.SetOfferResult('old','过期回执')
+        if($result.Invoke($ui,@('new'))){throw 'Stale invitation feedback'}
+        $fake=[pscustomobject]@{TeamError=$false;Paired=$false}
+        $fake | Add-Member ScriptMethod Dispose {}
+        $stub=@{Devices=@{};Offer=@{Link=$fake;Until=[datetime]::UtcNow.AddSeconds(-2);Request='new';Team='a'}}
+        Step-TeamLinks $stub $ui @{Id='a'}
+        $form.Render()
+        if($result.Invoke($ui,@('new')) -ne '邀请已结束，请重新生成' -or
+           (Field status).Text -ne '主窗口测试' -or (Field popupStatus).Text){throw 'Invitation status leaked'}
+        $ui.Notify('')
+        'PASS main window, invitation request and settings feedback isolation'
         if($tabs[2].Text -ne '常规'){throw 'Missing general tab'}
         $tabs[4].PerformClick()
         $changes=$settings.Controls.Find('changeLog',$true)[0]

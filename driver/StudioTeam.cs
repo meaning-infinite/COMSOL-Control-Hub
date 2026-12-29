@@ -16,7 +16,7 @@ namespace ComsolCli {
             Map next=Data.Read(json);lastTeamJson=json;
             lock(sync){teamData=next;dirty=true;}
         }
-        volatile string teamOffer="",workerStatus="";
+        volatile string workerStatus="";
         public void SetWorkerStatus(string request,string state,string text){workerStatus=request+"|"+state+"|"+text;}
         public void SetTeamOffer(string code){teamOffer=code??"";}
         public string TakeTeam(){lock(sync){var value=teamCommand;teamCommand="";return value;}}
@@ -272,6 +272,7 @@ namespace ComsolCli {
             void ApplyTeamFilter(){
                 if(Yes(ui.teamData,"Online"))SendTeam("筛选",new Map{{"Owner",ownerFilter},{"Search",teamFind.Text.Trim()}});
             }
+            string copiedOffer="";
             bool SendTeam(string op,Map fields=null){
                 var m=fields??new Map();m["Op"]=op;m["Device"]=ui.activeId;
                 if(!m.ContainsKey("Version"))m["Version"]=teamVersion;

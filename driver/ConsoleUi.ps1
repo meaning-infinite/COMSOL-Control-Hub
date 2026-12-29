@@ -507,19 +507,19 @@ function Start-Terminal {
                         'History' { $ui.SetHistory([ComsolCli.UiJob[]]@(Get-TerminalHistory $session 3>$null)) }
                         'SavePaths' {
                             Save-TerminalDirectories $request
-                            $ui.Notify('已保存。下次启动时生效，原文件保留在原目录。')
+                            $ui.CompleteCommand($request,'已保存。下次启动时生效，原文件保留在原目录。')
                         }
                         'Toggle' {
                             Update-TerminalPreference $updates $ui $request.Mode
-                            $ui.Notify('')
+                            $ui.CompleteCommand($request,'')
                         }
                         'Check' {
                             Start-TerminalUpdate $updates $ui -Manual
-                            $ui.Notify('')
+                            $ui.CompleteCommand($request,'')
                         }
                         'Install' {
                             Start-TerminalUpdate $updates $ui -Install
-                            $ui.Notify('')
+                            $ui.CompleteCommand($request,'')
                         }
                         'Kill' {
                             $guard = Open-QueueGuard
@@ -537,7 +537,7 @@ function Start-Terminal {
                         $failed.TransferResult=$_.Exception.Message
                     }
                     if ($logging) { [ComsolCli.SoftwareLog]::Failure('tui.command_failed',$_.Exception) }
-                    $ui.Notify($_.Exception.Message)
+                    $ui.CompleteCommand($request,$_.Exception.Message)
                 }
                 $last = $null
             }
