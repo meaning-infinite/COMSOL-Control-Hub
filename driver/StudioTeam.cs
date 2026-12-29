@@ -183,7 +183,7 @@ namespace ComsolCli {
             }
             void InitBoard(){
                 InitTeamEditors();
-                teamPane.Controls.AddRange(new Control[]{connectNode,updateNodes});
+                teamPane.Controls.AddRange(new Control[]{connectNode,updateNodes,workerHelp});
                 connectNode.Click+=delegate{TeamAction(connectNode.Text);};
                 updateNodes.Click+=delegate{TeamAction("更新全部");};
                 teamHints.SetToolTip(connectNode,"生成计算端邀请，供另一台已安装调度服务的电脑接入");
@@ -191,7 +191,7 @@ namespace ComsolCli {
                 gear.Click+=delegate{EditTeam("设置");};
                 teamHeading.DoubleClick+=delegate{if(gear.Visible)EditTeam("设置");};
                 teamHints.SetToolTip(teamHeading,"");
-                onboarding.Paint+=PaintWelcome;
+                InitWelcome();
                 teamPane.Controls.Add(onboarding);
                 teamHints.SetToolTip(gear,"团队设置");
                 activity.Paint+=PaintActivity;
@@ -241,9 +241,9 @@ namespace ComsolCli {
                     teamInfo.SetBounds(0,U(85),w,U(32));
                 }
                 if(blank){
-                    onboarding.SetBounds(0,U(65),w,U(220));
-                    top=U(300);
-                    cmdTeam.SetBounds(0,U(295),w,U(41));
+                    bool roles=ui.activeId=="local"&&!Yes(TV,"Managed");
+                    onboarding.SetBounds(0,U(58),w,U(roles?265:89));
+                    LayoutWelcome();top=onboarding.Bottom+U(18);
                 }
                 addPerson.SetBounds(w-U(110),U(91),U(110),U(34));addPerson.Font=bodyFont;
                 if(canEditRows){
@@ -265,7 +265,7 @@ namespace ComsolCli {
                 emptyTeam.SetBounds(0,top+U(35),w,Math.Max(U(30),heightGrid-U(35)));
                 teamDetail.SetBounds(0,h-U(82),w,U(34));
                 if(!blank)cmdTeam.SetBounds(0,h-U(43),w,U(41));
-                else tg.SetBounds(0,U(348),w,Math.Max(U(70),h-U(354)));
+                else tg.SetBounds(0,top,w,Math.Max(U(70),h-top-U(6)));
                 ArrangeTeamBar(tabsTeam);ArrangeTeamBar(cmdTeam);
             }
             void ApplyTeamFilter(){
@@ -340,7 +340,7 @@ namespace ComsolCli {
                 string role=center?"管理中控":controller?"控制端":local?"计算端":"";
                 var oldTitle=teamHeading.Text;
                 teamHeading.Text=title+(blank?"":center||controller?"    /    "+role:"    /    "+v.Text("Host"));
-                string built=tab+"|"+progress+"|"+ui.activeId+"|"+admin+"|"+center+"|"+controller+"|"+online+"|"+v.Text("Migration")+"|"+scale+"|"+v.Text("Managed")+"|"+v.Text("CanBind");
+                string built=tab+"|"+progress+"|"+ui.activeId+"|"+admin+"|"+center+"|"+controller+"|"+online+"|"+v.Text("Migration")+"|"+scale+"|"+v.Text("Managed")+"|"+v.Text("ServiceReady")+"|"+v.Text("CanBind");
                 string navigation=progress?"全部 我的 上一页 下一页 恢复隐藏":blank?"":controller?"团队概览":
                     center?"团队概览 成员与用量 权限管理 计算与存储 操作记录":admin?"团队概览 成员与用量 权限管理 计算与存储 调度中心 操作记录":"团队概览 调度中心";
                 bindingRows=true;
@@ -374,7 +374,7 @@ namespace ComsolCli {
                         actions="加急 撤回 换组 取消 "+(local?"":"下载 ")+"隐藏"+(admin?" 批准 暂停 恢复 置顶 置底":"");break;
                     case 4:columns="时间|操作记录";break;
                     case 0:columns="计算端|状态|运行中|排队|并行占用|"+(center?"COMSOL 版本|今日完成|Hub 版本":"运行 / 上限|今日完成");break;
-                    default:columns="已配对的控制端";actions=local?(Yes(v,"Managed")?"接入":"创建 加入团队 部署计算端"):"";break;
+                    default:columns="已配对的控制端";break;
                     }
                     tg.ShowCellToolTips=!canEditRows;
                     if(canEditRows)columns+="|操作";
@@ -508,7 +508,11 @@ namespace ComsolCli {
             }
             void TeamAction(string op){
                 var r=SelectedTeam;
-                if(op=="部署计算端"){WorkerGuide();return;}
+                if(op=="接入管理中控"||op=="接入"){
+                    if(ui.activeId!="local"){status.Text="请先切换到本机工作站";return;}
+                    if(!Yes(TV,"Managed")||!Yes(TV,"ServiceReady")){WorkerGuide();return;}
+                    EditTeam("接入");return;
+                }
                 if(op=="退出团队"){
                     if(MessageBox.Show(this,"清除本机已失效的团队配置？历史文件保留。","退出团队",MessageBoxButtons.OKCancel)==DialogResult.OK)SendTeam(op);
                     return;
@@ -549,7 +553,7 @@ namespace ComsolCli {
                 try{
                     var v=TV;var row=op=="配额"&&disks.CurrentRow!=null?disks.CurrentRow.Tag as Map:SelectedTeam;var m=new Map();
                     var read=new List<Action>();
-                    using(var d=new Form{Text=op=="设置"?(Yes(v,"Center")?"团队设置":"计算端设置") : op,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterParent,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
+                    using(var d=new Form{Text=op=="设置"?(Yes(v,"Center")?"团队设置":"计算端设置") : op=="接入"?"接入管理中控":op,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterParent,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
                         var body=new TeamCanvas{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Snow};
                         var footer=new TeamCanvas{Dock=DockStyle.Bottom,Height=U(58),BackColor=Paper};
                         d.Controls.Add(body);d.Controls.Add(footer);

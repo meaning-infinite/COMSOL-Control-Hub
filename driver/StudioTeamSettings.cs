@@ -11,9 +11,11 @@ namespace ComsolCli {
             readonly TeamButton updateNodes=new TeamButton{Text="更新全部",Symbol="\uE895"};
             void LayoutTeamActions(){
                 bool show=shownTab==0&&Yes(TV,"Center")&&Yes(TV,"Admin")&&Yes(ui.teamData,"Online")&&ui.activeId=="local";
-                connectNode.Visible=updateNodes.Visible=show;
+                connectNode.Visible=updateNodes.Visible=show;workerHelp.Visible=false;
                 if(!show){
                     if(shownTab==0&&Yes(TV,"Controller")&&ui.activeId=="local"){
+                        workerHelp.Visible=true;workerHelp.Font=bodyFont;
+                        workerHelp.SetBounds(teamPane.Width-U(252),U(3),U(139),U(34));
                         connectNode.Visible=true;connectNode.Text="加入团队";connectNode.Font=bodyFont;
                         connectNode.SetBounds(teamPane.Width-U(110),U(3),U(110),U(34));
                         teamHints.SetToolTip(connectNode,"粘贴新的成员邀请，连接团队计算端");
@@ -63,19 +65,50 @@ namespace ComsolCli {
                     ShowInTaskbar=false,ClientSize=new Size(U(508),Math.Min(height,Screen.FromControl(this).WorkingArea.Height-U(70)))};
             }
             void WorkerGuide(){
-                using(var d=TeamSheet("部署计算端",U(308))){
-                    var body=new TeamCanvas{Dock=DockStyle.Fill,BackColor=Snow};d.Controls.Add(body);
-                    int y=U(16);
-                    foreach(string line in new[]{"1    根据部署指南安装团队调度服务，完成旧版本限制验证。","2    请管理员在「团队概览 → 接入计算端」生成邀请。","3    重启本机 Hub，进入「团队模式 → 接入」。","4    选择独立空目录，填入计算端名称并粘贴邀请。"})
-                        DialogNote(body,ref y,line);
-                    DialogNote(body,ref y,"需要 Windows 管理员权限。打开指南不会修改本机配置。");
-                    var open=Tool("查看部署指南",delegate{
-                        try{System.Diagnostics.Process.Start("notepad.exe","\""+System.IO.Path.Combine(ui.installation,"docs","团队模式.md")+"\"");}
-                        catch{MessageBox.Show(d,"请打开安装目录内的 docs\\团队模式.md");}
-                    },true);
-                    open.SetBounds(U(20),U(235),U(462),U(40));body.Controls.Add(open);
-                    d.ShowDialog(this);
-                }
+                if(teamDialog)return;
+                teamDialog=true;
+                try{
+                    using(var d=TeamSheet("接入管理中控",U(414))){
+                        var body=new TeamCanvas{Dock=DockStyle.Fill,BackColor=Snow,AutoScroll=true};d.Controls.Add(body);
+                        bool installed=Yes(TV,"Managed");
+                        string script=System.IO.Path.Combine(ui.installation,"driver","TeamMachine.ps1");
+                        var heading=Caption(installed?"调度服务尚未就绪":"先在这台计算端部署调度服务",Navy);
+                        heading.Font=headingFont;heading.SetBounds(U(22),U(11),U(460),U(42));
+                        var caption=Caption(installed?"检查 ComsolHubTeam 服务后，用计算账户重开 Hub。":"安装脚本位于这台电脑的 Hub 安装目录内。",Slate);
+                        caption.Font=metaFont;caption.SetBounds(U(22),U(53),U(464),U(28));
+                        var path=Caption(script,Navy);path.Font=metaFont;path.BackColor=Paper;
+                        path.AccessibleName="部署脚本完整路径";path.UseMnemonic=false;path.AutoEllipsis=true;
+                        path.SetBounds(U(29),U(91),U(406),U(45));path.TextAlign=ContentAlignment.MiddleLeft;teamHints.SetToolTip(path,script);
+                        var copy=new TeamButton{Symbol="\uE8C8",AccessibleName="复制脚本路径",Font=bodyFont,BackColor=Paper};
+                        copy.SetBounds(U(444),U(96),U(38),U(35));teamHints.SetToolTip(copy,copy.AccessibleName);
+                        body.Controls.AddRange(new Control[]{heading,caption,path,copy});
+                        body.Paint+=delegate(object x,PaintEventArgs e){
+                            int offset=body.AutoScrollPosition.Y;
+                            DrawSurface(e.Graphics,Paper,U(20),U(85)+offset,U(421),U(55),U(4),Stroke);
+                            for(int i=0;i<3;i++)DrawTeamIcon(e.Graphics,new[]{"\uE72E","\uE7F8","\uE71B"}[i],U(23),U(162+i*61)+offset,U(18),Ocean);
+                        };
+                        string[] steps={"准备专用计算账户","由 Windows 管理员部署","回到本机工作站，接入管理中控"};
+                        string[] details={"登录该账户，配置 Hub 和 COMSOL，排空队列并退出 Hub。","审核旧版限制，用 Windows PowerShell 5.1 预检并安装。","用计算账户重开 Hub，点同一入口，选空目录并粘贴计算端邀请。"};
+                        for(int i=0;i<steps.Length;i++){
+                            var label=Caption(steps[i],Navy);label.Font=bodyFont;label.SetBounds(U(54),U(156+i*61),U(425),U(26));
+                            var note=Caption(details[i],Slate);note.Font=metaFont;note.AutoSize=false;note.TextAlign=ContentAlignment.TopLeft;
+                            note.SetBounds(U(54),U(184+i*61),U(426),U(39));teamHints.SetToolTip(note,details[i]);
+                            body.Controls.AddRange(new Control[]{label,note});
+                        }
+                        copy.Click+=delegate{try{Clipboard.SetText(script);caption.Text="已复制部署脚本路径";}catch{caption.Text="剪贴板暂不可用，请打开脚本目录。";}};
+                        var open=Tool("查看部署指南",delegate{
+                            try{System.Diagnostics.Process.Start("notepad.exe","\""+System.IO.Path.Combine(ui.installation,"docs","团队模式.md")+"\"");}
+                            catch{MessageBox.Show(d,"请打开安装目录内的 docs\\团队模式.md");}
+                        },true);
+                        var folder=Tool("打开脚本目录",delegate{
+                            try{System.Diagnostics.Process.Start("explorer.exe","/select,\""+script+"\"");}
+                            catch{caption.Text="请复制路径后在资源管理器中打开所在目录。";}
+                        });
+                        folder.SetBounds(U(22),U(354),U(224),U(38));open.SetBounds(U(258),U(354),U(224),U(38));
+                        body.Controls.AddRange(new Control[]{folder,open});
+                        d.Shown+=delegate{open.Focus();};d.ShowDialog(this);
+                    }
+                }finally{teamDialog=false;}
             }
             void TeamPreferences(){
                 if(teamDialog)return;
@@ -151,14 +184,14 @@ namespace ComsolCli {
                     using(var d=TeamSheet(op,U(266))){
                         var title=Caption(member?"邀请 "+person.Text("Name"):"添加一台计算端",Navy);
                         title.Font=headingFont;title.SetBounds(U(22),U(12),U(460),U(38));
-                        var hint=Caption(member?"把邀请私发给本人。在成员电脑点「团队模式 → 加入团队」。":"在已部署团队服务的计算端点「团队模式 → 接入」，选择根目录。",Slate);
+                        var hint=Caption(member?"把邀请私发给本人。在成员电脑点「团队模式 → 加入团队」。":"计算端先选本机工作站 → 团队模式 → 接入管理中控。",Slate);
                         hint.Font=metaFont;hint.SetBounds(U(22),U(53),U(468),U(30));
                         var label=Caption("中控网卡",Navy);label.SetBounds(U(22),U(96),U(115),U(32));
                         var ips=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=Paper,AccessibleName="中控网卡"};
                         ips.Items.AddRange(TV.Rows("Adapters").Select(a=>a.Text("Address")).ToArray());
                         if(ips.Items.Count>0)ips.SelectedIndex=0;
                         ips.SetBounds(U(142),U(99),U(342),U(32));
-                        var note=Caption(ips.Items.Count==0?"未找到可用网卡，请检查网络。":"请选择对方可访问的地址。邀请仅限一次使用，3 分钟内有效。",Slate);
+                        var note=Caption(ips.Items.Count==0?"未找到可用网卡，请检查网络。":member?"请选择对方可访问的地址。邀请仅限一次使用，3 分钟内有效。":"请等计算端完成部署再生成邀请。邀请限用一次，3 分钟内有效。",Slate);
                         note.Font=metaFont;note.SetBounds(U(22),U(144),U(466),U(32));
                         var make=Tool("生成邀请",delegate{},true);
                         make.SetBounds(U(22),U(196),U(462),U(40));make.Enabled=ips.Items.Count>0;

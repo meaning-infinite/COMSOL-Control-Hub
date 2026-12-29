@@ -323,7 +323,16 @@ try {
         Write-Output 'PASS workspace right edge locked with no scrollbar gap'
         $cpuStrip=Field cpu
         $cell=$cpuStrip.GetType().GetProperty('Cell',$flags).GetValue($cpuStrip)
-        $click=[Windows.Forms.MouseEventArgs]::new('Left',1,($cell*2+12),12,0)
+        # A narrow runner may paginate the CPU strip. Click the center of the
+        # visible G1 cell, accounting for the paging arrow and scroll offset.
+        $arrow=$cpuStrip.GetType().GetProperty('Arrow',$flags).GetValue($cpuStrip)
+        if ($cpuStrip.Capacity -lt 2) {
+            [void]$cpuStrip.GetType().GetMethod('Pan',$flags).Invoke($cpuStrip,@([int]$cell))
+        }
+        $first=$cpuStrip.GetType().GetField('first',$flags).GetValue($cpuStrip)
+        $x=[int]($arrow+$cell*(2.5-$first))
+        if ($x -ge $cpuStrip.Width-$arrow){throw 'G1 not visible after paging'}
+        $click=[Windows.Forms.MouseEventArgs]::new('Left',1,$x,12,0)
         $cpuStrip.GetType().GetMethod('OnMouseClick',$flags).Invoke($cpuStrip,@($click))
         $ui.SetSample($groups)
         $form.Render()

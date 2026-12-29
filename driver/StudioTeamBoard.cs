@@ -120,28 +120,55 @@ namespace ComsolCli {
                     if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
                 }
             }
-            readonly TeamCanvas onboarding=new TeamCanvas();
+            readonly TeamCanvas onboarding=new TeamCanvas{BackColor=Snow};
+            readonly TeamButton createTeam=new TeamButton{Text="创建团队",Symbol="\uE710"};
+            readonly TeamButton joinTeam=new TeamButton{Text="加入团队",Symbol="\uE716"};
+            readonly TeamButton enrollWorker=new TeamButton{Text="接入管理中控",Symbol="\uE71B",Selected=true};
+            readonly TeamButton workerHelp=new TeamButton{Text="接入管理中控",Symbol="\uE7F8"};
+            void InitWelcome(){
+                onboarding.Paint+=PaintWelcome;
+                onboarding.Controls.AddRange(new Control[]{createTeam,joinTeam,enrollWorker});
+                createTeam.Click+=delegate{TeamAction("创建");};
+                joinTeam.Click+=delegate{TeamAction("加入团队");};
+                enrollWorker.Click+=delegate{TeamAction("接入管理中控");};
+                workerHelp.Click+=delegate{WorkerGuide();};
+                teamHints.SetToolTip(createTeam,"在这台电脑建立管理中控");
+                teamHints.SetToolTip(joinTeam,"使用成员邀请，连接团队计算端");
+                teamHints.SetToolTip(enrollWorker,"查看部署步骤或使用计算端邀请连接管理中控");
+                teamHints.SetToolTip(workerHelp,"查看本机计算端部署步骤");
+            }
+            void LayoutWelcome(){
+                bool local=ui.activeId=="local",managed=Yes(TV,"Managed");
+                int w=onboarding.Width;
+                createTeam.Visible=joinTeam.Visible=local&&!managed;
+                enrollWorker.Visible=local;
+                createTeam.Font=joinTeam.Font=enrollWorker.Font=bodyFont;
+                createTeam.SetBounds(w-U(166),U(24),U(148),U(42));
+                joinTeam.SetBounds(w-U(166),U(112),U(148),U(42));
+                enrollWorker.SetBounds(w-U(166),U(managed?24:200),U(148),U(42));
+                onboarding.Invalidate();
+            }
             void PaintWelcome(object sender,PaintEventArgs e){
                 int w=onboarding.Width,h=onboarding.Height;
                 if(w<300||h<100)return;
                 bool local=ui.activeId=="local",managed=Yes(TV,"Managed");
                 var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
                 DrawSurface(g,Snow,0,0,w,h,U(6),Stroke);
-                int x=U(28),top=U(24);
-                DrawTeamIcon(g,managed?"\uE7F8":"\uE716",x,top,U(29),Ocean);
-                WriteLine(g,!local?"尚未连接团队":managed?"接入管理中心":"在本机建立团队",headingFont,Navy,new Rectangle(x+U(46),top-U(6),w-U(90),U(40)));
-                WriteLine(g,!local?"请先切回本机，或在设备管理中选择已授权的团队计算端。":
-                    managed?"由管理中控在团队概览中点击「接入计算端」，生成本机专用的邀请。":"管理员创建团队后本机默认为管理中控。普通成员请点击「加入团队」，粘贴成员邀请。",
-                    bodyFont,Slate,new Rectangle(x,top+U(46),w-2*x,U(30)));
-                using(var p=new Pen(Stroke))g.DrawLine(p,x,U(122),w-x,U(122));
-                string[] steps=managed?new[]{"选择独立空目录","粘贴计算端邀请","接入并同步"}:
-                    local?new[]{"创建团队","接入计算端","按成员发邀请"}:new[]{"选择本机","配对计算端","等待管理员授权"};
-                for(int i=0;i<3;i++){
-                    int step=(w-2*x)/3,at=x+step*i;
-                    using(var b=new SolidBrush(Ice))g.FillEllipse(b,at,U(153),U(31),U(31));
-                    TextRenderer.DrawText(g,(i+1).ToString(),bodyFont,new Rectangle(at,U(153),U(31),U(31)),Ocean,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
-                    WriteLine(g,steps[i],bodyFont,Navy,new Rectangle(at+U(41),U(151),step-U(45),U(34)));
+                Action<int,string,string,string> row=delegate(int index,string icon,string title,string note){
+                    int y=U(index*88);
+                    if(index>0)using(var p=new Pen(Stroke))g.DrawLine(p,U(22),y,w-U(22),y);
+                    DrawTeamIcon(g,icon,U(24),y+U(32),U(24),Ocean);
+                    WriteLine(g,title,sectionFont,Navy,new Rectangle(U(68),y+U(12),w-U(242),U(32)));
+                    WriteLine(g,note,metaFont,Slate,new Rectangle(U(68),y+U(44),w-U(242),U(30)));
+                };
+                if(!local){row(0,"\uE7F8","请先切换到本机","选择左侧的本机工作站，再打开团队模式。");return;}
+                if(managed){
+                    row(0,"\uE7F8","本机作为计算端",Yes(TV,"ServiceReady")?"调度服务已运行。准备空目录和中控签发的计算端邀请。":"调度服务尚未就绪。点击右侧查看检查步骤。");
+                    return;
                 }
+                row(0,"\uE716","管理员电脑","创建团队后本机默认为管理中控，负责邀请和授权。");
+                row(1,"\uE77B","成员控制端","使用成员邀请，连接团队的计算端并提交作业。");
+                row(2,"\uE7F8","计算端","先部署本机调度服务，再用计算端邀请连接管理中控。");
             }
             readonly TeamCanvas activity=new TeamCanvas();
             readonly TeamButton gear=new TeamButton{Symbol="\uE713",AccessibleName="团队设置"};

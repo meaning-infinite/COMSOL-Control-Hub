@@ -40,7 +40,7 @@ namespace ComsolCli {
                 titleInput.Visible=renameOK.Visible=renameCancel.Visible=titleEditing;
                 gear.Visible=teamRename.Visible=editable&&!titleEditing;
                 teamHeading.Visible=!titleEditing;
-                int limit=w-(editable?U(Yes(TV,"Center")?334:91):shownTab>0?U(236):Yes(TV,"Controller")?U(116):0);
+                int limit=w-(editable?U(Yes(TV,"Center")?334:91):shownTab>0?U(236):Yes(TV,"Controller")?U(258):0);
                 int measured=TextRenderer.MeasureText(teamHeading.Text,headingFont,Size.Empty,TextFormatFlags.NoPadding).Width+U(12);
                 int end=Math.Max(1,Math.Min(measured,limit));
                 teamHeading.SetBounds(0,0,end,U(40));

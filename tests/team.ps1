@@ -184,7 +184,8 @@ try {
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.2.0',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.2.1',[ComsolCli.CpuGroups]::Topology())
+        $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
         $v.Host='计算服务器 A';$v.Storage=@(@{Name='D:\';Total=2TB;Used=1.4TB;Info='剩余 614.4 GB'},@{Name='张三';Total=1.4TB;Used=840GB;Info='输入 12 GB · 解 820 GB · 结果 8 GB'})
@@ -192,7 +193,7 @@ try {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
             })
-            @{Id="target$i";Version="v5.2.0";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+            @{Id="target$i";Version="v5.2.1";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})
@@ -208,15 +209,15 @@ try {
         $form.ClientSize=[Drawing.Size]::new([int](1280*$Dpi/96),[int](760*$Dpi/96))
         $form.Show()
         function Get-BoardControl($name){$type.GetField($name,[Reflection.BindingFlags]'Instance,NonPublic').GetValue($form)}
-        foreach ($i in 0,1,2,3,4,5,6,7,8,9,10,11){
+        foreach ($i in 0,1,2,3,4,5,6,7,8,9,10,11,12){
             if ($i -eq 5){$teamData.View=$center;$ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))}
             if ($i -eq 8){$teamData.View=$v;$ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))}
             if ($i -ge 9) {
-                $sampleView=if ($i -eq 9) {@{Name='';Pairs=@()}} else {$private}
+                $sampleView=if ($i -in 9,12) {@{Name='';Pairs=@();Managed=($i -eq 12);ServiceReady=($i -eq 12)}} else {$private}
                 if ($i -eq 10) {$sampleView.Host='超长计算设备名称 · 测试一二三四五六七八九十';$sampleView.Jobs[0].Name='超长模型文件名_'*16}
                 $ui.SetTeam((@{Title=$v.Name;View=$sampleView;Device='local';Online=($i -ne 11)}|ConvertTo-Json -Depth 9 -Compress))
             }
-            $type.GetMethod('Navigate',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($(if($i -eq 8 -or $i -ge 10){1}else{8})))
+            $type.GetMethod('Navigate',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($(if($i -in 8,10,11){1}else{8})))
             if ($i -lt 8) {
                 $tabs=Get-BoardControl 'tabsTeam'
                 $label=@('团队概览','成员与用量','计算与存储','调度中心','操作记录','团队概览','成员与用量','权限管理')[$i]
@@ -335,8 +336,11 @@ try {
                 Assert-Team (!$capture.Enabled -and !$script:ToggleError) 'settings opened and switches repainted'
                 $capture.Dispose()
             }
-            if ($i -in 5,9) {
-                $cases=if ($i -eq 5){'接入计算端','解散'}else{'创建','接入','加入团队'}
+            if ($i -in 5,9,12) {
+                if ($i -in 9,12) {
+                    Assert-Team ((Get-BoardControl 'enrollWorker').Visible -and (Get-BoardControl 'createTeam').Visible -eq ($i -eq 9)) 'worker entry before and after deployment'
+                }
+                $cases=if ($i -eq 5){'接入计算端','解散'}elseif ($i -eq 9){'创建','部署','加入团队'}else{'接入'}
                 foreach ($op in $cases) {
                     $capture=[Windows.Forms.Timer]::new();$capture.Interval=150
                     $capture.add_Tick({
@@ -351,7 +355,8 @@ try {
                         } finally {$dialog.DialogResult='Cancel'}
                     })
                     $capture.Start()
-                    $type.GetMethod('TeamAction',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($op))
+                    if ($op -in '部署','接入') {(Get-BoardControl 'enrollWorker').PerformClick()}
+                    else {$type.GetMethod('TeamAction',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($op))}
                     Assert-Team (!$capture.Enabled -and !$ui.TakeTeam()) "cancel $op without side effects"
                     $capture.Dispose()
                 }

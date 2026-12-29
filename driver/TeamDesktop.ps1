@@ -120,6 +120,10 @@ function Set-UnlimitedWorker($c,$id,[bool]$active) {
     if ($active) {$ids+=$id} else {$ids=@($ids | Where-Object {$_ -cne $id})}
     $script:TeamDb.Write($key,$raw,($ids -join ','),'')
 }
+function Test-TeamServiceReady {
+    if (!$script:TeamManaged) {return $false}
+    try {return (Get-Service -Name ComsolHubTeam -ErrorAction Stop).Status -eq 'Running'} catch {return $false}
+}
 function Step-TeamDesktop($hub,$ui) {
     try {
         $json=$ui.TakeTeam()
@@ -187,7 +191,7 @@ function Step-TeamDesktop($hub,$ui) {
                     $c=New-TeamProfile $cmd.Name $cmd.Owner
                 }
                 '接入' {
-                    if ($remote -or !$script:TeamManaged -or $c) {throw '请先按团队指南安装并验证机器级调度服务'}
+                    if ($remote -or $c -or !(Test-TeamServiceReady)) {throw '请在计算端本机确认 ComsolHubTeam 服务已运行，再接入管理中控'}
                     $label=[ComsolCli.TeamStore]::Label($cmd.Name)
                     if ($cmd.Code) {
                         $dest=Initialize-TeamRoot $cmd.Root
@@ -312,7 +316,7 @@ function Step-TeamDesktop($hub,$ui) {
         if ($ui.ActiveDeviceId -eq 'local') {
             if ($c) {
                 $v=Get-TeamSnapshot $c $actor $local.Page $local.Filter
-            }else{$v=@{Name='';Pairs=$script:TeamPairs;Managed=$script:TeamManaged}}
+            }else{$v=@{Name='';Pairs=$script:TeamPairs;Managed=$script:TeamManaged;ServiceReady=Test-TeamServiceReady}}
             if ($v.Worker) {
                 $devices+=@(@{Id='local';Name=$v.Host;Running=$v.Running;Pending=$v.Pending;Online=$true;Groups=$v.Groups
                     Team=$v.Name;Activity=$v.Activity;Today=$v.Today;Maintenance=$v.Maintenance})
