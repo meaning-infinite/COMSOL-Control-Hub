@@ -66,6 +66,63 @@ try {
         try {Resolve-JobBatch $invalid $fakeBatch[1]}catch{$failed=$true}
         Assert-Team $failed 'never silently fall back or accept client paths'
     }
+    # Simulate the entire interactive handoff without invoking UAC, SCM or a network peer.
+    & {
+        $prior=$script:QueueFile
+        $script:TeamMachine=Join-Path $StateDir 'team-test.json'
+        $state=@{Calls=0;Code=33;Accepted=0;Busy=$false;Ready=$true}
+        function Invoke-TeamDeployment {$state.Calls++;$state.Code}
+        function Test-TeamServiceReady {$script:TeamManaged -and $state.Ready}
+        function Get-Queue {if ($state.Busy) {@{status='running'}}}
+        function Read-Team {}
+        function New-TeamPeer($hub) {
+            $link=[pscustomobject]@{}
+            $link | Add-Member ScriptMethod AcceptNode {param($invite) $state.Accepted++}
+            @{Link=$link}
+        }
+        $ui=[pscustomobject]@{ActiveDeviceId='local';Phase='';Message=''}
+        $ui | Add-Member ScriptMethod SetWorkerStatus {param($request,$phase,$msg) $this.Phase=$phase;$this.Message=$msg}
+        $hub=@{}
+        $cmd=@{Device='local';Request='d'*32;Name='Compute 1';Root=(Join-Path $Root 'fixtureRoot');Code='NODE5.invalid'}
+        function Test-Rejected($reason) {
+            $why=''
+            try {Start-WorkerEnrollment $hub $ui $cmd $null} catch {$why=$_.Exception.Message}
+            Assert-Team ($why -like "*$reason*" -and !$hub.WorkerEnrollment -and !$state.Accepted) "blocked: $reason ($why)"
+        }
+        try {
+            Test-Rejected '邀请'
+            $cmd.Code='NODE5.CTUI27.'+[Convert]::ToBase64String([byte[]]::new(70))
+            $state.Busy=$true;Test-Rejected '作业';$state.Busy=$false
+            Assert-Team (!$state.Calls) 'preflight before UAC'
+            Test-Rejected '账户授权'
+            $state.Code=32;Test-Rejected '旧版限制'
+            Assert-Team (!$script:TeamManaged -and $script:QueueFile -eq $prior) 'no activation on failed installation'
+            $state.Code=0
+            $machine=@{Path=$ScriptDir;Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Checked=1}
+            [IO.File]::WriteAllText($script:TeamMachine,($machine|ConvertTo-Json -Compress))
+            $state.Ready=$false;Test-Rejected '尚未就绪'
+            $state.Ready=$true
+            Start-WorkerEnrollment $hub $ui $cmd $null
+            Assert-Team ($script:TeamManaged -and [ComsolCli.TerminalLink]::TeamManaged -and $script:QueueFile.EndsWith('team-queue.json')) 'managed queue before pairing'
+            $blocked=$false
+            try {Start-WorkerEnrollment $hub $ui $cmd $null} catch {$blocked=$true}
+            Assert-Team ($blocked -and $state.Calls -eq 3 -and $state.Accepted -eq 1) 'no duplicate pairing or elevation'
+            $config=@{Root=$cmd.Root;RootSelected=$true;CenterPair='center'}
+            Step-WorkerEnrollment $hub $ui $config
+            Assert-Team ($ui.Phase -eq 'busy' -and $script:WorkerRoot -eq $cmd.Root) 'switch root once and wait for grant'
+            $script:WorkerRoot=$null
+            $hub.WorkerEnrollment.Until=[datetime]::UtcNow.AddSeconds(-1)
+            Step-WorkerEnrollment $hub $ui $config
+            Assert-Team ($ui.Phase -eq 'pending' -and !$script:WorkerRoot) 'no false success before sync'
+            $hub.WorkerEnrollment=@{Request=$cmd.Request}
+            $config.Authority='team';$config.Expires=[datetimeoffset]::MaxValue.ToString('o')
+            Step-WorkerEnrollment $hub $ui $config
+            Assert-Team ($ui.Phase -eq 'ok' -and !$hub.WorkerEnrollment) 'grant completes enrollment'
+        } finally {
+            $script:TeamManaged=[ComsolCli.TerminalLink]::TeamManaged=$false
+            $script:QueueFile=$prior;$script:WorkerRoot=$null;$script:TeamMachine=$null
+        }
+    }
     $c=New-TeamProfile '光子学课题组' '张三'
     Assert-Team ($c.Hours -eq 0) 'unlimited unless opted in'
     Set-UnlimitedWorker $c 'offline' $true
@@ -184,7 +241,7 @@ try {
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.2.1',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.3.0',[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
@@ -193,7 +250,7 @@ try {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
             })
-            @{Id="target$i";Version="v5.2.1";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+            @{Id="target$i";Version="v5.3.0";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})
@@ -342,6 +399,7 @@ try {
                 }
                 $cases=if ($i -eq 5){'接入计算端','解散'}elseif ($i -eq 9){'创建','部署','加入团队'}else{'接入'}
                 foreach ($op in $cases) {
+                    $workerCheck=@{Ok=$op -notin '部署','接入'}
                     $capture=[Windows.Forms.Timer]::new();$capture.Interval=150
                     $capture.add_Tick({
                         $dialog=$form.OwnedForms | Where-Object Visible | Select-Object -First 1
@@ -351,13 +409,33 @@ try {
                             $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
                             $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
                             $shot.Save((Join-Path $Gallery "team-$Dpi-$op.png"),[Drawing.Imaging.ImageFormat]::Png)
+                            if (!$workerCheck.Ok) {
+                                $fields=@($dialog.Controls[0].Controls | Where-Object {$_ -is [Windows.Forms.TextBox]})
+                                $workerCheck.Ok=$fields.Count -eq 3 -and $fields[0].Text -eq [Environment]::MachineName -and $fields[2].UseSystemPasswordChar -and $dialog.AcceptButton.Text -eq '接入'
+                                if ($workerCheck.Ok) {
+                                    $dialog.AcceptButton.PerformClick()
+                                    $workerCheck.Ok=!$ui.TakeTeam()
+                                    $fields[1].Text=Join-Path $Root 'synthetic'
+                                    $fields[2].Text='NODE5.mock'
+                                    $dialog.AcceptButton.PerformClick()
+                                    $msg=$ui.TakeTeam() | ConvertFrom-Json
+                                    $workerCheck.Ok=$workerCheck.Ok -and $msg.Op -eq '接入' -and $msg.Device -eq 'local' -and $msg.Request -cmatch '^[0-9a-f]{32}$' -and !$dialog.AcceptButton.Enabled
+                                    $ui.SetWorkerStatus($msg.Request,'error','已取消 Windows 授权')
+                                    $deadline=[datetime]::UtcNow.AddSeconds(2)
+                                    while (!$dialog.AcceptButton.Enabled -and [datetime]::UtcNow -lt $deadline) {
+                                        [Windows.Forms.Application]::DoEvents()
+                                        Start-Sleep -Milliseconds 15
+                                    }
+                                    $workerCheck.Ok=$workerCheck.Ok -and $dialog.AcceptButton.Enabled -and $dialog.AcceptButton.Text -eq '重试' -and $fields[2].Text -eq 'NODE5.mock' -and $fields[1].Text -eq $msg.Root
+                                }
+                            }
                             $shot.Dispose()
                         } finally {$dialog.DialogResult='Cancel'}
                     })
                     $capture.Start()
                     if ($op -in '部署','接入') {(Get-BoardControl 'enrollWorker').PerformClick()}
                     else {$type.GetMethod('TeamAction',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($op))}
-                    Assert-Team (!$capture.Enabled -and !$ui.TakeTeam()) "cancel $op without side effects"
+                    Assert-Team ($workerCheck.Ok -and !$capture.Enabled -and !$ui.TakeTeam()) "cancel $op without side effects"
                     $capture.Dispose()
                 }
             }

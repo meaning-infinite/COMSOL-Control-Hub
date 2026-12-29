@@ -89,7 +89,15 @@ function Step-TeamLinks($hub,$ui,$c) {
         }
         if (!$d.Enroll) {continue}
         $e=$d.Enroll
-        if ($d.Link.TeamError -or $now -gt $e.Until) {$d.Enroll=$null;$ui.Notify('连接失败，请检查邀请有效期、网络和防火墙');continue}
+        if ($d.Link.TeamError -or $now -gt $e.Until) {
+            $d.Enroll=$null
+            if ($e.Request -and $hub.WorkerEnrollment.Request -eq $e.Request) {
+                $ui.SetWorkerStatus($e.Request,'error','连接失败，请检查网络或重新生成邀请')
+                $hub.WorkerEnrollment=$null
+                if (!$d.Link.Paired) {$d.Link.Dispose()}
+            }
+            $ui.Notify('连接失败，请检查邀请有效期、网络和防火墙');continue
+        }
         if (!$d.Link.Paired) {continue}
         $d.Enroll=$null;$d.TeamPending=$false
         if ($e.Root) {

@@ -122,23 +122,123 @@ function Set-UnlimitedWorker($c,$id,[bool]$active) {
 }
 function Test-TeamServiceReady {
     if (!$script:TeamManaged) {return $false}
-    try {return (Get-Service -Name ComsolHubTeam -ErrorAction Stop).Status -eq 'Running'} catch {return $false}
+    try {
+        if ((Get-Service -Name ComsolHubTeam -ErrorAction Stop).Status -ne 'Running') {return $false}
+        $handle=[IO.File]::Open((Join-Path $StateDir 'cli.lock'),'Open','Read','Read')
+        $handle.Dispose()
+        return $false
+    } catch [IO.IOException] {return (($_.Exception.GetBaseException().HResult -band 65535) -in 32,33)}
+    catch {return $false}
+}
+function Invoke-TeamDeployment {
+    $exe=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $file=Join-Path $ScriptDir 'driver\TeamMachine.ps1'
+    if (!$script:TeamManaged -and 'S-1-5-32-544' -in [Security.Principal.WindowsIdentity]::GetCurrent().Groups.Value) {
+        throw '请使用非管理员计算账户打开 Hub，安装时再授权'
+    }
+    # The helper receives no form fields, paths from peers, or secrets.
+    $argsText='-NoProfile -WindowStyle Hidden -File "'+$file+'" -Mode Connect -ClientPid '+$PID
+    try {
+        $installer=Start-Process -FilePath $exe -ArgumentList $argsText -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
+    } catch {
+        if ($_.Exception.GetBaseException().NativeErrorCode -eq 1223) {throw '已取消 Windows 授权'}
+        throw '无法启动 Windows 安装程序'
+    }
+    try {$null=$installer.Handle;$installer.WaitForExit();$installer.ExitCode} finally {$installer.Dispose()}
+}
+function Confirm-TeamDeployment([int]$exitCode) {
+    switch ($exitCode) {
+        0 {return}
+        30 {throw '当前账户或安装目录与已注册的计算端不一致'}
+        31 {throw '请先结束其他 Hub 实例并等待现有作业完成'}
+        32 {throw '旧版限制未通过，请联系本机管理员。未启用计算端。'}
+        33 {throw '计算账户授权未完成，请重试'}
+        34 {throw '调度服务未就绪，请管理员检查账户的服务登录权限'}
+        35 {throw '无法核验旧版限制，请联系本机管理员'}
+        default {throw 'Windows 未完成调度服务安装，请重试'}
+    }
+}
+function Enable-TeamWorker($ui,$request) {
+    if (Test-TeamServiceReady) {return}
+    $ui.SetWorkerStatus($request,'busy','正在配置调度服务，请完成 Windows 授权…')
+    $rc=Invoke-TeamDeployment
+    if ($null -eq $rc) {throw '未收到 Windows 安装结果'}
+    Confirm-TeamDeployment $rc
+    $installed=[IO.File]::ReadAllText($script:TeamMachine) | ConvertFrom-Json
+    if (!$installed.Checked -or $installed.Path -ne $ScriptDir -or $installed.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+        throw '计算端注册信息不匹配，未接入'
+    }
+    # Switch the existing process to managed authorization before accepting a
+    # single peer or any subsequent UI/Agent request. No personal queue fallback.
+    $script:TeamManaged=$true
+    [ComsolCli.TerminalLink]::TeamManaged=$true
+    $script:QueueFile=Join-Path $StateDir 'team-queue.json'
+    if (!(Test-TeamServiceReady)) {throw '服务尚未就绪，请稍后重试'}
+}
+function Start-WorkerEnrollment($hub,$ui,$cmd,$c) {
+    if ($cmd.Device -cne 'local' -or $ui.ActiveDeviceId -cne 'local' -or $c -or $hub.WorkerEnrollment) {throw '请在未接入团队的本机操作'}
+    if ($cmd.Request -cnotmatch '^[0-9a-f]{32}$') {throw '接入请求无效'}
+    $label=[ComsolCli.TeamStore]::Label($cmd.Name)
+    if ($cmd.Code) {
+        if ($cmd.Pair) {throw '请只选择一种接入方式'}
+        try {[ComsolCli.TerminalLink]::CheckNodeInvite($cmd.Code)} catch {throw '请粘贴有效的计算端邀请'}
+    } elseif (!$cmd.Pair -or $cmd.Pair -cnotin @($script:TeamPairs.Id)) {throw '请选择已配对的管理中控'}
+    $root=Initialize-TeamRoot $cmd.Root
+    if (!$script:TeamManaged -and @(Get-Queue | Where-Object status -In 'pending','running','disconnected').Count) {throw '请先等待本机作业完成'}
+    Enable-TeamWorker $ui $cmd.Request
+    if (!(Test-TeamServiceReady) -or (Read-Team)) {throw '本机状态已变化，请重新打开接入窗口'}
+    $ui.SetWorkerStatus($cmd.Request,'busy','正在连接管理中控…')
+    $until=[datetime]::UtcNow.AddMinutes(3)
+    if ($cmd.Code) {
+        $d=New-TeamPeer $hub
+        try {$d.Link.AcceptNode($cmd.Code)} catch {$d.Link.Dispose();throw '计算端邀请无效，请重新生成'}
+        $d.Enroll=@{Name=$label;Root=$root;Until=$until;Request=$cmd.Request}
+    } else {
+        $c=New-TeamProfile $label '本机负责人' $cmd.Pair $root
+        $c.Host=$label;Save-Team $c '已选择计算端根目录'
+    }
+    $hub.WorkerEnrollment=@{Request=$cmd.Request;Until=$until}
+}
+function Step-WorkerEnrollment($hub,$ui,$c) {
+    $pending=$hub.WorkerEnrollment
+    if (!$pending) {return}
+    if ($c.CenterPair -and $c.RootSelected) {
+        if (!$pending.RootApplied) {
+            $script:WorkerRoot=$c.Root;$pending.RootApplied=$true
+            $pending.Until=[datetime]::UtcNow.AddSeconds(12)
+        }
+        if ($c.Authority -and !$c.Dissolved -and $c.Expires -and [datetimeoffset]$c.Expires -gt [datetimeoffset]::UtcNow) {
+            $ui.SetWorkerStatus($pending.Request,'ok','已接入管理中控')
+            $hub.WorkerEnrollment=$null
+            return
+        }
+        $ui.SetWorkerStatus($pending.Request,'busy','已配对，正在同步团队授权…')
+    }
+    if ([datetime]::UtcNow -gt $pending.Until) {
+        if ($c.CenterPair) {
+            $ui.SetWorkerStatus($pending.Request,'pending','等待中控授权')
+        } else {$ui.SetWorkerStatus($pending.Request,'error','连接超时，请重新生成邀请')}
+        $hub.WorkerEnrollment=$null
+    }
 }
 function Step-TeamDesktop($hub,$ui) {
+    $cmd=$null
     try {
         $json=$ui.TakeTeam()
+        if ($json) {$cmd=$json | ConvertFrom-Json}
         $now=[datetime]::UtcNow
         if (!$json -and $now -lt $script:NextTeam -and $ui.ActiveDeviceId -eq $script:LastTeamId) {return}
-        $script:NextTeam=$now.AddSeconds(2)
+        $script:NextTeam=$now.AddMilliseconds($(if ($hub.WorkerEnrollment){350}else{2000}))
         $script:LastTeamId=$ui.ActiveDeviceId
         $c=Read-Team
         Step-TeamLinks $hub $ui $c
+        Step-WorkerEnrollment $hub $ui $c
         Step-TeamClosing $hub $ui $c
         $c=Read-Team
         $actor=Get-TeamActor $c ''
         $local=$hub.Devices['local'].State
         $device=$hub.Devices[$ui.ActiveDeviceId]
-        if (!$device) {return}
+        if (!$device) {if ($cmd) {throw '设备连接已变化，请重新选择本机'};return}
         $script:TeamPairs=@(foreach($entry in $hub.Devices.Values){
             if($entry.Id -eq 'local' -or $entry.Link.Personal -or !$entry.Link.Workspace){continue}
             $id=$entry.Link.Workspace
@@ -146,7 +246,6 @@ function Step-TeamDesktop($hub,$ui) {
             @{Id=$id;Name=$(if($binding){$binding.Name}else{$entry.Name});Member=$binding.Member;Mask=[int]$binding.Mask;Agent=[int]$binding.Agent}
         })
         if ($json) {
-            $cmd=$json | ConvertFrom-Json
             if ($cmd.Device -cne $ui.ActiveDeviceId) {throw '目标设备已变化，请重新操作'}
             $remote=$cmd.Device -ne 'local'
             if ($remote -and $cmd.Op -in '接入计算端','邀请成员','更新全部','加入团队','取消邀请','解散','设置根目录','退出团队') {throw '请切换到本机'}
@@ -190,21 +289,7 @@ function Step-TeamDesktop($hub,$ui) {
                     if ($script:TeamManaged -or $remote) {throw '请在管理员电脑上创建团队'}
                     $c=New-TeamProfile $cmd.Name $cmd.Owner
                 }
-                '接入' {
-                    if ($remote -or $c -or !(Test-TeamServiceReady)) {throw '请在计算端本机确认 ComsolHubTeam 服务已运行，再接入管理中控'}
-                    $label=[ComsolCli.TeamStore]::Label($cmd.Name)
-                    if ($cmd.Code) {
-                        $dest=Initialize-TeamRoot $cmd.Root
-                        $d=New-TeamPeer $hub
-                        $d.Link.AcceptNode($cmd.Code)
-                        $d.Enroll=@{Name=$label;Root=$dest;Until=$now.AddMinutes(3)}
-                        $ui.Notify('已发起计算端配对，等待中控认证')
-                    } else {
-                        if ($cmd.Pair -notin @($script:TeamPairs.Id)) {throw '请粘贴计算端邀请或选择已配对的管理中控'}
-                        $c=New-TeamProfile $label '本机负责人' $cmd.Pair $cmd.Root
-                        $c.Host=$label;Save-Team $c '已选择计算端根目录'
-                    }
-                }
+                '接入' {Start-WorkerEnrollment $hub $ui $cmd $c;$c=Read-Team}
                 '更换中心' {
                     if ($remote -or !$script:TeamManaged -or !$c.CenterPair -or !$c.Authority -or
                         $cmd.Version -ne $c.Revision -or $cmd.Pair -cnotin @($script:TeamPairs.Id) -or
@@ -398,6 +483,11 @@ function Step-TeamDesktop($hub,$ui) {
         }
         $ui.SetTeam(($payload | ConvertTo-Json -Compress -Depth 10))
     } catch {
+        if ($cmd.Op -eq '接入' -or $hub.WorkerEnrollment) {
+            $rid=if ($cmd.Op -eq '接入') {$cmd.Request} else {$hub.WorkerEnrollment.Request}
+            $ui.SetWorkerStatus($rid,'error',$_.Exception.GetBaseException().Message)
+            if (!$cmd -or $hub.WorkerEnrollment.Request -eq $rid) {$hub.WorkerEnrollment=$null}
+        }
         $script:NextTeam=[datetime]::UtcNow.AddSeconds(3)
         $ui.Notify('团队 · '+$_.Exception.GetBaseException().Message)
     }

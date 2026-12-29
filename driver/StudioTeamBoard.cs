@@ -57,7 +57,6 @@ namespace ComsolCli {
                     case "新增成员":case "创建":return "\uE710";
                     case "编辑成员":case "目录":case "处理器组":return "\uE70F";
                     case "绑定控制端":case "接入":case "更换中心":return "\uE71B";
-                    case "部署计算端":return "\uE7F8";
                     case "加入团队":return "\uE716";
                     case "备份":return "\uE74E";
                     case "我的":return "\uE77B";
@@ -131,11 +130,11 @@ namespace ComsolCli {
                 createTeam.Click+=delegate{TeamAction("创建");};
                 joinTeam.Click+=delegate{TeamAction("加入团队");};
                 enrollWorker.Click+=delegate{TeamAction("接入管理中控");};
-                workerHelp.Click+=delegate{WorkerGuide();};
+                workerHelp.Click+=delegate{TeamAction("接入管理中控");};
                 teamHints.SetToolTip(createTeam,"在这台电脑建立管理中控");
                 teamHints.SetToolTip(joinTeam,"使用成员邀请，连接团队计算端");
-                teamHints.SetToolTip(enrollWorker,"查看部署步骤或使用计算端邀请连接管理中控");
-                teamHints.SetToolTip(workerHelp,"查看本机计算端部署步骤");
+                teamHints.SetToolTip(enrollWorker,"使用计算端邀请接入");
+                teamHints.SetToolTip(workerHelp,"将本机接入管理中控");
             }
             void LayoutWelcome(){
                 bool local=ui.activeId=="local",managed=Yes(TV,"Managed");
@@ -150,7 +149,7 @@ namespace ComsolCli {
             }
             void PaintWelcome(object sender,PaintEventArgs e){
                 int w=onboarding.Width,h=onboarding.Height;
-                if(w<300||h<100)return;
+                if(w<300||h<U(80))return;
                 bool local=ui.activeId=="local",managed=Yes(TV,"Managed");
                 var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
                 DrawSurface(g,Snow,0,0,w,h,U(6),Stroke);
@@ -163,12 +162,12 @@ namespace ComsolCli {
                 };
                 if(!local){row(0,"\uE7F8","请先切换到本机","选择左侧的本机工作站，再打开团队模式。");return;}
                 if(managed){
-                    row(0,"\uE7F8","本机作为计算端",Yes(TV,"ServiceReady")?"调度服务已运行。准备空目录和中控签发的计算端邀请。":"调度服务尚未就绪。点击右侧查看检查步骤。");
+                    row(0,"\uE7F8","本机作为计算端","选择空目录，粘贴计算端邀请。");
                     return;
                 }
                 row(0,"\uE716","管理员电脑","创建团队后本机默认为管理中控，负责邀请和授权。");
                 row(1,"\uE77B","成员控制端","使用成员邀请，连接团队的计算端并提交作业。");
-                row(2,"\uE7F8","计算端","先部署本机调度服务，再用计算端邀请连接管理中控。");
+                row(2,"\uE7F8","计算端","使用计算端邀请，为团队提供算力。");
             }
             readonly TeamCanvas activity=new TeamCanvas();
             readonly TeamButton gear=new TeamButton{Symbol="\uE713",AccessibleName="团队设置"};

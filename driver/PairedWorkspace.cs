@@ -163,9 +163,13 @@ namespace ComsolCli {
             ticketCount=count;personal=true;pairingOnly=true;
             Start(delegate{Host(ip);});
         }
+        public static void CheckNodeInvite(string code){
+            if(code==null||!code.StartsWith("NODE5."+Signature,StringComparison.Ordinal))throw new InvalidDataException("请粘贴中控的计算端邀请");
+            Ticket(code.Substring(6));
+        }
         public void AcceptNode(string code){
-            if(!TeamManaged||paired||thread!=null||!code.StartsWith("NODE5."+Signature,StringComparison.Ordinal))throw new InvalidDataException("请粘贴中控的计算端邀请");
-            Ticket(code.Substring(6));pairingOnly=true;pendingInvite=code.Substring(6);StartPair();
+            if(!TeamManaged||paired||thread!=null)throw new InvalidDataException("计算端尚未就绪或已配对");
+            CheckNodeInvite(code);pairingOnly=true;pendingInvite=code.Substring(6);StartPair();
         }
         public void JoinTeam(string code,TerminalLink[] links){
             ticketCount=TeamSize(code);

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.2.1" src="https://img.shields.io/badge/version-v5.2.1-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.3.0" src="https://img.shields.io/badge/version-v5.3.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -22,9 +22,9 @@
 
 ## 团队模式
 
-管理员在「团队模式」创建团队后，本机成为管理中控。在每台计算端选「本机工作站 → 团队模式 → 接入管理中控」，先按指南部署调度服务，再请中控点「接入计算端」生成邀请。计算端回到同一入口，选空目录并粘贴邀请。再从「成员与用量」邀请成员，成员在「加入团队」粘贴一次邀请即可直连在线计算端。
+管理中控创建团队，点「接入计算端」生成邀请。计算端打开「本机工作站 → 团队模式 → 接入管理中控」，选空目录，粘贴邀请并接入。成员通过「加入团队」连接在线计算端。
 
-计算端接入前须验证专用账户、调度服务及旧版限制。请先阅读[团队模式部署与使用](docs/团队模式.md)。
+[团队模式与首次接入](docs/团队模式.md)。
 
 ## 本软件解决的痛点
 

@@ -16,7 +16,8 @@ namespace ComsolCli {
             Map next=Data.Read(json);lastTeamJson=json;
             lock(sync){teamData=next;dirty=true;}
         }
-        volatile string teamOffer="";
+        volatile string teamOffer="",workerStatus="";
+        public void SetWorkerStatus(string request,string state,string text){workerStatus=request+"|"+state+"|"+text;}
         public void SetTeamOffer(string code){teamOffer=code??"";}
         public string TakeTeam(){lock(sync){var value=teamCommand;teamCommand="";return value;}}
         sealed partial class Window {
@@ -186,7 +187,7 @@ namespace ComsolCli {
                 teamPane.Controls.AddRange(new Control[]{connectNode,updateNodes,workerHelp});
                 connectNode.Click+=delegate{TeamAction(connectNode.Text);};
                 updateNodes.Click+=delegate{TeamAction("更新全部");};
-                teamHints.SetToolTip(connectNode,"生成计算端邀请，供另一台已安装调度服务的电脑接入");
+                teamHints.SetToolTip(connectNode,"为新计算端生成一次性邀请");
                 teamHints.SetToolTip(updateNodes,"请在线计算端检查版本，在空闲时安装更新");
                 gear.Click+=delegate{EditTeam("设置");};
                 teamHeading.DoubleClick+=delegate{if(gear.Visible)EditTeam("设置");};
@@ -418,6 +419,7 @@ namespace ComsolCli {
                 if(tab==0&&center&&devices.Any(d=>Yes(d,"Online")&&Yes(d,"Limited")))teamInfo.Text="旧版计算端仅支持 24 小时离线授权，请更新计算端。";
                 if(Yes(v,"Closing"))teamInfo.Text="正在解散团队，等待计算端联网确认撤权…";
                 if(Yes(v,"Dissolved"))teamInfo.Text="团队已解散，请在齿轮中退出团队。";
+                else if(tab==0&&local&&Yes(v,"RootSelected")&&!Yes(v,"Bound"))teamInfo.Text="已配对，等待管理中控同步授权。";
                 else if(tab==0&&local&&Yes(v,"Worker")&&!Yes(v,"RootSelected"))teamInfo.Text="请在齿轮中设置团队根目录，完成后才能接单。";
                 string query=teamFind.Text.Trim();
                 int count=0,diskCount=0;
@@ -510,8 +512,7 @@ namespace ComsolCli {
                 var r=SelectedTeam;
                 if(op=="接入管理中控"||op=="接入"){
                     if(ui.activeId!="local"){status.Text="请先切换到本机工作站";return;}
-                    if(!Yes(TV,"Managed")||!Yes(TV,"ServiceReady")){WorkerGuide();return;}
-                    EditTeam("接入");return;
+                    ConnectWorker();return;
                 }
                 if(op=="退出团队"){
                     if(MessageBox.Show(this,"清除本机已失效的团队配置？历史文件保留。","退出团队",MessageBoxButtons.OKCancel)==DialogResult.OK)SendTeam(op);
@@ -553,7 +554,7 @@ namespace ComsolCli {
                 try{
                     var v=TV;var row=op=="配额"&&disks.CurrentRow!=null?disks.CurrentRow.Tag as Map:SelectedTeam;var m=new Map();
                     var read=new List<Action>();
-                    using(var d=new Form{Text=op=="设置"?(Yes(v,"Center")?"团队设置":"计算端设置") : op=="接入"?"接入管理中控":op,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterParent,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
+                    using(var d=new Form{Text=op=="设置"?(Yes(v,"Center")?"团队设置":"计算端设置") : op,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterParent,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
                         var body=new TeamCanvas{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Snow};
                         var footer=new TeamCanvas{Dock=DockStyle.Bottom,Height=U(58),BackColor=Paper};
                         d.Controls.Add(body);d.Controls.Add(footer);
@@ -608,12 +609,6 @@ namespace ComsolCli {
                         case "更换中心":
                             if(peers.Count==0){MessageBox.Show(this,"请先配对新的管理电脑");return;}
                             choice("Pair","新的管理中心",peers.Select(p=>p.Text("Name")+" · "+p.Text("Id").Substring(0,6)).ToArray(),peers.Select(p=>p.Text("Id")).ToArray(),"");break;
-                        case "接入":
-                            DialogNote(body,ref y,"先选择空目录，再粘贴中控生成的计算端邀请。");
-                            RootPicker(body,ref y,read,m);
-                            field("Name","计算端名称",Environment.MachineName);
-                            field("Code","计算端邀请","");
-                            if(peers.Count>0)choice("Pair","或使用已有配对",new[]{"使用上方邀请"}.Concat(peers.Select(p=>p.Text("Name"))).ToArray(),new[]{""}.Concat(peers.Select(p=>p.Text("Id"))).ToArray(),"");break;
                         case "换组":
                             m["Keys"]=SelectedKeys();choice("Group","处理器组",new[]{"自动"}.Concat(v.Rows("Groups").Select(g=>"G"+g.Text("Id"))).ToArray(),new[]{"-1"}.Concat(v.Rows("Groups").Select(g=>g.Text("Id"))).ToArray(),row.Text("Group"));break;
                         case "处理器组":
@@ -663,7 +658,7 @@ namespace ComsolCli {
                             }
                         }
                         d.ClientSize=new Size(U(520),Math.Min(Screen.FromControl(this).WorkingArea.Height-U(90),y+U(68)));
-                        var ok=Tool(op=="解散"?"解散团队":op=="设置"?"保存设置":op=="加入团队"?"加入团队":op=="接入"?"连接中控":op=="创建"?"创建团队":"确定",delegate{d.DialogResult=DialogResult.OK;},true);
+                        var ok=Tool(op=="解散"?"解散团队":op=="设置"?"保存设置":op=="加入团队"?"加入团队":op=="创建"?"创建团队":"确定",delegate{d.DialogResult=DialogResult.OK;},true);
                         if(op=="解散"){
                             ok.BackColor=ok.FlatAppearance.BorderColor=Color.Firebrick;ok.FlatAppearance.MouseOverBackColor=Color.DarkRed;
                         }

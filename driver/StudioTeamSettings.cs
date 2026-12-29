@@ -64,51 +64,89 @@ namespace ComsolCli {
                     AutoScaleMode=AutoScaleMode.None,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,
                     ShowInTaskbar=false,ClientSize=new Size(U(508),Math.Min(height,Screen.FromControl(this).WorkingArea.Height-U(70)))};
             }
-            void WorkerGuide(){
+            void ConnectWorker(){
                 if(teamDialog)return;
                 teamDialog=true;
                 try{
-                    using(var d=TeamSheet("接入管理中控",U(414))){
-                        var body=new TeamCanvas{Dock=DockStyle.Fill,BackColor=Snow,AutoScroll=true};d.Controls.Add(body);
-                        bool installed=Yes(TV,"Managed");
-                        string script=System.IO.Path.Combine(ui.installation,"driver","TeamMachine.ps1");
-                        var heading=Caption(installed?"调度服务尚未就绪":"先在这台计算端部署调度服务",Navy);
-                        heading.Font=headingFont;heading.SetBounds(U(22),U(11),U(460),U(42));
-                        var caption=Caption(installed?"检查 ComsolHubTeam 服务后，用计算账户重开 Hub。":"安装脚本位于这台电脑的 Hub 安装目录内。",Slate);
-                        caption.Font=metaFont;caption.SetBounds(U(22),U(53),U(464),U(28));
-                        var path=Caption(script,Navy);path.Font=metaFont;path.BackColor=Paper;
-                        path.AccessibleName="部署脚本完整路径";path.UseMnemonic=false;path.AutoEllipsis=true;
-                        path.SetBounds(U(29),U(91),U(406),U(45));path.TextAlign=ContentAlignment.MiddleLeft;teamHints.SetToolTip(path,script);
-                        var copy=new TeamButton{Symbol="\uE8C8",AccessibleName="复制脚本路径",Font=bodyFont,BackColor=Paper};
-                        copy.SetBounds(U(444),U(96),U(38),U(35));teamHints.SetToolTip(copy,copy.AccessibleName);
-                        body.Controls.AddRange(new Control[]{heading,caption,path,copy});
-                        body.Paint+=delegate(object x,PaintEventArgs e){
-                            int offset=body.AutoScrollPosition.Y;
-                            DrawSurface(e.Graphics,Paper,U(20),U(85)+offset,U(421),U(55),U(4),Stroke);
-                            for(int i=0;i<3;i++)DrawTeamIcon(e.Graphics,new[]{"\uE72E","\uE7F8","\uE71B"}[i],U(23),U(162+i*61)+offset,U(18),Ocean);
+                    var peers=TV.Rows("Pairs").ToArray();
+                    bool ready=Yes(TV,"ServiceReady");
+                    using(var d=TeamSheet("接入管理中控",U(peers.Length==0?281:326)))
+                    using(var timer=new Timer{Interval=150}){
+                        var body=new TeamCanvas{Dock=DockStyle.Fill,BackColor=Snow,AutoScroll=true};
+                        d.Controls.Add(body);
+                        var inputs=new List<Control>();
+                        int y=U(21);
+                        Func<string,string,TextBox> line=delegate(string label,string value){
+                            var text=Caption(label,Navy);text.SetBounds(U(21),y,U(106),U(36));
+                            var input=new TextBox{Text=value,AccessibleName=label,BorderStyle=BorderStyle.None,BackColor=Paper,ForeColor=Navy,Font=bodyFont};
+                            input.SetBounds(U(143),y+U(7),U(330),U(24));
+                            input.GotFocus+=delegate{body.Invalidate();};input.LostFocus+=delegate{body.Invalidate();};
+                            body.Paint+=delegate(object sender,PaintEventArgs e){
+                                var r=input.Bounds;r.Inflate(U(9),U(6));
+                                DrawSurface(e.Graphics,Paper,r.X,r.Y,r.Width,r.Height,U(4),input.Focused?Ocean:Stroke);
+                            };
+                            body.Controls.AddRange(new Control[]{text,input});inputs.Add(input);y+=U(49);
+                            return input;
                         };
-                        string[] steps={"准备专用计算账户","由 Windows 管理员部署","回到本机工作站，接入管理中控"};
-                        string[] details={"登录该账户，配置 Hub 和 COMSOL，排空队列并退出 Hub。","审核旧版限制，用 Windows PowerShell 5.1 预检并安装。","用计算账户重开 Hub，点同一入口，选空目录并粘贴计算端邀请。"};
-                        for(int i=0;i<steps.Length;i++){
-                            var label=Caption(steps[i],Navy);label.Font=bodyFont;label.SetBounds(U(54),U(156+i*61),U(425),U(26));
-                            var note=Caption(details[i],Slate);note.Font=metaFont;note.AutoSize=false;note.TextAlign=ContentAlignment.TopLeft;
-                            note.SetBounds(U(54),U(184+i*61),U(426),U(39));teamHints.SetToolTip(note,details[i]);
-                            body.Controls.AddRange(new Control[]{label,note});
+                        var name=line("计算端名称",Environment.MachineName);
+                        var root=line("团队根目录","");root.Width-=U(43);
+                        var folder=new TeamButton{Symbol="\uED25",AccessibleName="选择空目录",Font=bodyFont};
+                        folder.SetBounds(U(442),root.Top-U(8),U(40),U(36));body.Controls.Add(folder);inputs.Add(folder);
+                        teamHints.SetToolTip(folder,folder.AccessibleName);
+                        folder.Click+=delegate{
+                            using(var picker=new FolderBrowserDialog{Description="选择本机专用空目录",SelectedPath=root.Text}){
+                                if(picker.ShowDialog(d)==DialogResult.OK)root.Text=picker.SelectedPath;
+                            }
+                        };
+                        var code=line("计算端邀请","");code.MaxLength=256;code.UseSystemPasswordChar=true;
+                        var pair=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,AccessibleName="已有配对"};
+                        pair.Items.Add("使用邀请");foreach(var p in peers)pair.Items.Add(p.Text("Name")+" · "+p.Text("Id").Substring(0,6));
+                        pair.SelectedIndex=0;pair.Visible=peers.Length>0;body.Controls.Add(pair);inputs.Add(pair);
+                        if(peers.Length>0){
+                            var label=Caption("已有配对",Navy);label.SetBounds(U(21),y,U(106),U(32));
+                            pair.SetBounds(U(134),y,U(347),U(32));body.Controls.Add(label);y+=U(45);
+                            pair.SelectedIndexChanged+=delegate{code.Enabled=pair.SelectedIndex==0;};
                         }
-                        copy.Click+=delegate{try{Clipboard.SetText(script);caption.Text="已复制部署脚本路径";}catch{caption.Text="剪贴板暂不可用，请打开脚本目录。";}};
-                        var open=Tool("查看部署指南",delegate{
-                            try{System.Diagnostics.Process.Start("notepad.exe","\""+System.IO.Path.Combine(ui.installation,"docs","团队模式.md")+"\"");}
-                            catch{MessageBox.Show(d,"请打开安装目录内的 docs\\团队模式.md");}
-                        },true);
-                        var folder=Tool("打开脚本目录",delegate{
-                            try{System.Diagnostics.Process.Start("explorer.exe","/select,\""+script+"\"");}
-                            catch{caption.Text="请复制路径后在资源管理器中打开所在目录。";}
-                        });
-                        folder.SetBounds(U(22),U(354),U(224),U(38));open.SetBounds(U(258),U(354),U(224),U(38));
-                        body.Controls.AddRange(new Control[]{folder,open});
-                        d.Shown+=delegate{open.Focus();};d.ShowDialog(this);
+                        var note=Caption(ready?"":"首次接入需 Windows 授权。",Slate);
+                        note.Font=metaFont;note.SetBounds(U(21),y-U(3),U(460),U(37));body.Controls.Add(note);
+                        string request="";
+                        var cancel=Tool("取消",delegate{d.DialogResult=DialogResult.Cancel;});
+                        var connect=Tool("接入",delegate{},true);
+                        cancel.SetBounds(U(263),y+U(50),U(100),U(37));connect.SetBounds(U(376),y+U(50),U(106),U(37));
+                        body.Controls.AddRange(new Control[]{cancel,connect});d.AcceptButton=connect;d.CancelButton=cancel;
+                        Action<string> error=delegate(string text){
+                            note.ForeColor=Color.Firebrick;note.Text=text;teamHints.SetToolTip(note,text);
+                        };
+                        connect.Click+=delegate{
+                            if(request!="")return;
+                            if(!ValidLabel(name.Text.Trim())){error("请输入 1 至 32 个字符的名称");name.Focus();return;}
+                            if(root.Text.Trim()==""){error("请选择本机空目录");root.Focus();return;}
+                            if(pair.SelectedIndex==0&&!code.Text.Trim().StartsWith("NODE5.",StringComparison.Ordinal)){
+                                error("请粘贴管理中控生成的计算端邀请");code.Focus();return;
+                            }
+                            var id=Guid.NewGuid().ToString("N");
+                            var values=new Map{{"Request",id},{"Name",name.Text.Trim()},{"Root",root.Text.Trim()},
+                                {"Code",pair.SelectedIndex==0?code.Text.Trim():""},{"Pair",pair.SelectedIndex>0?peers[pair.SelectedIndex-1].Text("Id"):""}};
+                            if(!SendTeam("接入",values)){error("正在处理上一项操作，请稍后重试");return;}
+                            request=id;foreach(var input in inputs)input.Enabled=false;
+                            cancel.Enabled=connect.Enabled=false;connect.Text="接入中";
+                            note.ForeColor=Ocean;note.Text="正在检查本机…";timer.Start();
+                        };
+                        d.FormClosing+=delegate(object sender,FormClosingEventArgs e){if(request!=""&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
+                        timer.Tick+=delegate{
+                            var result=ui.workerStatus.Split(new[]{'|'},3);
+                            if(result.Length!=3||result[0]!=request)return;
+                            if(result[1]=="busy"){note.Text=result[2];return;}
+                            timer.Stop();request="";
+                            if(result[1]=="ok"||result[1]=="pending"){d.DialogResult=DialogResult.OK;return;}
+                            foreach(var input in inputs)input.Enabled=true;
+                            code.Enabled=pair.SelectedIndex==0;cancel.Enabled=connect.Enabled=true;connect.Text="重试";
+                            error(result[2]);
+                        };
+                        d.Shown+=delegate{code.Focus();};
+                        d.ShowDialog(this);
                     }
-                }finally{teamDialog=false;}
+                }finally{teamDialog=false;RefreshPage();}
             }
             void TeamPreferences(){
                 if(teamDialog)return;
@@ -191,7 +229,7 @@ namespace ComsolCli {
                         ips.Items.AddRange(TV.Rows("Adapters").Select(a=>a.Text("Address")).ToArray());
                         if(ips.Items.Count>0)ips.SelectedIndex=0;
                         ips.SetBounds(U(142),U(99),U(342),U(32));
-                        var note=Caption(ips.Items.Count==0?"未找到可用网卡，请检查网络。":member?"请选择对方可访问的地址。邀请仅限一次使用，3 分钟内有效。":"请等计算端完成部署再生成邀请。邀请限用一次，3 分钟内有效。",Slate);
+                        var note=Caption(ips.Items.Count==0?"未找到可用网卡，请检查网络。":member?"请选择对方可访问的地址。邀请仅限一次使用，3 分钟内有效。":"邀请限用一次，3 分钟内有效。",Slate);
                         note.Font=metaFont;note.SetBounds(U(22),U(144),U(466),U(32));
                         var make=Tool("生成邀请",delegate{},true);
                         make.SetBounds(U(22),U(196),U(462),U(40));make.Enabled=ips.Items.Count>0;

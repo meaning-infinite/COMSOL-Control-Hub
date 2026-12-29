@@ -3,16 +3,35 @@
 # Validate the effective site policy. Do not replace existing application control rules.
 [CmdletBinding()]
 param(
-    [ValidateSet('Check','Install','Remove','ExportPolicy')][string]$Mode='Check',
-    [Parameter(Mandatory)][string]$Account,
+    [ValidateSet('Check','Install','Remove','ExportPolicy','Connect')][string]$Mode='Check',
+    [string]$Account,
+    [int]$ClientPid,
     [string]$LegacyFolder,
     [PSCredential]$Credential
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
+# The interactive caller never supplies an account, command, invitation, or
+# writable path to the elevated installer. Resolve the logon SID from Windows.
+$interactive=$Mode -eq 'Connect'
+$stage=30
+trap {
+    if ($interactive) {exit $stage}
+    break
+}
+if ($interactive) {
+    $caller=Get-CimInstance Win32_Process -Filter "ProcessId=$ClientPid"
+    if (!$caller -or $caller.Name -ine 'powershell.exe' -or
+        $caller.CommandLine.IndexOf(('"'+(Join-Path $root 'cli.ps1')+'"'),[StringComparison]::OrdinalIgnoreCase) -lt 0) {throw '接入窗口不匹配'}
+    $source=Invoke-CimMethod -InputObject $caller -MethodName GetOwnerSid
+    if ($source.ReturnValue -ne 0 -or !$source.Sid) {throw '读取当前账户失败'}
+    $Account=([Security.Principal.SecurityIdentifier]$source.Sid).Translate([Security.Principal.NTAccount]).Value
+    $Credential=$null
+    $LegacyFolder=Join-Path $env:ProgramData 'ComsolHub\Legacy'
+} elseif (!$Account -or $ClientPid) {throw '请提供计算账户'}
 $sid=([Security.Principal.NTAccount]$Account).Translate([Security.Principal.SecurityIdentifier]).Value
-$profile=(Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
-$state=Join-Path $profile 'AppData\Local\comsol-export\state'
+$workerProfile=(Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
+$state=Join-Path $workerProfile 'AppData\Local\comsol-export\state'
 $base=Join-Path $env:ProgramData 'ComsolHub'
 $flag=Join-Path $base 'team.json'
 $service='ComsolHubTeam'
@@ -33,9 +52,35 @@ function Assert-QuietTeam([switch]$AllowWorker) {
             if (@($jobs | Where-Object status -In 'pending','running','disconnected').Count){throw '请先排空队列并核对未交接作业'}
         }
     }
-    $others=Get-CimInstance Win32_Process | Where-Object {$_.ProcessId -ne $PID -and ($_.Name -eq 'ComsolHub.exe' -or $_.CommandLine -match '[\\/]cli\.ps1[" ]')}
+    $others=Get-CimInstance Win32_Process | Where-Object {$_.ProcessId -ne $PID -and $_.ProcessId -ne $ClientPid -and ($_.Name -eq 'ComsolHub.exe' -or $_.CommandLine -match '[\\/]cli\.ps1[" ]')}
     if ($AllowWorker) {$others=@($others | Where-Object {$_.CommandLine -notmatch '\s-TeamWorker\s*$'})}
     if ($others) {throw '请先关闭仍在运行的中台和调度器'}
+}
+function Wait-TeamLock {
+    $ok=0
+    for($i=0;$i -lt 25;$i++){
+        Start-Sleep -Seconds 1
+        try {
+            $handle=[IO.File]::Open((Join-Path $state 'cli.lock'),'Open','Read','Read')
+            $handle.Dispose();$ok=0
+        } catch [IO.IOException] {
+            if (($_.Exception.GetBaseException().HResult -band 65535) -in 32,33){$ok++}else{$ok=0}
+        }
+        if ($ok -ge 3 -and (Get-Service $service).Status -eq 'Running'){
+            $svc=Get-CimInstance Win32_Service -Filter "Name='$service'"
+            $child=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($svc.ProcessId) AND Name='powershell.exe'"
+            if ($svc.ProcessId -and @($child | Where-Object {$_.CommandLine.EndsWith(('"'+(Join-Path $root 'cli.ps1')+'" -TeamWorker'),[StringComparison]::OrdinalIgnoreCase)}).Count -eq 1) {return}
+        }
+    }
+    throw '服务未取得旧队列独占锁'
+}
+if ($interactive -and (Test-Path -LiteralPath $flag)) {
+    $record=[IO.File]::ReadAllText($flag) | ConvertFrom-Json
+    if ($record.Sid -ne $sid -or $record.Path -ne $root -or !$record.Checked) {throw '安装身份不匹配'}
+    $stage=34
+    if ((Get-Service $service).Status -eq 'Stopped') {Start-Service $service}
+    Wait-TeamLock
+    exit 0
 }
 if ($Mode -eq 'Remove'){
     $m=[IO.File]::ReadAllText($flag) | ConvertFrom-Json
@@ -50,7 +95,9 @@ if ($Mode -eq 'Remove'){
     return
 }
 if (Test-Path -LiteralPath $flag){throw '已存在团队注册，请先检查服务'}
+$stage=31
 Assert-QuietTeam
+$stage=32
 if ($Mode -eq 'ExportPolicy'){
     if (!$LegacyFolder){throw '请提供旧版样本目录'}
     $old=@(Get-ChildItem -LiteralPath $LegacyFolder -Recurse -File -Filter cli.ps1)
@@ -69,24 +116,74 @@ if (!(Get-Command Test-AppLockerPolicy -ErrorAction SilentlyContinue) -or (Get-S
 $policy=Get-AppLockerPolicy -Effective
 [xml]$xml=Get-AppLockerPolicy -Effective -Xml
 if (!@($xml.AppLockerPolicy.RuleCollection | Where-Object {$_.Type -eq 'Script' -and $_.EnforcementMode -eq 'Enabled'}).Count) {throw '脚本规则未强制执行'}
-if (!$LegacyFolder) {throw '请提供受管旧版入口样本目录'}
-$files=@(Get-ChildItem -LiteralPath $LegacyFolder -File -Recurse -Filter cli.ps1)
-if (!$files.Count){throw '缺少旧版入口样本'}
-$test=Join-Path $env:TEMP ('TEMP_ComsolPolicy_'+[guid]::NewGuid().ToString('N')+'.ps1')
-foreach($file in $files){
-    [IO.File]::Copy($file.FullName,$test,$false)
+# Test renamed copies without executing any legacy file. Do not extract
+# archive-supplied paths. The input size is bounded even for compressed ZIPs.
+$tested=@{}
+$current=(Get-FileHash -LiteralPath (Join-Path $root 'cli.ps1')).Hash
+function Test-OldEntry([IO.Stream]$stream) {
+    $test=Join-Path $env:TEMP ('TEMP_ComsolPolicy_'+[guid]::NewGuid().ToString('N')+'.ps1')
+    $dst=[IO.File]::Open($test,'CreateNew','Write','None')
     try {
+        try {
+            $buf=New-Object byte[] 65536
+            while (($n=$stream.Read($buf,0,$buf.Length)) -gt 0) {
+                if ($dst.Length+$n -gt 4MB) {throw '入口文件过大'}
+                $dst.Write($buf,0,$n)
+            }
+        } finally {$dst.Dispose()}
+        $hash=(Get-FileHash -LiteralPath $test).Hash
+        if ($interactive -and ($current -eq $hash -or $tested.ContainsKey($hash))) {return}
+        if ($interactive -and [IO.File]::ReadAllText($test) -notmatch '\$script:CliVersion\s*=\s*[''"]v\d+\.\d+\.\d+[''"]') {return}
         $check=@($policy | Test-AppLockerPolicy -Path $test -User $Account)
-        if ($check.Count -ne 1 -or $check[0].PolicyDecision -notin 'Denied','DeniedByDefault'){throw ('未阻止改名副本 '+$file.FullName)}
+        if ($check.Count -ne 1 -or $check[0].PolicyDecision -notin 'Denied','DeniedByDefault'){throw '未阻止旧版改名副本'}
+        $tested[$hash]=$true
     } finally {[IO.File]::Delete($test)}
 }
+if ($LegacyFolder -and [IO.Directory]::Exists($LegacyFolder)) {
+    foreach($file in Get-ChildItem -LiteralPath $LegacyFolder -File -Recurse -Filter cli.ps1) {
+        $src=[IO.File]::OpenRead($file.FullName)
+        try {Test-OldEntry $src}finally{$src.Dispose()}
+    }
+}
+if ($interactive) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $backups=Join-Path $root '_backup'
+    if ([IO.Directory]::Exists($backups) -and !([IO.File]::GetAttributes($backups) -band [IO.FileAttributes]::ReparsePoint)) {
+        foreach ($folder in Get-ChildItem -LiteralPath $backups -Directory) {
+            if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) {continue}
+            $entry=Join-Path $folder.FullName 'cli.ps1'
+            if (![IO.File]::Exists($entry) -or ([IO.File]::GetAttributes($entry) -band [IO.FileAttributes]::ReparsePoint)) {continue}
+            $src=[IO.File]::OpenRead($entry)
+            try {Test-OldEntry $src}finally{$src.Dispose()}
+        }
+    }
+    $dist=Join-Path $root 'dist'
+    if ([IO.Directory]::Exists($dist)) {
+        foreach($package in Get-ChildItem -LiteralPath $dist -Filter '*.zip' -File) {
+            if ($package.Name -notmatch '^(COMSOL-Hub-|comsol-export-|COMSOL导出CLI_)') {continue}
+            $archive=[IO.Compression.ZipFile]::OpenRead($package.FullName)
+            try {
+                foreach($entry in $archive.Entries) {
+                    if ($entry.FullName -notmatch '^([^\\/]+[\\/])?cli\.ps1$') {continue}
+                    $src=$entry.Open()
+                    try {Test-OldEntry $src}finally{$src.Dispose()}
+                }
+            } finally {$archive.Dispose()}
+        }
+    }
+}
+if (!$tested.Count) {$stage=35;throw '未找到可验证的旧版入口'}
 foreach($path in @((Join-Path $root 'cli.ps1'),(Join-Path $PSScriptRoot 'Invoke-BatchSolve.ps1'))){
     if (($policy | Test-AppLockerPolicy -Path $path -User $Account).PolicyDecision -notin 'Allowed','AllowedByDefault'){throw "未允许当前版本 $path"}
 }
-if ($Mode -eq 'Check') {"通过策略预检，共 $($files.Count) 个旧版样本。尚未启用。";return}
+if ($Mode -eq 'Check') {"通过策略预检，共 $($tested.Count) 个旧版样本。尚未启用。";return}
+$stage=33
 if (!$Credential){$Credential=Get-Credential -UserName $Account -Message '输入计算专用账户凭据。该账户需有作为服务登录的权限。'}
 if (([Security.Principal.NTAccount]$Credential.UserName).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){throw '服务账户不匹配'}
 if (!(Test-Path -LiteralPath $state)){throw '请用计算专用账户运行一次 Hub'}
+$stage=31
+Assert-QuietTeam
+$stage=34
 if (Get-Service $service -ErrorAction SilentlyContinue){throw '已有同名服务，请核查'}
 if (Test-Path -LiteralPath $base) {
     if ([IO.File]::GetAttributes($base) -band [IO.FileAttributes]::ReparsePoint){throw '注册目录不能使用链接'}
@@ -99,23 +196,12 @@ $exe=Join-Path $base ('ComsolHubTeam-'+[guid]::NewGuid().ToString('N')+'.exe')
 if ($LASTEXITCODE) {throw '无法生成服务'}
 $created=$false
 try {
-    $record=@{Path=$root;Sid=$sid;Checked=$files.Count;Version=1}|ConvertTo-Json -Compress
+    $record=@{Path=$root;Sid=$sid;Checked=$tested.Count;Version=1}|ConvertTo-Json -Compress
     [IO.File]::WriteAllText($flag,$record)
     [void](New-Service -Name $service -BinaryPathName ('"'+$exe+'" "'+$root+'"') -Credential $Credential -StartupType Automatic)
     $created=$true
     Start-Service $service
-    $ok=0
-    for($i=0;$i -lt 25;$i++){
-        Start-Sleep -Seconds 1
-        try {
-            $handle=[IO.File]::Open((Join-Path $state 'cli.lock'),'Open','Read','Read')
-            $handle.Dispose();$ok=0
-        } catch [IO.IOException] {
-            if (($_.Exception.GetBaseException().HResult -band 65535) -in 32,33){$ok++}
-        }
-        if ($ok -ge 3){break}
-    }
-    if ($ok -lt 3){throw '服务未取得旧队列独占锁'}
+    Wait-TeamLock
     '团队调度服务已启动，请在计算账户中打开团队模式并接入管理中心。'
 } catch {
     if ($created) {

@@ -428,7 +428,20 @@ function Start-Terminal {
         $archivePoll = [datetime]::MinValue
         $watching = $false
         while ($true) {
-            if ($script:DesktopTicket -and $hub) { Step-TeamDesktop $hub $ui }
+            if ($script:DesktopTicket -and $hub) {
+                Step-TeamDesktop $hub $ui
+                if ($script:WorkerRoot) {
+                    $script:Root=$script:WorkerRoot;$script:WorkerRoot=$null
+                    $script:JobsDir=Join-Path $script:Root '作业'
+                    $script:RecipeDir=Join-Path $script:Root '配方'
+                    $Models=Join-Path $script:Root '模型'
+                    $hub.Models=$Models
+                    $ui.SetDirectories($script:Root,$Models,$script:JobsDir,$script:RecipeDir)
+                    $catalog=Get-TerminalCatalog $Models
+                    Set-TerminalCatalog $ui $catalog
+                    $snapshot=$last=$null
+                }
+            }
             $request = $ui.Next(150)
             if ($request) {
                 if ($request.Kind -eq 'Quit') { break }
