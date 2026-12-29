@@ -7,18 +7,16 @@ param(
     [string]$Account,
     [int]$ClientPid,
     [string]$LegacyFolder,
-    [PSCredential]$Credential
+    [PSCredential]$Credential,
+    [hashtable]$Report=@{}
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 # The interactive caller never supplies an account, command, invitation, or
 # writable path to the elevated installer. Resolve the logon SID from Windows.
 $interactive=$Mode -eq 'Connect'
-$stage=30
-trap {
-    if ($interactive) {exit $stage}
-    break
-}
+$Report.Stage=30
+$Report.Step='核对接入窗口和计算账户'
 if ($interactive) {
     $caller=Get-CimInstance Win32_Process -Filter "ProcessId=$ClientPid"
     if (!$caller -or $caller.Name -ine 'powershell.exe' -or
@@ -30,6 +28,7 @@ if ($interactive) {
     $LegacyFolder=Join-Path $env:ProgramData 'ComsolHub\Legacy'
 } elseif (!$Account -or $ClientPid) {throw '请提供计算账户'}
 $sid=([Security.Principal.NTAccount]$Account).Translate([Security.Principal.SecurityIdentifier]).Value
+$Report.Step='定位计算账户配置目录'
 $workerProfile=(Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
 $state=Join-Path $workerProfile 'AppData\Local\comsol-export\state'
 $base=Join-Path $env:ProgramData 'ComsolHub'
@@ -57,6 +56,7 @@ function Assert-QuietTeam([switch]$AllowWorker) {
     if ($others) {throw '请先关闭仍在运行的中台和调度器'}
 }
 function Wait-TeamLock {
+    $Report.Step='等待调度器取得独占锁'
     $ok=0
     for($i=0;$i -lt 25;$i++){
         Start-Sleep -Seconds 1
@@ -77,7 +77,7 @@ function Wait-TeamLock {
 if ($interactive -and (Test-Path -LiteralPath $flag)) {
     $record=[IO.File]::ReadAllText($flag) | ConvertFrom-Json
     if ($record.Sid -ne $sid -or $record.Path -ne $root -or !$record.Checked) {throw '安装身份不匹配'}
-    $stage=34
+    $Report.Stage=34;$Report.Step='恢复调度服务'
     if ((Get-Service $service).Status -eq 'Stopped') {Start-Service $service}
     Wait-TeamLock
     exit 0
@@ -95,9 +95,9 @@ if ($Mode -eq 'Remove'){
     return
 }
 if (Test-Path -LiteralPath $flag){throw '已存在团队注册，请先检查服务'}
-$stage=31
+$Report.Stage=31;$Report.Step='检查活动作业及其他 Hub 实例'
 Assert-QuietTeam
-$stage=32
+$Report.Stage=32;$Report.Step='检查 AppLocker 脚本策略'
 if ($Mode -eq 'ExportPolicy'){
     if (!$LegacyFolder){throw '请提供旧版样本目录'}
     $old=@(Get-ChildItem -LiteralPath $LegacyFolder -Recurse -File -Filter cli.ps1)
@@ -118,6 +118,7 @@ $policy=Get-AppLockerPolicy -Effective
 if (!@($xml.AppLockerPolicy.RuleCollection | Where-Object {$_.Type -eq 'Script' -and $_.EnforcementMode -eq 'Enabled'}).Count) {throw '脚本规则未强制执行'}
 # Test renamed copies without executing any legacy file. Do not extract
 # archive-supplied paths. The input size is bounded even for compressed ZIPs.
+$Report.Step='验证旧版入口拦截'
 $tested=@{}
 $current=(Get-FileHash -LiteralPath (Join-Path $root 'cli.ps1')).Hash
 function Test-OldEntry([IO.Stream]$stream) {
@@ -172,18 +173,19 @@ if ($interactive) {
         }
     }
 }
-if (!$tested.Count) {$stage=35;throw '未找到可验证的旧版入口'}
+if (!$tested.Count) {$Report.Stage=35;$Report.Step='查找可验证的旧版入口';throw '未找到可验证的旧版入口'}
+$Report.Step='验证当前版本执行权限'
 foreach($path in @((Join-Path $root 'cli.ps1'),(Join-Path $PSScriptRoot 'Invoke-BatchSolve.ps1'))){
     if (($policy | Test-AppLockerPolicy -Path $path -User $Account).PolicyDecision -notin 'Allowed','AllowedByDefault'){throw "未允许当前版本 $path"}
 }
 if ($Mode -eq 'Check') {"通过策略预检，共 $($tested.Count) 个旧版样本。尚未启用。";return}
-$stage=33
+$Report.Stage=33;$Report.Step='验证计算账户凭据'
 if (!$Credential){$Credential=Get-Credential -UserName $Account -Message '输入计算专用账户凭据。该账户需有作为服务登录的权限。'}
 if (([Security.Principal.NTAccount]$Credential.UserName).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){throw '服务账户不匹配'}
 if (!(Test-Path -LiteralPath $state)){throw '请用计算专用账户运行一次 Hub'}
-$stage=31
+$Report.Stage=31;$Report.Step='检查活动作业及其他 Hub 实例'
 Assert-QuietTeam
-$stage=34
+$Report.Stage=34;$Report.Step='配置调度服务目录'
 if (Get-Service $service -ErrorAction SilentlyContinue){throw '已有同名服务，请核查'}
 if (Test-Path -LiteralPath $base) {
     if ([IO.File]::GetAttributes($base) -band [IO.FileAttributes]::ReparsePoint){throw '注册目录不能使用链接'}
@@ -191,14 +193,18 @@ if (Test-Path -LiteralPath $base) {
 $acl=[Security.AccessControl.DirectorySecurity]::new()
 $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
 Set-Acl -LiteralPath $base -AclObject $acl
+$Report.Step='编译调度服务'
 $exe=Join-Path $base ('ComsolHubTeam-'+[guid]::NewGuid().ToString('N')+'.exe')
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /codepage:65001 /reference:System.ServiceProcess.dll "/out:$exe" "$PSScriptRoot\TeamService.cs"
-if ($LASTEXITCODE) {throw '无法生成服务'}
+if ($LASTEXITCODE) {throw ("无法生成服务，csc 退出码 "+$LASTEXITCODE)}
 $created=$false
 try {
     $record=@{Path=$root;Sid=$sid;Checked=$tested.Count;Version=1}|ConvertTo-Json -Compress
+    $Report.Step='写入计算端注册信息'
     [IO.File]::WriteAllText($flag,$record)
+    $Report.Step='注册 ComsolHubTeam 服务'
     [void](New-Service -Name $service -BinaryPathName ('"'+$exe+'" "'+$root+'"') -Credential $Credential -StartupType Automatic)
+    $Report.Step='启动 ComsolHubTeam 服务'
     $created=$true
     Start-Service $service
     Wait-TeamLock

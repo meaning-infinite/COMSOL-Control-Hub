@@ -130,50 +130,195 @@ function Test-TeamServiceReady {
     } catch [IO.IOException] {return (($_.Exception.GetBaseException().HResult -band 65535) -in 32,33)}
     catch {return $false}
 }
-function Invoke-TeamDeployment {
+# One short-lived, local diagnostic channel per UAC attempt. Its contents are
+# display-only. Installation success still requires exit code, registration and lock.
+function New-TeamDiagnosticMap([string]$name) {
+    $acl=[IO.MemoryMappedFiles.MemoryMappedFileSecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $admins=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    foreach ($sid in $user,$admins) {
+        $acl.AddAccessRule([Security.AccessControl.AccessRule[IO.MemoryMappedFiles.MemoryMappedFileRights]]::new($sid,'ReadWrite','Allow'))
+    }
+    [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew($name,16384,'ReadWrite','None',$acl,'None')
+}
+function New-TeamInstallerArguments([string]$file,[string]$channel) {
+    # Invoke the file under the effective execution policy. Catch errors before
+    # parameter binding or #requires as well as errors inside TeamMachine.
+    if ($channel -cnotmatch '^Local\\HubSetup-[0-9a-f]{32}$' -or $file -match '["\r\n]') {throw '安装参数无效'}
+    $body={
+        $ErrorActionPreference='Stop'
+        $r=@{Stage=29;Step='加载 TeamMachine.ps1'}
+        try {
+            & '__FILE__' -Mode Connect -ClientPid __PID__ -Report $r
+            if (!$?) {if ($LASTEXITCODE) {exit $LASTEXITCODE};exit 1}
+            exit 0
+        } catch {
+            $err=$_
+            $rc=$r.Stage
+            try {
+                $e=$err.Exception.GetBaseException()
+                $r.Type=$e.GetType().Name
+                $r.HResult='0x{0:X8}' -f $e.HResult
+                $r.Native=$e.NativeErrorCode
+                $r.Line=$err.InvocationInfo.ScriptLineNumber
+                $r.Id=$err.FullyQualifiedErrorId
+                $r.Reason=$e.Message
+                $r.Policy=[string](Get-ExecutionPolicy -ErrorAction SilentlyContinue)
+                $r.Language=[string]$ExecutionContext.SessionState.LanguageMode
+                foreach ($key in 'Reason','Id') {
+                    $v=[string]$r[$key]
+                    $r[$key]=$v.Substring(0,[Math]::Min(640,$v.Length))
+                }
+                $map=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('__CHANNEL__','ReadWrite')
+                try {
+                    $stream=$map.CreateViewStream(0,16384,'Write')
+                    try {
+                        $bytes=[Text.Encoding]::UTF8.GetBytes(($r | ConvertTo-Json -Compress))
+                        if ($bytes.Length -lt 16384) {$stream.Write($bytes,0,$bytes.Length)}
+                    } finally {$stream.Dispose()}
+                } finally {$map.Dispose()}
+            } catch {}
+            exit $rc
+        }
+    }
+    $escaped=[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($file)
+    $source=$body.ToString().Replace('__CHANNEL__',$channel).Replace('__PID__',[string]$PID).Replace('__FILE__',$escaped)
+    '-NoProfile -WindowStyle Hidden -Command "& {'+$source+'}"'
+}
+function Read-TeamDiagnosticMap($map,$diag) {
+    $stream=$map.CreateViewStream(0,16384,'Read')
+    try {
+        $bytes=[byte[]]::new(16384)
+        $n=$stream.Read($bytes,0,$bytes.Length)
+        $json=[Text.Encoding]::UTF8.GetString($bytes,0,$n).TrimEnd([char]0)
+        if (!$json) {return}
+        $r=$json | ConvertFrom-Json
+        foreach ($key in 'Step','Type','HResult','Native','Line','Id','Reason','Policy','Language') {$diag[$key]=[string]$r.$key}
+    } finally {$stream.Dispose()}
+}
+function Invoke-TeamDeployment($diag) {
     $exe=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $file=Join-Path $ScriptDir 'driver\TeamMachine.ps1'
+    $diag.Step='检查计算账户'
     if (!$script:TeamManaged -and 'S-1-5-32-544' -in [Security.Principal.WindowsIdentity]::GetCurrent().Groups.Value) {
         throw '请使用非管理员计算账户打开 Hub，安装时再授权'
     }
-    # The helper receives no form fields, paths from peers, or secrets.
-    $argsText='-NoProfile -WindowStyle Hidden -File "'+$file+'" -Mode Connect -ClientPid '+$PID
+    $diag.Step='启动 Windows 授权'
+    $channel='Local\HubSetup-'+[guid]::NewGuid().ToString('N')
+    $map=$null
     try {
-        $installer=Start-Process -FilePath $exe -ArgumentList $argsText -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
-    } catch {
-        if ($_.Exception.GetBaseException().NativeErrorCode -eq 1223) {throw '已取消 Windows 授权'}
-        throw '无法启动 Windows 安装程序'
-    }
-    try {$null=$installer.Handle;$installer.WaitForExit();$installer.ExitCode} finally {$installer.Dispose()}
+        try {$map=New-TeamDiagnosticMap $channel} catch {$diag.Channel='诊断通道不可用'}
+        $argsText=New-TeamInstallerArguments $file $channel
+        try {
+            $installer=Start-Process -FilePath $exe -ArgumentList $argsText -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
+        } catch {
+            $e=$_.Exception.GetBaseException()
+            $diag.Native=$e.NativeErrorCode;$diag.Reason=$e.Message;$diag.Type=$e.GetType().Name
+            $diag.HResult='0x{0:X8}' -f $e.HResult
+            if ($diag.Native -eq 1223) {throw '已取消 Windows 授权'}
+            throw '无法启动 Windows 安装程序'
+        }
+        $diag.Step='启动安装脚本'
+        try {$null=$installer.Handle;$installer.WaitForExit();$rc=$installer.ExitCode} finally {$installer.Dispose()}
+        if ($rc -and $map) {
+            try {Read-TeamDiagnosticMap $map $diag} catch {$diag.Channel='无法读取安装诊断'}
+        }
+        $rc
+    } finally {if ($map) {$map.Dispose()}}
 }
 function Confirm-TeamDeployment([int]$exitCode) {
     switch ($exitCode) {
         0 {return}
-        30 {throw '当前账户或安装目录与已注册的计算端不一致'}
+        29 {throw 'PowerShell 未能加载安装脚本'}
+        30 {throw '计算账户或安装目录检查失败'}
         31 {throw '请先结束其他 Hub 实例并等待现有作业完成'}
         32 {throw '旧版限制未通过，请联系本机管理员。未启用计算端。'}
         33 {throw '计算账户授权未完成，请重试'}
-        34 {throw '调度服务未就绪，请管理员检查账户的服务登录权限'}
+        34 {throw '调度服务未就绪，请查看下方诊断'}
         35 {throw '无法核验旧版限制，请联系本机管理员'}
-        default {throw 'Windows 未完成调度服务安装，请重试'}
+        default {throw ('安装程序异常退出，退出码 '+$exitCode)}
     }
+}
+function Protect-TeamDiagnostic([string]$text) {
+    # Never copy commands, stack traces, form contents or credential data.
+    $text=($text -split '[\r\n]')[0]
+    if ($text -match 'password|passwd|credential|token\s*[:=]|密码|口令|密钥|凭据') {return '[已隐藏敏感信息]'}
+    $text=$text -replace '(?:NODE5|HUB5|CTUI27)\.\S+','[邀请已隐藏]'
+    $text=$text -replace '(?:[A-Za-z]:\\|\\\\)[^"''，。；]*?\.(?:ps1|exe|cs|json)\b','[文件路径已隐藏]'
+    $text=$text -replace '(?:[A-Za-z]:\\|\\\\)[^"''，。；]*','[路径已隐藏]'
+    $text=$text -replace '[\w.-]+\\[\w.$-]+','[账户已隐藏]'
+    foreach ($item in $env:USERNAME,$env:COMPUTERNAME) {
+        if ($item -and $item.Length -gt 2) {$text=$text -replace ('\b'+[regex]::Escape($item)+'\b'),'[已隐藏]'}
+    }
+    $text=$text -replace '[\x00-\x1f]',' '
+    $text.Substring(0,[Math]::Min(300,$text.Length))
+}
+function Format-TeamDiagnostic($diag) {
+    $lines=@(
+        "COMSOL Hub $script:CliVersion  ·  $([DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm:ss zzz'))"
+        "Windows $([Environment]::OSVersion.Version)  ·  PowerShell $($PSVersionTable.PSVersion)"
+        "阶段  $(Protect-TeamDiagnostic $diag.Step)"
+        if ($null -ne $diag.ExitCode) {"退出码  $($diag.ExitCode)"}
+        if ($diag.Reason) {"原因  $(Protect-TeamDiagnostic $diag.Reason)"}
+        if ($diag.Line -and $diag.ExitCode -in 30,31,32,33,34,35) {"位置  TeamMachine.ps1  L$($diag.Line)"}
+        $codes=@(if ($diag.Type) {$diag.Type};if ($diag.Native) {"Win32 $($diag.Native)"};if ($diag.HResult) {"HRESULT $($diag.HResult)"})
+        if ($codes.Count) {Protect-TeamDiagnostic ($codes -join '  ·  ')}
+        if ($diag.Id -and $diag.Id -ne $diag.Reason) {"错误 ID  $(Protect-TeamDiagnostic $diag.Id)"}
+        if ($diag.Policy -or $diag.Language) {"安装进程  $($diag.Policy)  $($diag.Language)"}
+        if ($diag.ExitCode -and !$diag.Type) {
+            '安装进程未返回详细错误'
+            # The desktop may run under a different identity or process policy.
+            # Never present its effective policy as that of the elevated process.
+            try {
+                $machine=Get-ExecutionPolicy -Scope MachinePolicy -ErrorAction Stop
+                $local=Get-ExecutionPolicy -Scope LocalMachine -ErrorAction Stop
+                "PowerShell  MachinePolicy=$machine  LocalMachine=$local"
+            } catch {}
+            foreach ($svc in 'AppIDSvc','ComsolHubTeam') {
+                try {"$svc  $((Get-Service -Name $svc -ErrorAction Stop).Status)"}
+                catch {"$svc  未找到或无法读取"}
+            }
+        }
+        if ($diag.Channel) {$diag.Channel}
+    )
+    $lines -join [Environment]::NewLine
 }
 function Enable-TeamWorker($ui,$request) {
     if (Test-TeamServiceReady) {return}
     $ui.SetWorkerStatus($request,'busy','正在配置调度服务，请完成 Windows 授权…')
-    $rc=Invoke-TeamDeployment
-    if ($null -eq $rc) {throw '未收到 Windows 安装结果'}
-    Confirm-TeamDeployment $rc
-    $installed=[IO.File]::ReadAllText($script:TeamMachine) | ConvertFrom-Json
-    if (!$installed.Checked -or $installed.Path -ne $ScriptDir -or $installed.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
-        throw '计算端注册信息不匹配，未接入'
+    $diag=@{Step='配置调度服务'}
+    try {
+        $rc=Invoke-TeamDeployment $diag
+        $diag.ExitCode=$rc
+        if ($null -eq $rc) {throw '未收到 Windows 安装结果'}
+        Confirm-TeamDeployment $rc
+        $diag.Step='核对注册信息'
+        $installed=[IO.File]::ReadAllText($script:TeamMachine) | ConvertFrom-Json
+        if (!$installed.Checked -or $installed.Path -ne $ScriptDir -or $installed.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+            throw '计算端注册信息不匹配，未接入'
+        }
+        # Switch the existing process to managed authorization before accepting a
+        # single peer or any subsequent UI/Agent request. No personal queue fallback.
+        $script:TeamManaged=$true
+        [ComsolCli.TerminalLink]::TeamManaged=$true
+        $script:QueueFile=Join-Path $StateDir 'team-queue.json'
+        $diag.Step='检查服务与独占锁'
+        if (!(Test-TeamServiceReady)) {throw '服务尚未就绪，请稍后重试'}
+    } catch {
+        $e=$_.Exception.GetBaseException()
+        $summary=$e.Message
+        if ($diag.Step -eq '核对注册信息') {$summary='无法核对计算端注册信息'}
+        if ($diag.Native -eq 1069) {$summary='服务登录失败，请检查计算账户和服务登录权限'}
+        if (!$diag.Reason -and !$diag.ExitCode) {$diag.Reason=$e.Message}
+        if (!$diag.Type -and !$diag.ExitCode) {
+            $diag.Type=$e.GetType().Name
+            $diag.HResult='0x{0:X8}' -f $e.HResult
+        }
+        $failure=[Exception]::new($summary)
+        $failure.Data['InstallDiagnostic']=Format-TeamDiagnostic $diag
+        throw $failure
     }
-    # Switch the existing process to managed authorization before accepting a
-    # single peer or any subsequent UI/Agent request. No personal queue fallback.
-    $script:TeamManaged=$true
-    [ComsolCli.TerminalLink]::TeamManaged=$true
-    $script:QueueFile=Join-Path $StateDir 'team-queue.json'
-    if (!(Test-TeamServiceReady)) {throw '服务尚未就绪，请稍后重试'}
 }
 function Start-WorkerEnrollment($hub,$ui,$cmd,$c) {
     if ($cmd.Device -cne 'local' -or $ui.ActiveDeviceId -cne 'local' -or $c -or $hub.WorkerEnrollment) {throw '请在未接入团队的本机操作'}
@@ -485,7 +630,10 @@ function Step-TeamDesktop($hub,$ui) {
     } catch {
         if ($cmd.Op -eq '接入' -or $hub.WorkerEnrollment) {
             $rid=if ($cmd.Op -eq '接入') {$cmd.Request} else {$hub.WorkerEnrollment.Request}
-            $ui.SetWorkerStatus($rid,'error',$_.Exception.GetBaseException().Message)
+            $failure=$_.Exception.GetBaseException()
+            $summary=$failure.Message
+            if ($failure.Data['InstallDiagnostic']) {$summary+=[string][char]30+$failure.Data['InstallDiagnostic']}
+            $ui.SetWorkerStatus($rid,'error',$summary)
             if (!$cmd -or $hub.WorkerEnrollment.Request -eq $rid) {$hub.WorkerEnrollment=$null}
         }
         $script:NextTeam=[datetime]::UtcNow.AddSeconds(3)

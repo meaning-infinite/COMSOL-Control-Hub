@@ -110,12 +110,40 @@ namespace ComsolCli {
                         var note=Caption(ready?"":"首次接入需 Windows 授权。",Slate);
                         note.Font=metaFont;note.SetBounds(U(21),y-U(3),U(460),U(37));body.Controls.Add(note);
                         string request="";
+                        int baseHeight=d.ClientSize.Height;
+                        var detail=new TextBox{AccessibleName="安装诊断",ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,
+                            Font=metaFont,Visible=false,BackColor=Paper,ForeColor=Navy,BorderStyle=BorderStyle.FixedSingle};
+                        var copy=new TeamButton{Text="复制诊断",AccessibleName="复制诊断",Symbol="\uE8C8",Font=bodyFont,Visible=false};
+                        teamHints.SetToolTip(copy,"复制本次安装诊断");
+                        copy.Click+=delegate{
+                            try{Clipboard.SetText(detail.Text);copy.Text="已复制";}
+                            catch{detail.Focus();detail.SelectAll();copy.Text="请按 Ctrl+C";}
+                        };
                         var cancel=Tool("取消",delegate{d.DialogResult=DialogResult.Cancel;});
                         var connect=Tool("接入",delegate{},true);
-                        cancel.SetBounds(U(263),y+U(50),U(100),U(37));connect.SetBounds(U(376),y+U(50),U(106),U(37));
-                        body.Controls.AddRange(new Control[]{cancel,connect});d.AcceptButton=connect;d.CancelButton=cancel;
+                        body.Controls.AddRange(new Control[]{detail,copy,cancel,connect});d.AcceptButton=connect;d.CancelButton=cancel;
+                        Action<string> diagnostic=delegate(string log){
+                            body.SuspendLayout();
+                            body.AutoScrollPosition=Point.Empty;
+                            bool show=log.Length!=0;
+                            var area=Screen.FromControl(d).WorkingArea;
+                            int extra=show?U(157):0;
+                            int height=Math.Min(baseHeight+extra,area.Height-U(70));
+                            d.ClientSize=new Size(d.ClientSize.Width,height);
+                            if(d.Visible&&d.Bottom>area.Bottom)d.Top=Math.Max(area.Top,area.Bottom-d.Height-U(8));
+                            int row=y+U(50)+extra;
+                            detail.SetBounds(U(21),y+U(38),U(461),U(147));
+                            copy.SetBounds(U(15),row,U(155),U(37));
+                            cancel.SetBounds(U(263),row,U(100),U(37));connect.SetBounds(U(376),row,U(106),U(37));
+                            detail.Text=log;copy.Text="复制诊断";copy.Visible=detail.Visible=show;
+                            body.ResumeLayout(true);
+                        };
+                        diagnostic("");
                         Action<string> error=delegate(string text){
-                            note.ForeColor=Color.Firebrick;note.Text=text;teamHints.SetToolTip(note,text);
+                            int split=text.IndexOf((char)30);
+                            diagnostic(split<0?"":text.Substring(split+1));
+                            note.ForeColor=Color.Firebrick;note.Text=split<0?text:text.Substring(0,split);teamHints.SetToolTip(note,note.Text);
+                            if(detail.Visible)body.ScrollControlIntoView(copy);
                         };
                         connect.Click+=delegate{
                             if(request!="")return;
@@ -130,6 +158,7 @@ namespace ComsolCli {
                             if(!SendTeam("接入",values)){error("正在处理上一项操作，请稍后重试");return;}
                             request=id;foreach(var input in inputs)input.Enabled=false;
                             cancel.Enabled=connect.Enabled=false;connect.Text="接入中";
+                            diagnostic("");teamHints.SetToolTip(note,"");
                             note.ForeColor=Ocean;note.Text="正在检查本机…";timer.Start();
                         };
                         d.FormClosing+=delegate(object sender,FormClosingEventArgs e){if(request!=""&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};

@@ -3,6 +3,7 @@ param([string]$Gallery,[int]$Dpi=96)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 $ScriptDir=$repo
+$script:CliVersion='v5.3.1'
 $Root=Join-Path ([IO.Path]::GetTempPath()) ('TEMP_hub_team_'+[guid]::NewGuid().ToString('N'))
 $StateDir=Join-Path $Root 'state'
 $QueueFile=Join-Path $StateDir 'queue.json'
@@ -66,6 +67,37 @@ try {
         try {Resolve-JobBatch $invalid $fakeBatch[1]}catch{$failed=$true}
         Assert-Team $failed 'never silently fall back or accept client paths'
     }
+    # Exercise the actual 5.1 launch arguments and diagnostic channel in a
+    # non-elevated process. The child can only open a synthetic test script.
+    if (!$Gallery) {
+        $fixture=Join-Path $Root "TEMP_Sam's setup.ps1"
+        foreach ($expected in 29,34,1,0) {
+            if ($expected -ne 29) {
+                $body='param($Mode,$ClientPid,$Report)'+[Environment]::NewLine
+                if ($expected -eq 34) {$body+='$Report.Stage=34;$Report.Step="注册服务";throw [ComponentModel.Win32Exception]::new(1069)'}
+                if ($expected -eq 1) {$body+='exit 1'}
+                [IO.File]::WriteAllText($fixture,$body,[Text.Encoding]::UTF8)
+            }
+            $name='Local\HubSetup-'+[guid]::NewGuid().ToString('N')
+            $map=New-TeamDiagnosticMap $name
+            $diag=@{}
+            try {
+                $arguments=New-TeamInstallerArguments $fixture $name
+                $child=Start-Process -FilePath (Join-Path $PSHOME powershell.exe) -ArgumentList ('-NonInteractive -ExecutionPolicy Bypass '+$arguments) -NoNewWindow -Wait -PassThru
+                try {$diag.ExitCode=$child.ExitCode} finally {$child.Dispose()}
+                Read-TeamDiagnosticMap $map $diag
+            } finally {$map.Dispose()}
+            Assert-Team ($diag.ExitCode -eq $expected) "installer status $expected / $($diag.ExitCode)"
+            $details=Format-TeamDiagnostic $diag
+            if ($expected -eq 29) {Assert-Team ($diag.Step -like '*TeamMachine*' -and $diag.Type -and $details -notlike "*$Root*") "startup failure $details"}
+            if ($expected -eq 34) {Assert-Team ($details -match '注册服务' -and $details -match 'Win32 1069' -and $details -match 'L2') "service failure $details"}
+            if ($expected -eq 1) {Assert-Team ($details -match '退出码  1' -and $details -match 'ComsolHubTeam' -and !$diag.Type) 'unexpected installer exit'}
+        }
+        $msg=Protect-TeamDiagnostic 'File D:\A private folder\install.ps1 cannot be loaded because running scripts is disabled.'
+        Assert-Team ($msg -notmatch 'private' -and $msg -match 'scripts is disabled') 'preserve policy failures after the path'
+        $redacted=Format-TeamDiagnostic @{Reason='NODE5.CTUI27.fake D:\Users\private';Id='password=private';Step='测试'}
+        Assert-Team ($redacted -notmatch 'fake|private|NODE5') 'redact invite, path and credentials'
+    }
     # Simulate the entire interactive handoff without invoking UAC, SCM or a network peer.
     & {
         $prior=$script:QueueFile
@@ -86,7 +118,13 @@ try {
         $cmd=@{Device='local';Request='d'*32;Name='Compute 1';Root=(Join-Path $Root 'fixtureRoot');Code='NODE5.invalid'}
         function Test-Rejected($reason) {
             $why=''
-            try {Start-WorkerEnrollment $hub $ui $cmd $null} catch {$why=$_.Exception.Message}
+            try {Start-WorkerEnrollment $hub $ui $cmd $null} catch {
+                $why=$_.Exception.Message
+                if ($state.Calls) {
+                    $detail=$_.Exception.GetBaseException().Data['InstallDiagnostic']
+                    Assert-Team ($detail -like "*退出码  $($state.Code)*") 'installation details survive exception propagation'
+                }
+            }
             Assert-Team ($why -like "*$reason*" -and !$hub.WorkerEnrollment -and !$state.Accepted) "blocked: $reason ($why)"
         }
         try {
@@ -241,7 +279,7 @@ try {
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.3.0',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.3.1',[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
@@ -250,7 +288,7 @@ try {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
             })
-            @{Id="target$i";Version="v5.3.0";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+            @{Id="target$i";Version="v5.3.1";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})
@@ -410,7 +448,7 @@ try {
                             $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
                             $shot.Save((Join-Path $Gallery "team-$Dpi-$op.png"),[Drawing.Imaging.ImageFormat]::Png)
                             if (!$workerCheck.Ok) {
-                                $fields=@($dialog.Controls[0].Controls | Where-Object {$_ -is [Windows.Forms.TextBox]})
+                                $fields=@($dialog.Controls[0].Controls | Where-Object {$_ -is [Windows.Forms.TextBox] -and !$_.ReadOnly})
                                 $workerCheck.Ok=$fields.Count -eq 3 -and $fields[0].Text -eq [Environment]::MachineName -and $fields[2].UseSystemPasswordChar -and $dialog.AcceptButton.Text -eq '接入'
                                 if ($workerCheck.Ok) {
                                     $dialog.AcceptButton.PerformClick()
@@ -420,11 +458,21 @@ try {
                                     $dialog.AcceptButton.PerformClick()
                                     $msg=$ui.TakeTeam() | ConvertFrom-Json
                                     $workerCheck.Ok=$workerCheck.Ok -and $msg.Op -eq '接入' -and $msg.Device -eq 'local' -and $msg.Request -cmatch '^[0-9a-f]{32}$' -and !$dialog.AcceptButton.Enabled
-                                    $ui.SetWorkerStatus($msg.Request,'error','已取消 Windows 授权')
+                                    $log=Format-TeamDiagnostic @{Step='启动 ComsolHubTeam 服务';ExitCode=34;Reason='由于登录失败而无法启动服务。';Line=205;Native=1069;Type='Win32Exception';HResult='0x80004005'}
+                                    $ui.SetWorkerStatus($msg.Request,'error',('调度服务启动失败'+[string][char]30+$log))
                                     $deadline=[datetime]::UtcNow.AddSeconds(2)
                                     while (!$dialog.AcceptButton.Enabled -and [datetime]::UtcNow -lt $deadline) {
                                         [Windows.Forms.Application]::DoEvents()
                                         Start-Sleep -Milliseconds 15
+                                    }
+                                    $details=$dialog.Controls[0].Controls | Where-Object AccessibleName -EQ '安装诊断'
+                                    $copy=$dialog.Controls[0].Controls | Where-Object AccessibleName -EQ '复制诊断'
+                                    $workerCheck.Ok=$workerCheck.Ok -and $details.Visible -and $details.ReadOnly -and $details.Text -eq $log -and $copy.Visible -and $details.Bottom -lt $copy.Top
+                                    if ($op -eq '部署') {
+                                        $failedShot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
+                                        $dialog.DrawToBitmap($failedShot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
+                                        $failedShot.Save((Join-Path $Gallery "team-$Dpi-诊断.png"),[Drawing.Imaging.ImageFormat]::Png)
+                                        $failedShot.Dispose()
                                     }
                                     $workerCheck.Ok=$workerCheck.Ok -and $dialog.AcceptButton.Enabled -and $dialog.AcceptButton.Text -eq '重试' -and $fields[2].Text -eq 'NODE5.mock' -and $fields[1].Text -eq $msg.Root
                                 }
