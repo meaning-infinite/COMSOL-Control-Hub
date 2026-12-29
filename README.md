@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.8.2" src="https://img.shields.io/badge/version-v4.8.2-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v4.9.0" src="https://img.shields.io/badge/version-v4.9.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -34,7 +34,7 @@
 
 - **想让 Agent 跑流程，又不放心把公共电脑交给它？**
 
-  把 Agent 留在自己的电脑上，按设备和操作分别授权。现在可以基于中台编写调度脚本，后续计划内置自动化工作流。
+  在「工作流」选择持续研究或联合验证。由本机 Codex 或 DSH 准备模型、分析结果，Hub 按授权提交并取回。支持逐轮确认和限额内自动运行。
 
 ### 尚有极大优化空间，欢迎提 [issues](https://github.com/meaning-infinite/COMSOL-Hub/issues)、[PR](https://github.com/meaning-infinite/COMSOL-Hub/pulls)！
 
@@ -65,7 +65,13 @@
 
 点击侧栏下方的设备切换提交目标。拖动设备管理中的列表行即可调整顺序。两端更新至 v4.7.0 后，在「文件传输」一侧选择文件或文件夹，另一侧打开接收目录，点击中间的「传输」。也可以右键整理文件，或在两侧之间复制粘贴。
 
-## 可参考的 Agent 自动化工作流
+## 第一次使用工作流
+
+打开「工作流 → 模板」，填写研究目标，选择课题资料、已配置的助手和计算端。首次建议逐轮确认。也可以拖入自己的 `.workflow.json` 文件，在本机重新绑定资料和设备。
+
+[使用与模板编写指南](docs/工作流.md) · [交接协议](docs/API.md#研究工作流) · [模板格式](docs/workflow.schema.json)
+
+### 研究流程示例
 
 ![Agent 分析结果并决定结束或迭代参数，本地调度器预检建模、选机提交，远程中台调度求解后回传结果，校验归档并写入数据库](assets/agent-workflow.png)
 

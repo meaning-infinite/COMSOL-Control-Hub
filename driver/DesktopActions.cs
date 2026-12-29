@@ -434,6 +434,7 @@ namespace ComsolCli
                     ShowSettings();
                     return true;
                 }
+                if(page==flows)return base.ProcessCmdKey(ref msg,data);
                 if(pairing.Visible) {
                     if(key==Keys.Escape) { SendPair("pairCancel"); return true; }
                     return base.ProcessCmdKey(ref msg,data);

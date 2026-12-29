@@ -350,6 +350,7 @@ function Start-Terminal {
                 Install-HubLayout $ScriptDir $Models $JobsDir
             } catch { Write-Verbose $_.Exception.Message }
             $ui.TransferFolder=$session.Folder
+            $ui.WorkflowBatch=$comsolBatch
             $opened=$ui.StartWindow()
             if (!$opened) { throw '桌面窗口启动失败' }
         }

@@ -240,7 +240,12 @@ function Invoke-AgentCommand($call,$agent,$devices,$session,$ui,$controllers) {
     if ($tool -in 'get_jobs','download_results') {
         $rows=@(if ($remote){$frame.Jobs | Where-Object {!$_.MonitorOnly}}else{Get-WorkspaceRows $local})
         if ($tool -eq 'get_jobs') {
-            if (!$remote) { $agent.WatchLocal=$true }
+            if (!$remote) {
+                $agent.WatchLocal=$true
+                if ($script:DesktopTicket) {
+                    foreach ($key in $local.Map.Keys) { [ComsolCli.Workflows.Hub]::Routes['local|'+$key]=$local.Map[$key].jobDir }
+                }
+            }
             return @{device=$scope;jobs=@(foreach($j in $rows){
                 $summary=Get-WorkspaceDetail $j.Recipe $j.ArchiveStatus $j.ArchiveMessage $j.SolveOnly
                 $item=@{id=$j.Dir;name=$j.Name;status=$j.Status;stage=$j.Stage;percent=$j.Pct
@@ -261,6 +266,7 @@ function Invoke-AgentCommand($call,$agent,$devices,$session,$ui,$controllers) {
             $path=if ($job.resultDir) {$job.resultDir}else{$job.jobDir}
             if (![ComsolCli.TerminalLink]::Inside($JobsDir,$path)) {throw 'outside'}
             $state.AgentFiles[$p.job]=$path
+            if ($script:DesktopTicket) { [ComsolCli.Workflows.Hub]::Folders['local|'+$p.job]=$path }
             return @{job=$p.job;collected=$true}
         }
     }
@@ -351,6 +357,7 @@ function Step-Agent($agent,$devices,$session,$ui,$controllers) {
             if (!('ComsolCli.AgentPipe' -as [type])) {Add-Type -Path (Join-Path $PSScriptRoot 'AgentPipe.cs')}
             $agent.Pipe=[ComsolCli.AgentPipe]::new($PSScriptRoot)
         }
+        if ($script:DesktopTicket -and !$local) { [ComsolCli.Workflows.Hub]::Routes[$link.Workspace]=$d.Id }
         if ($local) { Send-LocalJobSignal $agent $link }
         else { Send-AgentJobSignal $state $link $state.Frame }
     }
@@ -387,6 +394,7 @@ function Step-Agent($agent,$devices,$session,$ui,$controllers) {
             elseif (!$q.Accepted) {$result=@{error=$q.Result}}
             elseif ($q.Action -eq 3) {
                 $owner.State.AgentFiles[$q.Job]=$q.LocalFolder
+                if ($script:DesktopTicket) { [ComsolCli.Workflows.Hub]::Folders[$pending.Workspace+'|'+$q.Job]=$q.LocalFolder }
                 $result=@{job=$q.Job;collected=$true}
             } else {$result=@{job=$q.Job;submitted=$true}}
         }

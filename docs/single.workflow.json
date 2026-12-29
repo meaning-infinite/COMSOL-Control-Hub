@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "name": "持续研究",
+  "goal": "结合已有结果寻找满足课题目标的结构，优先验证最能影响判断的方案。",
+  "mode": "single",
+  "steps": [
+    {
+      "type": "plan",
+      "prompt": "先检查已有证据，说明本轮计算会改变什么判断。",
+      "pause": false
+    },
+    {
+      "type": "prepare",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "submit",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "wait",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "collect",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "review",
+      "prompt": "结合历史结果判读。若继续研究，请准备下一份就绪作业并说明理由。",
+      "pause": false
+    }
+  ]
+}

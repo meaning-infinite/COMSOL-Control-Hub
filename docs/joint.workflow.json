@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "name": "联合验证",
+  "goal": "比较实验组与对照组，核实差异能否重复，只有缺少证据时才追加计算。",
+  "mode": "joint",
+  "steps": [
+    {
+      "type": "plan",
+      "prompt": "核对各组的可比性，准备一组必要的关联作业。",
+      "pause": false
+    },
+    {
+      "type": "prepare",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "submit",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "wait",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "collect",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "check",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "archive",
+      "prompt": "",
+      "pause": false
+    },
+    {
+      "type": "review",
+      "prompt": "结果齐备后再综合判读，说明各组差异和下一步依据。",
+      "pause": false
+    }
+  ]
+}

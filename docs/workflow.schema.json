@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "COMSOL Hub 工作流 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "name",
+    "goal",
+    "mode",
+    "steps"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "goal": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "mode": {
+      "enum": [
+        "single",
+        "joint"
+      ]
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 32,
+      "description": "核心步骤 plan → prepare → submit → wait → collect → review 各一次，review 在最后，check/archive 只能在 collect 和 review 之间。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "prompt",
+          "pause"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "plan",
+              "prepare",
+              "submit",
+              "wait",
+              "collect",
+              "review",
+              "confirm",
+              "analyze",
+              "check",
+              "archive",
+              "notify"
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "pause": {
+            "type": "boolean"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "type": {
+                "const": "plan"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "type": {
+                "const": "prepare"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "type": {
+                "const": "submit"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "type": {
+                "const": "wait"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "type": {
+                "const": "collect"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "type": {
+                "const": "review"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
+    }
+  }
+}

@@ -94,7 +94,7 @@ namespace ComsolCli {
                 if(quitting || e.Cancel || e.CloseReason!=CloseReason.UserClosing)return;
                 e.Cancel=true;
                 if(choosingClose)return;
-                var mode=ui.ReadCloseMode();
+                var mode=engines.Exists(x=>x.Active)?CloseMode.Tray:ui.ReadCloseMode();
                 if(mode==CloseMode.Ask) {
                     choosingClose=true;
                     try {mode=AskCloseMode();}
