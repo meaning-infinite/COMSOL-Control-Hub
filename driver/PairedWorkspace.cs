@@ -359,7 +359,7 @@ namespace ComsolCli {
         WorkspaceRequest request, incoming, finished;
         const int UpdateWire=4,VersionWire=5;
         string localVersion="",peerVersion="",announcedVersion="",updateStatus="";
-        bool peerUpdates,peerTeam,peerSolvers;
+        bool peerRecipes,peerUpdates,peerTeam,peerSolvers;
         static bool SolverRelease(string value){
             return value!=null && System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[1-9][0-9]?\.[0-9]{1,2}\z");
         }
@@ -383,7 +383,7 @@ namespace ComsolCli {
         // Legacy peers never receive new opcodes. A nested key or a version string
         // inside a job label does not constitute a capability announcement.
         void ReadCapabilities(string frame){
-            peerScope="";peerSolvers=peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;peerUpdates=false;peerVersion="";
+            peerScope="";peerRecipes=peerSolvers=peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;peerUpdates=false;peerVersion="";
             if(!frame.Contains("\"HubVersion\"")&&!frame.Contains("\"DiskMask\""))return;
             try{
                 var data=new JavaScriptSerializer().DeserializeObject(frame) as Dictionary<string,object>;
@@ -394,6 +394,7 @@ namespace ComsolCli {
                 if(data!=null&&data.TryGetValue("HubVersion",out version)&&ValidVersion(version as string)){
                     peerVersion=(string)version;
                     peerSolvers=data.TryGetValue("ComsolVersions",out cap)&&cap is object[];
+                    peerRecipes=data.TryGetValue("RecipeSync",out cap)&&Object.Equals(cap,1);
                     peerTeam=data.TryGetValue("TeamVersion",out cap)&&Object.Equals(cap,1);
                     if(peerTeam&&data.TryGetValue("Team",out cap)){
                         var team=cap as Dictionary<string,object>;
@@ -425,14 +426,14 @@ namespace ComsolCli {
         public bool Queue(WorkspaceRequest q){
             lock(gate){
                 if(updateReserved||!online||!personal||stage!="ready"||request!=null||finished!=null||source!="")return false;
-                if(q==null||q.Action<1||q.Action>10||q.Action==10&&(!peerTeam||q.Agent||q.FolderTransfer||q.Edit!=null||q.RemotePath==null||q.RemotePath.Length>100000)||q.Action==6&&(!q.Agent||!peerUpdates||!Allows(6,true)))return false;
+                if(q==null||q.Action<1||q.Action>11||q.Action==11&&(!peerRecipes||q.Agent||q.FolderTransfer||q.Edit!=null||q.RemotePath==null||q.RemotePath.Length>400000)||q.Action==10&&(!peerTeam||q.Agent||q.FolderTransfer||q.Edit!=null||q.RemotePath==null||q.RemotePath.Length>100000)||q.Action==6&&(!q.Agent||!peerUpdates||!Allows(6,true)))return false;
                 if(!String.IsNullOrEmpty(q.ComsolVersion)&&(!peerSolvers||q.Action>2||!SolverRelease(q.ComsolVersion)))return false;
                 if(q.Action>=7&&q.Action<=9&&(q.Agent||(peerDisk&(1<<(q.Action-7)))==0||q.RemotePath==null||q.RemotePath.Length>1024))return false;
                 if(q.MoveAfter&&(!q.FolderTransfer||peerEdit<1||q.Action==9&&!CanEdit(peerDisk,peerEdit,"move")))return false;
                 if(q.Edit!=null&&(q.Action!=8||q.Agent||q.FolderTransfer||String.IsNullOrEmpty(q.LocalFile)||q.LocalFile.Length>1024||!CanEdit(peerDisk,peerEdit,q.Edit)))return false;
                 if(q.FolderTransfer && (!peerFolders || (q.Action!=8 && q.Action!=9)))return false;
                 request=q;
-                string title=q.Action==10?"同步团队":q.FolderTransfer?(q.Action==8?"发送文件夹":"接收文件夹"):q.Action==7?"浏览目录":q.Action==8?"发送文件":q.Action==9?"接收文件":q.Action==6?"请求更新计算端":q.Action==3?"取回结果":q.Action==4?"发送文件":q.Action==5?"接收文件":"提交作业";
+                string title=q.Action==11?"同步配方":q.Action==10?"同步团队":q.FolderTransfer?(q.Action==8?"发送文件夹":"接收文件夹"):q.Action==7?"浏览目录":q.Action==8?"发送文件":q.Action==9?"接收文件":q.Action==6?"请求更新计算端":q.Action==3?"取回结果":q.Action==4?"发送文件":q.Action==5?"接收文件":"提交作业";
                 Display("busy",title,"目标 · 远程计算端","断开连接");
                 return true;
             }
@@ -440,7 +441,7 @@ namespace ComsolCli {
         void ResetExchange(){
             lock(gate){
                 incoming=null;lastSent=received=answer=source=destination="";
-                peerScope="";peerSolvers=peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;serving=peerUpdates=false;peerVersion=announcedVersion="";
+                peerScope="";peerRecipes=peerSolvers=peerTeam=false;peerDisk=0;peerFolders=false;peerEdit=0;serving=peerUpdates=false;peerVersion=announcedVersion="";
                 if(request!=null&&request.Relay!=null)request.Relay.Abort();
                 if(request!=null){request.Accepted=false;request.Result=request.Relay!=null?"跨端复制中断，请核对目标后重试":request.FolderTransfer?"文件夹传输中断，请检查路径、权限和磁盘空间。":"连接中断，请核对远程进度。";finished=request;request=null;}
             }
@@ -717,7 +718,7 @@ namespace ComsolCli {
                 LogRequest(q,clock.Elapsed.TotalMilliseconds);
                 Complete(q);
             } else try{
-                int wire=q==null?(announcement==""?0:VersionWire):q.Action==10?32:peerTeam&&q.Action<=2?32+q.Action:q.Action>=7?q.Action+9:q.Action==6?UpdateWire:q.Action==4?6:q.Action==5?7:q.Action;
+                int wire=q==null?(announcement==""?0:VersionWire):q.Action==11?35:q.Action==10?32:peerTeam&&q.Action<=2?32+q.Action:q.Action>=7?q.Action+9:q.Action==6?UpdateWire:q.Action==4?6:q.Action==5?7:q.Action;
                 // 0x40 adds a version field to a negotiated submit, preserving agent/team bits.
                 bool versioned=q!=null&&!String.IsNullOrEmpty(q.ComsolVersion);
                 if(versioned&&!peerSolvers)throw new InvalidDataException("计算端不支持选择 COMSOL 版本");
@@ -1336,10 +1337,10 @@ namespace ComsolCli {
             }
             bool teamSubmit=wire==33||wire==34;
             if(wire>=32&&wire<=34&&!ManagedPeer)throw new InvalidDataException();
-            if(wire==32){
-                var control=new WorkspaceRequest{Action=10,RemotePath=GetText(r,400000)};
+            if(wire==32||wire==35){
+                var control=new WorkspaceRequest{Action=wire==35?11:10,RemotePath=GetText(r,wire==35?1600000:400000)};
                 lock(gate){
-                    if(agent||updateReserved||!Allows(10,false))control.Completed=true;
+                    if(agent||updateReserved||!Allows(control.Action,false))control.Completed=true;
                     else {serving=true;incoming=control;}
                 }
                 DateTime end=DateTime.UtcNow.AddSeconds(30);

@@ -126,6 +126,7 @@ namespace ComsolCli {
         public int RemoteMask {get{return ManagedPeer?peerMask&teamMask:peerMask;}}
         public bool Allows(int operation,bool agent) {
             lock(gate){
+                if(operation==11)return !agent&&(RemoteMask&(Inspect|Submit))==(Inspect|Submit);
                 if(operation==10)return ManagedPeer&&!agent&&(RemoteMask&Inspect)!=0;
                 if(ManagedPeer&&(operation==4||operation==5))return false;
                 if(operation>=7&&operation<=9)return !agent&&(DiskMask&(1<<(operation-7)))!=0;

@@ -301,6 +301,10 @@ try {
         $navUi.Key('F6',0,$false,$false)
         Verify-Device ($navUi.Next(0).Groups[1] -eq 5) 'F6 opens permissions directly'
     } finally {$navUi.Dispose()}
+    $StateDir=Join-Path $base 'state'
+    $RecipeDir=Join-Path $base 'recipes'
+    $personal=[IO.Directory]::CreateDirectory((Join-Path $RecipeDir '个人同步'))
+    Copy-Item -LiteralPath (Join-Path $repo 'recipes/99_求解器历史记录导出.psd1') -Destination (Join-Path $personal.FullName '仅本人.psd1')
     $remoteBase=[IO.Directory]::CreateDirectory((Join-Path $base 'compute')).FullName
     $worker=New-WorkspaceLink $modelsHome (Join-Path $remoteBase 'device.pair') $false
     $client=New-WorkspaceLink $Models (Join-Path $base 'controller.pair') $false
@@ -335,6 +339,9 @@ try {
     # The fixture never puts a download receipt into the controller on the agent's behalf.
     Pump-Remote {$peerState.Frame -and $client.PeerVersion -eq $script:CliVersion}
     Verify-Device ($peerState.Frame.Jobs.Count -eq 1 -and $peerState.Frame.Jobs[0].MonitorOnly -and $serverState.Map.Count -eq 0) 'only this window is mirrored, no download handle'
+    Pump-Remote {$peerState.Frame.AssetRevisions.Personal -and $peerState.Frame.Recipes -like '【个人】仅本人*'}
+    Verify-Device ((Get-WorkspaceRecipes $serverState | Where-Object Digest).Data.Use[0].Module -eq 'solverlog') 'recipe sync over paired wire'
+    $RecipeDir=$null
     $mirror=[ComsolCli.Terminal]::new($script:CliVersion,$groups)
     try {
         $mirror.SetDevice($true,$true,$true,'2 ms')

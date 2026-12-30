@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+. (Join-Path $PSScriptRoot 'RecipeAssets.ps1')
 # Only the TUI controller touches the local queue. Network requests contain IDs, never command lines.
 function Initialize-WorkspaceTypes {
     if (!('ComsolCli.TerminalLink' -as [type])) {
@@ -180,7 +181,7 @@ function Publish-Workspace($link,$state,$ui) {
     if ($script:TeamManaged -and !$state.Actor) {return}
     $models=@(Get-WorkspaceFolders (Join-Path $state.Root 'models') | Where-Object { $link.ModelAllowed($_.Id) } |
         Sort-Object Id -Descending | Select-Object -First 512 -Property Id,Name,@{Name='Info';Expression={Get-WorkspaceFileInfo ([IO.Path]::Combine($_.Dir,$_.Name))}})
-    $entries=@(Get-Recipes -NamesOnly)
+    $entries=@(Get-WorkspaceRecipes $state)
     $recipes=@($entries | ForEach-Object { [string]$_.Name })
     $rows=@(if (!$script:TeamManaged) {Get-WorkspaceRows $state $link $ui})
     # Topology-only groups have Idle=0 too. Distinguish missing samples from a fully busy host.
@@ -190,7 +191,10 @@ function Publish-Workspace($link,$state,$ui) {
     $groups=@(foreach ($g in $cpu) { @{Id=[int]$g.Id; Count=$g.Count; Idle=$g.Idle} })
     $view=@{Protocol=28; FileTransfer=2; FolderTransfer=1; DiskEdit=[int]$link.DiskEdit; DiskMask=[int]$link.DiskMask; CpuAgeMs=$ageMs; AllowUpload=$link.Allows(2,$false); AgentMask=$link.AgentMask; RemoteMask=$link.RemoteMask; Groups=$groups; Models=$models; Recipes=$recipes; Jobs=$rows; Tick=[datetime]::UtcNow.Ticks}
     # Only size and UTC ticks leave the device. Keep the names array for older clients.
-    $view.RecipeInfo=@(foreach ($entry in $entries) { Get-WorkspaceFileInfo $entry.Path })
+    $view.RecipeInfo=@(foreach ($entry in $entries) { if ($entry.Digest) {"$($entry.Bytes):0"} else {Get-WorkspaceFileInfo $entry.Path} })
+    if ($link.Allows(11,$false) -and (Get-RecipeMirrorPath $state Personal)) {
+        $view.RecipeSync=1;$view.AssetRevisions=$state.AssetRevisions
+    }
     $view.TotalSubmitted=$state.TotalSubmitted
     if ($script:TeamManaged -and $state.Actor) {
         $view.TeamVersion=1
@@ -281,7 +285,7 @@ function Invoke-WorkspaceRequest($q,$state,$ui,$controllers,$localModel=$null) {
     $source=@(Get-ModelFiles $entry[0].Dir | Where-Object { $_.FullName -eq [IO.Path]::Combine($entry[0].Dir,$entry[0].Name) })
     if ($source.Count -ne 1) {throw 'model changed'}
     }
-    $known=@(Get-Recipes -NamesOnly)
+    $known=@(Get-WorkspaceRecipes $state)
     $recipes=@(foreach ($name in $q.Recipes) {
         $found=@($known | Where-Object { $_.Name -ceq $name })
         if ($found.Count -ne 1) {throw 'recipe'}
@@ -376,7 +380,10 @@ function Step-WorkspaceServer($link,$state,$session,$ui,$controllers,$name='',$u
                 $pairModel=if ($job.pairModel) { $job.pairModel } else { $job.model }
                 if (!$job -or !$link.VisibleJob($pairModel,$path)) {throw 'scope'}
             }
-            if ($q.Action -eq 10) {
+            if ($q.Action -eq 11) {
+                Save-RecipeMirror $state $q.RemotePath
+                $q.Result='已同步配方'
+            } elseif ($q.Action -eq 10) {
                 $cmd=ConvertFrom-Json -InputObject $q.RemotePath
                 Invoke-TeamAction $state.Team $state.Actor $cmd $state
                 $q.Result='已同步'
@@ -612,6 +619,8 @@ function Step-WorkspaceClient($link,$state,$ui,$catalog,[bool]$active=$true) {
             $ui.SetPeerFolders($done.BrowseToken,$done.DiskRows,$done.Result)
         } elseif ($done.RelayTarget) {
             # The source queue owns the single visible receipt.
+        } elseif ($done.Action -eq 11) {
+            if (!$done.Accepted) {$ui.Notify('配方同步失败，请检查授权及配方内容')}
         } elseif ($done.Action -eq 10) {
             if (!$done.Accepted){ $ui.Notify('团队操作未生效，请检查权限及最新队列') }
             elseif ($done.RemotePath) {
@@ -668,7 +677,9 @@ function Step-WorkspaceClient($link,$state,$ui,$catalog,[bool]$active=$true) {
             $state.Message=$null; $state.Submission=$null
         }
         if ($visible) { Show-Workspace $state $catalog $ui }
-        if ($data.Restricted -or $data.HubInstalling -or !$state.Awaiting.Count) {return}
+        if ($data.Restricted -or $data.HubInstalling) {return}
+        Sync-RecipeAssets $link $state $data $ui
+        if (!$state.Awaiting.Count) {return}
         foreach($job in $data.Jobs){
             if($job.MonitorOnly -or !$state.Awaiting.ContainsKey($job.Dir)){continue}
             if($job.Status -in 'failed','killed'){$state.Awaiting.Remove($job.Dir);continue}

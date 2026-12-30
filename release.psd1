@@ -14,7 +14,7 @@
         'driver/Workflow.cs','driver/WorkflowAgents.cs','driver/WorkflowHub.cs','driver/WorkflowEngine.cs','driver/StudioWorkflow.cs',
         'assets/studio-workflow-editor-v4.9.png','assets/studio-workflow-monitor-v4.9.png',
         'driver/WorkflowParameters.java','driver/WorkflowParameters.class','docs/工作流.md','docs/workflow.schema.json','docs/single.workflow.json','docs/joint.workflow.json',
-        'driver/TerminalLink.cs','driver/PairedWorkspace.cs','driver/Workspace.ps1','driver/DeviceHub.ps1','driver/SoftwareLog.cs',
+        'driver/TerminalLink.cs','driver/PairedWorkspace.cs','driver/Workspace.ps1','driver/RecipeAssets.ps1','driver/DeviceHub.ps1','driver/SoftwareLog.cs',
         'driver/LinkAccess.cs','driver/LinkRoutes.cs','driver/AgentControl.ps1','driver/AgentMcp.ps1','driver/AgentPipe.cs',
         'driver/PerformanceLog.cs','driver/ExportDriver$Job.class','driver/ExportDriver$SolUse.class','driver/ExportDriver$CsvStream.class',
         'driver/ExportDriver$SliceSink.class','driver/ExportDriver$JobFailure.class','driver/ModelArchive.ps1','driver/RecoverRemote.ps1',

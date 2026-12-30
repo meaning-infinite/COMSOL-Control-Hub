@@ -6,6 +6,12 @@
 . (Join-Path $PSScriptRoot 'DeviceHub.ps1')
 # Console input and rendering run independently. Only this thread touches the queue.
 function Get-RecipeDirectoryStamp {
+    foreach ($source in Get-RecipeSources) {
+        $source.Folder
+        foreach ($file in ([IO.DirectoryInfo]::new($source.Folder)).GetFiles('*.psd1')) {
+            $file.Name;$file.LastWriteTimeUtc.Ticks;$file.Length
+        }
+    }
     foreach ($dir in $RecipeDir,$BuiltinRecipeDir) {
         if ($dir) { [IO.Directory]::GetLastWriteTimeUtc($dir).Ticks }
     }
@@ -262,7 +268,10 @@ function Submit-Terminal($TuiRequest, $catalog, $terminalSession, $ui) {
     $chosenModels = @(foreach ($i in $TuiRequest.Models) { $source[$i] })
     $chosenRecipes = @(foreach ($i in $TuiRequest.Recipes) {
         $item = $catalog.Recipes[$i]
-        [pscustomobject]@{ Name=$item.Name; Data=(Read-RecipeData $item.Path) }
+        if ($item.Digest) {
+            if ($item.Path -and (Get-RecipeDigest ([IO.File]::ReadAllBytes($item.Path))) -cne $item.Digest) {throw '配方已变化，请重新选择'}
+            $item
+        } else {[pscustomobject]@{ Name=$item.Name; Data=(Read-RecipeData $item.Path) }}
     })
     $sample = $TuiRequest.Sample
     if ($TuiRequest.Policy -eq 'batch-manual') {

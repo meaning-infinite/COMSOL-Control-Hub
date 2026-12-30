@@ -647,7 +647,8 @@ function Step-TeamDesktop($hub,$ui) {
         $pool=@(foreach ($node in $devices) {
             if ($node.Online -and $node.Id -ne 'local' -and !$node.Maintenance) {$hub.Devices[$node.Id].State.Frame.ComsolVersions}
         })
-        $payload=@{Solvers=($releases -join '|');DefaultSolver=$default;Pool=(($pool | Sort-Object -Unique) -join '|');View=$v;Devices=$devices;LocalMembers=@($c.Members);Title=$c.Name;Device=$ui.ActiveDeviceId;Online=($ui.ActiveDeviceId -eq 'local' -or $device.Link.Online)}
+        $publisher=if ($c -and !$c.CenterPair -and !$c.Dissolved -and !$c.Closing -and $actor.Role -eq '管理员') {$c.Id} else {''}
+        $payload=@{RecipePublisher=$publisher;RecipeWorker=[bool]$script:TeamManaged;Solvers=($releases -join '|');DefaultSolver=$default;Pool=(($pool | Sort-Object -Unique) -join '|');View=$v;Devices=$devices;LocalMembers=@($c.Members);Title=$c.Name;Device=$ui.ActiveDeviceId;Online=($ui.ActiveDeviceId -eq 'local' -or $device.Link.Online)}
         if ($ui.PSObject.Methods['SetTeamOffer']) {
             $code=[string]$hub.Offer.Link.TeamCode
             $ui.SetTeamOffer($(if($code){$hub.Offer.Request+'|'+$code}else{''}))

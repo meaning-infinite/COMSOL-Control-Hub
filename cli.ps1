@@ -177,7 +177,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v5.6.3'
+$script:CliVersion = 'v5.7.0'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -1006,7 +1006,7 @@ function Read-RecipeData([string]$path) {
     catch { throw ('配方无法解析: ' + [IO.Path]::GetFileName($path) + '（请检查语法和 UTF-8 BOM 编码）') }
 }
 
-function Get-Recipes([switch]$NamesOnly) {
+function Get-Recipes([switch]$NamesOnly,[switch]$RemoteCatalog) {
     $out = @()
     $layout = Join-Path $ScriptDir 'release.psd1'
     $retired = if ([IO.File]::Exists($layout)) { (Import-PowerShellDataFile -LiteralPath $layout).RetiredRecipes }
@@ -1040,6 +1040,17 @@ function Get-Recipes([switch]$NamesOnly) {
             Name = $name
             Path = $path
             Data = $data
+        }
+    }
+    if (!$RemoteCatalog -and $RecipeDir -and [IO.Directory]::Exists($RecipeDir) -and (Test-Path Function:Get-RecipeSources)) {
+        foreach ($source in Get-RecipeSources) {
+            try {
+                $bundle=Get-RecipeBundle $source
+                foreach ($entry in $bundle.Entries) {
+                    $out+=[pscustomobject]@{Name=$entry.Name;Path=(Join-Path $source.Folder ($entry.Leaf+'.psd1'))
+                        Digest=$entry.Digest;Data=$entry.Data}
+                }
+            } catch {Write-Warning $_.Exception.Message}
         }
     }
     if ($out.Count -eq 0) { throw "配方目录里没有 .psd1: $RecipeDir" }
@@ -2748,6 +2759,7 @@ function Start-JobDriver($dir) {
 if ($Help) { Show-Help; exit 0 }
 . (Join-Path $ScriptDir 'driver\CpuPlacement.ps1')
 . (Join-Path $ScriptDir 'driver\Team.ps1')
+. (Join-Path $ScriptDir 'driver\RecipeAssets.ps1')
 . (Join-Path $ScriptDir 'driver\TeamControl.ps1')
 . (Join-Path $ScriptDir 'driver\TeamDesktop.ps1')
 $script:TeamMachine=Join-Path $env:ProgramData 'ComsolHub\team.json'

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.6.3" src="https://img.shields.io/badge/version-v5.6.3-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.7.0" src="https://img.shields.io/badge/version-v5.7.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -19,6 +19,8 @@
 </p>
 
 **离线升级**　v5.0.2 及更早版本请下载 `comsol-export-` 开头的兼容包，其他版本下载 `COMSOL-Hub-` 开头的标准包。任选对应的一份放到 `update-offline.bat` 同级的 `dist/`，双击该脚本。
+
+在工作区点「配方 ▾」，把 .psd1 放进「个人同步」。管理中控可在同一菜单维护团队共享配方。[同步范围与管理](recipes/README.md#配方管理)
 
 ## 团队模式
 

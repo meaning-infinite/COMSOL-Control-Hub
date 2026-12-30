@@ -245,7 +245,54 @@ namespace ComsolCli
             readonly Label projects=Caption("计算概览",Navy), cpuTitle=Caption("CPU 分配",Navy);
             readonly Label summary=Caption("",Slate);
             readonly CpuStrip cpu=new CpuStrip();
-            Button previous,next,submit,again,archive,solver;
+            Button previous,next,submit,again,archive,solver,recipeMenu;
+            void ManageRecipes(){
+                var menu=new StudioMenu{Font=bodyFont,BackColor=Snow,ForeColor=Navy,ShowImageMargin=false};
+                string root=ui.RecipesPath;
+                Action<string,string> folder=(title,path)=>{
+                    var item=new ToolStripMenuItem(title){Padding=new Padding(U(6))};
+                    item.Click+=delegate {
+                        try{
+                            System.IO.Directory.CreateDirectory(path);
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});
+                        }catch(Exception ex){Modify(delegate{ui.notice=ex.GetBaseException().Message;});}
+                    };
+                    menu.Items.Add(item);
+                };
+                folder("打开本机配方目录",root);
+                Action<string,string> library=(title,path)=>{
+                    menu.Items.Add(new ToolStripSeparator());
+                    folder("打开"+title+"目录",path);
+                    var list=ui.workspace.recipes;
+                    var selected=list.Selected();
+                    if(ui.remote||list.Files==null||selected.Length==0)return;
+                    var files=selected.Select(i=>list.Files[i]).ToArray();
+                    if(files.Any(f=>String.IsNullOrEmpty(f.Path)||String.Equals(System.IO.Path.GetDirectoryName(f.Path),path,StringComparison.OrdinalIgnoreCase)))return;
+                    var copy=new ToolStripMenuItem("将选中的 "+files.Length+" 份复制到"+title){Padding=new Padding(U(6))};
+                    copy.Click+=delegate {
+                        int count=0;
+                        try{
+                            if(CatalogFile.Changed(files))throw new InvalidOperationException("配方已变化，请重新选择");
+                            System.IO.Directory.CreateDirectory(path);
+                            foreach(var f in files){
+                                string dest=System.IO.Path.Combine(path,System.IO.Path.GetFileName(f.Path));
+                                if(System.IO.File.Exists(dest))continue;
+                                System.IO.File.Copy(f.Path,dest,false);count++;
+                            }
+                            Modify(delegate{ui.notice="已复制 "+count+" 份，同名跳过 "+(files.Length-count)+" 份";});
+                        }catch(Exception ex){Modify(delegate{ui.notice="已复制 "+count+" 份 · "+ex.GetBaseException().Message;});}
+                    };
+                    menu.Items.Add(copy);
+                };
+                if(!Yes(ui.teamData,"RecipeWorker")){
+                    library("个人同步",System.IO.Path.Combine(root,"个人同步"));
+                    string team=ui.teamData.Text("RecipePublisher");
+                    if(System.Text.RegularExpressions.Regex.IsMatch(team,@"\A[a-f0-9]{32}\z"))
+                        library("团队共享",System.IO.Path.Combine(root,"团队共享",team));
+                }
+                menu.Closed+=delegate{if(IsHandleCreated)BeginInvoke(new Action(menu.Dispose));else menu.Dispose();};
+                menu.Show(recipeMenu,new Point(0,recipeMenu.Height));
+            }
             string[] SolverOptions(){
                 if(ui.teamData.Text("Device")!=ui.activeId)return new string[0];
                 return ui.teamData.Text(ui.TeamMode=="团队自动"?"Pool":"Solvers").Split('|')
@@ -288,6 +335,10 @@ namespace ComsolCli
                 previous=Tool("‹",delegate {strip.ScrollBy(-1);});
                 next=Tool("›",delegate {strip.ScrollBy(1);});
                 archive=Tool("归档模型",delegate {Modify(delegate { ui.workspace.pane=0; ui.Key(ConsoleKey.R,'\0',false,false); });});
+                recipeMenu=Tool("配方 ▾",ManageRecipes);
+                recipeMenu.AccessibleName="管理配方";
+                home.Controls.Add(recipeMenu);
+                totals[1].Visible=false;
                 solver=Tool("COMSOL 默认",ChooseSolver);solver.AccessibleName="选择 COMSOL 版本";
                 home.Controls.Add(solver);
                 submit=Tool("提交作业",delegate {Run(ConsoleKey.Enter);},true);
@@ -431,6 +482,7 @@ namespace ComsolCli
                 int start=w-U(69)-3*mw;
                 modes[0].SetBounds(start,y,longMode,line);
                 for(int i=1;i<3;i++) modes[i].SetBounds(start+longMode+space+(shortMode+space)*(i-1),y,shortMode,line);
+                recipeMenu.SetBounds(right,y,start-right-U(2),line);
                 archive.SetBounds(half-U(168),y,U(98),line);
                 for(int i=0;i<2;i++) {
                     int x=i==0?0:right, width=i==0?half:w-x;
@@ -482,6 +534,10 @@ namespace ComsolCli
                     string title=i==0?"模型":"配方";
                     if(i==0 || home.Width>=U(1010)) title+="   "+list.Count+" / "+list.Items.Length;
                     totals[i].Text=list.Numbers.Length==0?title:"编号 "+list.Numbers;
+                    if(i==1){
+                        recipeMenu.Enabled=!String.IsNullOrEmpty(ui.RecipesPath);
+                        recipeMenu.Text=(recipeMenu.Width<U(128)&&list.Numbers.Length==0?"配方":totals[i].Text)+" ▾";
+                    }
                     totals[i].ForeColor=ui.workspace.pane==i?Ocean:Slate;
                     all[i].Text=list.Count>0 && list.Count==list.Items.Length?"清空":"全选";
                 }
