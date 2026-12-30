@@ -118,19 +118,10 @@ function Get-TeamPlan($c,$queue,$rows=@{}) {
     })
     [ComsolCli.TeamPlan]::Order($tasks,[ComsolCli.TeamGroup[]]@(Get-TeamGroups $c),[datetime]::UtcNow.Ticks,$c.Protect,$c.Burst,$c.Licenses)
 }
-function Test-TeamIdentityRunning {
-    try {return (Get-Service -Name AppIDSvc -ErrorAction Stop).Status -eq 'Running'}
-    catch {return $false}
-}
 function Get-TeamDispatch($c,$queue) {
     $map=@{}
     foreach($j in $queue){if($j.status -eq 'pending'){$map[$j.teamKey]=$j}}
     if (!$map.Count) {return}
-    # Keep recording already-running solves. Only hold new starts.
-    if (!(Test-TeamIdentityRunning)) {
-        foreach ($item in $map.Values) {Set-JobWaitReason $item '等待应用程序标识服务'}
-        return
-    }
     $available=if ($c.MinMemoryMB) {[long]((Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory / 1024)}
     foreach ($t in Get-TeamPlan $c $queue) {
         $j=$map[$t.Key]

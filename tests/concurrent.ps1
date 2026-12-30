@@ -36,6 +36,7 @@ function Start-Controller([string]$options, [switch]$Direct, [string[]]$answers 
     $si.UseShellExecute = $false
     $si.CreateNoWindow = $true
     $si.EnvironmentVariables['LOCALAPPDATA'] = $local
+    $si.EnvironmentVariables['ProgramData'] = Join-Path $box 'machine'
     $si.EnvironmentVariables.Remove('COMSOL_EXPORT_XMX')
     $si.RedirectStandardInput = $si.RedirectStandardOutput = $si.RedirectStandardError = $true
     $proc = [Diagnostics.Process]::Start($si)
@@ -131,12 +132,23 @@ class Worker {
         # Only this test's detached copy runs a one-shot dispatcher with fake service data.
         $queueFile=Join-Path $local 'comsol-export/state/team-queue.json'
         $code=[IO.File]::ReadAllText((Join-Path $scriptDir 'cli.ps1'))
-        $begin=$code.IndexOf('$script:TeamMachine=')
+        # Use the real installation and account checks in the detached CLI.
+        $reg=[IO.Directory]::CreateDirectory((Join-Path $box 'machine\ComsolHub')).FullName
+        $flag=Join-Path $reg 'team.json'
+        $machine=@{Path=$box;Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Version=2}
+        [IO.File]::WriteAllText($flag,($machine|ConvertTo-Json -Compress))
+        $other=Start-Controller '-Modules' -Direct
+        $controllers+=$other;Wait-ExitCode $other 1
+        $machine.Path=$scriptDir
+        [IO.File]::WriteAllText($flag,($machine|ConvertTo-Json -Compress))
+        $begin=$code.IndexOf('if ($TeamWorker -and (!$script:TeamManaged')
         $end=$code.IndexOf('if ($CpuCheck)',$begin)
         $fixture=@'
-$script:TeamManaged=$true
-$QueueFile=Join-Path $StateDir 'team-queue.json'
-function Get-Service { [pscustomobject]@{Status='Running'} }
+if (!$script:TeamManaged) {throw 'Missing machine registration'}
+function Get-Service($Name) {
+    if ($Name -ne 'ComsolHubTeam') {throw 'Unexpected external service dependency'}
+    [pscustomobject]@{Status='Running'}
+}
 Initialize-CpuGroups
 if (!(Read-Team)) {
     $c=New-TeamProfile '模拟团队' '管理员' ('f'*32) (Join-Path $Root 'TeamData')
@@ -164,6 +176,8 @@ if (!(Read-Team)) {
         $second=Wait-State 'B' 'running' $ctl
         [IO.File]::WriteAllText((Join-Path $second.jobDir 'TEMP_finish_solve'),'ok')
         Wait-ExitCode $ctl 0
+        $stateRoot=Split-Path -Parent $queueFile
+        if (![IO.File]::Exists((Join-Path $stateRoot 'team-worker.lock')) -or [IO.File]::Exists((Join-Path $stateRoot 'cli.lock'))) {throw 'worker lock isolation'}
         if ((@(Read-Jobs).status -join ',') -ne 'done,done') {throw 'team lifecycle'}
         $success=$true
         Write-Output 'PASS managed CLI, deduplicated submission, single dispatcher, license gate, solve and export fixtures'

@@ -3,7 +3,7 @@ param([string]$Gallery,[int]$Dpi=96)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 $ScriptDir=$repo
-$script:CliVersion='v5.3.5'
+$script:CliVersion='v5.4.1'
 $Root=Join-Path ([IO.Path]::GetTempPath()) ('TEMP_hub_team_'+[guid]::NewGuid().ToString('N'))
 $StateDir=Join-Path $Root 'state'
 $QueueFile=Join-Path $StateDir 'queue.json'
@@ -71,11 +71,10 @@ try {
     # non-elevated process. The child can only open a synthetic test script.
     if (!$Gallery) {
         $fixture=Join-Path $Root "TEMP_Sam's setup.ps1"
-        foreach ($case in 'missing','restricted','policy','service','exit','success') {
-            $expected=@{missing=29;restricted=29;policy=32;service=34;exit=1;success=0}[$case]
+        foreach ($case in 'missing','restricted','service','exit','success') {
+            $expected=@{missing=29;restricted=29;service=34;exit=1;success=0}[$case]
             if ($case -ne 'missing') {
                 $body='param($Mode,$ClientPid,$Report)'+[Environment]::NewLine
-                if ($expected -eq 32) {$body+='$Report.Stage=32;$Report.Identity="Stopped";$Report.ScriptMode="Missing";throw "缺少规则"'}
                 if ($expected -eq 34) {$body+='$Report.Stage=34;$Report.Step="注册服务";throw [ComponentModel.Win32Exception]::new(1069)'}
                 if ($expected -eq 1) {$body+='exit 1'}
                 if ($expected -eq 0) {$body+='if ((Get-ExecutionPolicy -Scope Process) -ne "RemoteSigned") {exit 90}'}
@@ -102,7 +101,6 @@ try {
             if ($case -eq 'restricted') {
                 Assert-Team ($diag.Policy -eq 'Restricted' -and $diag.ProcessPolicy -eq 'Restricted' -and $details -match 'MachinePolicy=') "old launch must report Restricted / 29: $details"
             }
-            if ($expected -eq 32) {Assert-Team ($details -match 'AppIDSvc  Stopped' -and $details -match 'Script=Missing') 'guard report transport'}
             if ($expected -eq 34) {Assert-Team ($details -match '注册服务' -and $details -match 'Win32 1069' -and $details -match 'L2') "service failure $details"}
             if ($expected -eq 1) {Assert-Team ($details -match '退出码  1' -and $details -match 'ComsolHubTeam' -and !$diag.Type) 'unexpected installer exit'}
         }
@@ -123,75 +121,45 @@ try {
         $redacted=Format-TeamDiagnostic @{Reason='NODE5.CTUI27.fake D:\Users\private';Id='password=private';Step='测试'}
         Assert-Team ($redacted -notmatch 'fake|private|NODE5') 'redact invite, path and credentials'
     }
-    # Exercise policy and service decisions without touching Windows services.
+    # A fresh deployment uses only Hub's own service and dispatcher lock.
     & {
-        . (Join-Path $repo 'driver\TeamPolicy.ps1')
-        $guard=@{Starts=0;Missing=$false;Failure=$false;Waits=0}
-        $svc=[pscustomobject]@{Status='Stopped';StartType='Manual'}
-        $svc | Add-Member ScriptMethod WaitForStatus {
-            param($target,$limit)
-            $guard.Waits++
-            if ($guard.Timeout) {throw 'timeout'}
-            $this.Status=$target
+        $layout=Import-PowerShellDataFile (Join-Path $repo 'release.psd1')
+        Assert-Team ('driver/TeamPolicy.ps1' -notin $layout.Files) 'no legacy policy payload'
+        foreach ($part in 'driver/TeamMachine.ps1','driver/TeamDesktop.ps1','driver/Team.ps1','cli.ps1') {
+            $src=[IO.File]::ReadAllText((Join-Path $repo $part))
+            Assert-Team ($src -notmatch 'AppIDSvc|AppLocker|TeamPolicy\.ps1|LegacyFolder|ExportPolicy|Test-TeamIdentityRunning') "no legacy enforcement in $part"
         }
+        $script:TeamManaged=$true
+        $control=@{Status='Running';Names=@()}
         function Get-Service($Name) {
-            Assert-Team ($Name -eq 'AppIDSvc') 'only query AppIDSvc'
-            if ($guard.NoService) {throw 'missing service'}
-            $svc
+            $control.Names+=$Name
+            [pscustomobject]@{Status=$control.Status}
         }
-        function Start-Service($Name) {
-            Assert-Team ($Name -eq 'AppIDSvc') 'only start AppIDSvc'
-            $guard.Starts++
-            if ($guard.Failure) {throw 'start denied'}
-            $svc.Status='StartPending'
-        }
-        function Import-TeamAppLocker($Report) {
-            if ($guard.Missing) {$Report.Component='Unavailable';throw 'missing module'}
-            $Report.Component='Ready'
-        }
-        function Get-AppLockerPolicy([switch]$Effective,[switch]$Xml) {
-            if ($guard.ReadError) {throw 'policy read error'}
-            if ($Xml) {return '<AppLockerPolicy>'+$guard.Rules+'</AppLockerPolicy>'}
-            'mock policy'
-        }
-        function Test-GuardStop($field,$expected,[switch]$ReadOnly) {
-            $r=@{};$failed=$false
+        $personal=[IO.File]::Open((Join-Path $StateDir 'cli.lock'),'Create','ReadWrite','None')
+        try {
+            Assert-Team (!(Test-TeamServiceReady)) 'personal lock does not identify a worker'
+            $guard=[IO.File]::Open((Join-Path $StateDir 'team-worker.lock'),'Create','ReadWrite','None')
             try {
-                $null=Get-TeamGuardPolicy $r
-                Confirm-TeamIdentityService $r -CheckOnly:$ReadOnly
-            } catch {$failed=$true}
-            Assert-Team ($failed -and $r.Stage -eq 32 -and $r[$field] -eq $expected) "guard $field / $expected"
-        }
-        $guard.NoService=$true;Test-GuardStop Identity Unavailable;$guard.NoService=$false
-        $svc.StartType='Disabled';Test-GuardStop StartType Disabled;$svc.StartType='Manual'
-        $guard.Missing=$true;Test-GuardStop Component Unavailable;$guard.Missing=$false
-        $guard.ReadError=$true;Test-GuardStop ScriptMode ReadFailed;$guard.ReadError=$false
-        Test-GuardStop ScriptMode Missing
-        $guard.Rules='<RuleCollection Type="Script" EnforcementMode="AuditOnly"><FileHashRule/></RuleCollection>'
-        Test-GuardStop ScriptMode AuditOnly
-        $guard.Rules='<RuleCollection Type="Script" EnforcementMode="Enabled"/>'
-        Test-GuardStop ScriptMode Empty
-        $guard.Rules='<RuleCollection Type="Script" EnforcementMode="Enabled"><FileHashRule/></RuleCollection>'
-        Test-GuardStop Identity Stopped -ReadOnly
-        Assert-Team (!$guard.Starts) 'no changes for missing, disabled, unverified or Check mode'
-        $r=@{}
-        $null=Get-TeamGuardPolicy $r
-        Confirm-TeamIdentityService $r
-        Assert-Team ($guard.Starts -eq 1 -and $r.Identity -eq 'Running' -and $svc.StartType -eq 'Manual') 'automatic identity service startup'
-        Confirm-TeamIdentityService $r
-        $svc.Status='StartPending';Confirm-TeamIdentityService $r
-        Assert-Team ($guard.Starts -eq 1 -and $guard.Waits -eq 2) 'no duplicate start'
-        $svc.Status='Stopped';$guard.Failure=$true;Test-GuardStop GuardAction Start;$guard.Failure=$false
-        $guard.Timeout=$true;Test-GuardStop GuardAction Start
-        function Set-JobWaitReason($item,$why) {$item.Reason=$why}
-        $pending=@{teamKey='p';status='pending'}
-        $running=@{teamKey='r';status='running'}
-        $svc.Status='Stopped'
-        $plans=@(Get-TeamDispatch @{} @($pending,$running))
-        Assert-Team (!$plans.Count -and $pending.Reason -like '*应用程序标识*' -and !$running.Reason) 'service loss holds only pending work'
-        $log=Format-TeamDiagnostic @{Identity='Stopped';StartType='Manual';Component='Ready';ScriptMode='AuditOnly';ExitCode=32;Source='TeamPolicy.ps1';Line=30}
-        Assert-Team ($log -match 'AppIDSvc  Stopped  Manual' -and $log -match 'Script=AuditOnly' -and $log -match 'TeamPolicy.ps1') 'actionable AppLocker diagnostic'
-        'PASS AppIDSvc recovery, audit-only, missing components, disabled service and scheduling hold'
+                Assert-Team (Test-TeamServiceReady) 'team service ready without application identity service'
+                # Run only the installer's readiness probe, never its elevated entry point.
+                $machineScript=[IO.File]::ReadAllText((Join-Path $repo 'driver\TeamMachine.ps1'))
+                $ast=[scriptblock]::Create($machineScript).Ast
+                $probe=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Wait-TeamLock'},$true)
+                $state=$StateDir;$root=$repo;$service='ComsolHubTeam';$Report=@{}
+                function Start-Sleep($Seconds) {}
+                function Get-CimInstance($ClassName,$Filter) {
+                    if ($ClassName -eq 'Win32_Service') {return @{ProcessId=10}}
+                    if ($ClassName -ne 'Win32_Process' -or $Filter -notmatch 'ParentProcessId=10') {throw 'unexpected process query'}
+                    @{CommandLine='powershell.exe -File "'+(Join-Path $root 'cli.ps1')+'" -TeamWorker'}
+                }
+                . ([scriptblock]::Create($probe.Extent.Text))
+                Wait-TeamLock
+                $control.Status='Stopped'
+                Assert-Team (!(Test-TeamServiceReady)) 'lock alone is insufficient'
+            } finally {$guard.Dispose()}
+        } finally {$personal.Dispose();$script:TeamManaged=$false}
+        Assert-Team ($control.Names.Count -eq 4 -and !@($control.Names | Where-Object {$_ -ne 'ComsolHubTeam'}).Count) 'only query the Hub service'
+        'PASS service readiness without system script rules, independent worker lock'
     }
     # Simulate the entire interactive handoff without invoking UAC, SCM or a network peer.
     & {
@@ -228,10 +196,10 @@ try {
             $state.Busy=$true;Test-Rejected '作业';$state.Busy=$false
             Assert-Team (!$state.Calls) 'preflight before UAC'
             Test-Rejected '账户授权'
-            $state.Code=32;Test-Rejected '旧版限制'
+            $state.Code=34;Test-Rejected '调度服务未就绪'
             Assert-Team (!$script:TeamManaged -and $script:QueueFile -eq $prior) 'no activation on failed installation'
             $state.Code=0
-            $machine=@{Path=$ScriptDir;Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Checked=1}
+            $machine=@{Path=$ScriptDir;Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Version=2}
             [IO.File]::WriteAllText($script:TeamMachine,($machine|ConvertTo-Json -Compress))
             $state.Ready=$false;Test-Rejected '尚未就绪'
             $state.Ready=$true
@@ -374,7 +342,7 @@ try {
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.3.5',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new('v5.4.1',[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
@@ -383,7 +351,7 @@ try {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
             })
-            @{Id="target$i";Version="v5.3.5";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+            @{Id="target$i";Version="v5.4.1";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})

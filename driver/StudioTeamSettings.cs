@@ -107,7 +107,7 @@ namespace ComsolCli {
                             pair.SetBounds(U(134),y,U(347),U(32));body.Controls.Add(label);y+=U(45);
                             pair.SelectedIndexChanged+=delegate{code.Enabled=pair.SelectedIndex==0;};
                         }
-                        var note=Caption(ready?"":"首次接入需 Windows 授权，必要时启动应用程序标识服务。",Slate);
+                        var note=Caption(ready?"":"首次接入需 Windows 授权。",Slate);
                         note.Font=metaFont;note.SetBounds(U(21),y-U(3),U(460),U(37));body.Controls.Add(note);
                         string request="";
                         int baseHeight=d.ClientSize.Height;

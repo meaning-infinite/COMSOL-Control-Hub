@@ -177,7 +177,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v5.4.0'
+$script:CliVersion = 'v5.4.1'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -3705,7 +3705,6 @@ function Publish-JobBatch($TerminalSession = $null) {
         if (!$team.RootSelected -or !$team.Root) {throw '请先在计算端的团队设置中选择团队根目录'}
         $actor=Get-TeamActor $team $pairId
         if (!$actor -or !($actor.Mask -band 2) -or $team.Maintenance) {throw '没有提交权限或正在维护'}
-        if (!(Test-TeamIdentityRunning)) {throw '应用程序标识服务未就绪，已暂停新提交'}
         if ((Get-Service ComsolHubTeam -ErrorAction Stop).Status -ne 'Running') {throw '团队服务未就绪'}
         if ($RequestId -and $RequestId -cnotmatch '^[a-f0-9]{32}$') {throw '请求 ID 无效'}
         if (!$RequestId) { $RequestId=[guid]::NewGuid().ToString('N') }
@@ -3910,7 +3909,7 @@ $script:UseTerminal = -not ($Classic -or $DryRun -or $Resume -or $KillJob -or $D
     $Mode -or $Recipe -or $ModelIndex -or $ProgressStyle -or
     (!$script:DesktopTicket -and ($script:IsRedirected -or [Console]::IsInputRedirected)))
 if ($TeamWorker) {
-    $guard=[IO.File]::Open((Join-Path $StateDir 'cli.lock'),'OpenOrCreate','ReadWrite','None')
+    $guard=[IO.File]::Open((Join-Path $StateDir 'team-worker.lock'),'OpenOrCreate','ReadWrite','None')
     try {
         $DispatchBatch='team'
         Initialize-CpuGroups

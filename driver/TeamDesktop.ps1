@@ -123,9 +123,8 @@ function Set-UnlimitedWorker($c,$id,[bool]$active) {
 function Test-TeamServiceReady {
     if (!$script:TeamManaged) {return $false}
     try {
-        if (!(Test-TeamIdentityRunning)) {return $false}
         if ((Get-Service -Name ComsolHubTeam -ErrorAction Stop).Status -ne 'Running') {return $false}
-        $handle=[IO.File]::Open((Join-Path $StateDir 'cli.lock'),'Open','Read','Read')
+        $handle=[IO.File]::Open((Join-Path $StateDir 'team-worker.lock'),'Open','Read','Read')
         $handle.Dispose()
         return $false
     } catch [IO.IOException] {return (($_.Exception.GetBaseException().HResult -band 65535) -in 32,33)}
@@ -145,7 +144,7 @@ function New-TeamDiagnosticMap([string]$name) {
 }
 function New-TeamInstallerArguments([string]$file,[string]$channel) {
     # UAC starts a separate Windows PowerShell session. Scope RemoteSigned to
-    # that session only. Group Policy and AppLocker remain authoritative.
+    # that session only. Machine-wide settings are never changed.
     if ($channel -cnotmatch '^Local\\HubSetup-[0-9a-f]{32}$' -or $file -match '["\r\n]') {throw '安装参数无效'}
     $body={
         $ErrorActionPreference='Stop'
@@ -163,7 +162,6 @@ function New-TeamInstallerArguments([string]$file,[string]$channel) {
                 $r.HResult='0x{0:X8}' -f $e.HResult
                 $r.Native=$e.NativeErrorCode
                 $r.Line=$err.InvocationInfo.ScriptLineNumber
-                if ($err.InvocationInfo.ScriptName -like '*\TeamPolicy.ps1') {$r.Source='TeamPolicy.ps1'}
                 $r.Id=$err.FullyQualifiedErrorId
                 $r.Reason=$e.Message
                 $r.Policy=[string](Get-ExecutionPolicy -ErrorAction SilentlyContinue)
@@ -201,7 +199,7 @@ function Read-TeamDiagnosticMap($map,$diag) {
         $json=[Text.Encoding]::UTF8.GetString($bytes,0,$n).TrimEnd([char]0)
         if (!$json) {return}
         $r=$json | ConvertFrom-Json
-        foreach ($key in 'Step','Type','HResult','Native','Line','Id','Reason','Policy','Language','MachinePolicy','UserPolicy','ProcessPolicy','Source','Identity','StartType','Component','ScriptMode','GuardAction','Edition','Bits') {$diag[$key]=[string]$r.$key}
+        foreach ($key in 'Step','Type','HResult','Native','Line','Id','Reason','Policy','Language','MachinePolicy','UserPolicy','ProcessPolicy','Edition','Bits') {$diag[$key]=[string]$r.$key}
     } finally {$stream.Dispose()}
 }
 function Invoke-TeamDeployment($diag) {
@@ -240,10 +238,8 @@ function Confirm-TeamDeployment([int]$exitCode) {
         29 {throw 'PowerShell 未能加载安装脚本'}
         30 {throw '计算账户或安装目录检查失败'}
         31 {throw '请先结束其他 Hub 实例并等待现有作业完成'}
-        32 {throw '旧版限制未通过，请联系本机管理员。未启用计算端。'}
         33 {throw '计算账户授权未完成，请重试'}
         34 {throw '调度服务未就绪，请查看下方诊断'}
-        35 {throw '无法核验旧版限制，请联系本机管理员'}
         default {throw ('安装程序异常退出，退出码 '+$exitCode)}
     }
 }
@@ -269,14 +265,7 @@ function Format-TeamDiagnostic($diag) {
         if ($null -ne $diag.ExitCode) {"退出码  $($diag.ExitCode)"}
         if ($diag.Reason) {"原因  $(Protect-TeamDiagnostic $diag.Reason)"}
         if ($diag.Edition) {"Windows  $($diag.Edition)  ·  安装进程 $($diag.Bits) 位"}
-        if ($diag.Identity) {
-            "AppIDSvc  $($diag.Identity)  $($diag.StartType)  $($diag.GuardAction)".TrimEnd()
-            "AppLocker  $($diag.Component)  ·  Script=$($diag.ScriptMode)"
-        }
-        if ($diag.Line -and $diag.ExitCode -in 30,31,32,33,34,35) {
-            $src=if ($diag.Source -eq 'TeamPolicy.ps1') {'TeamPolicy.ps1'} else {'TeamMachine.ps1'}
-            "位置  $src  L$($diag.Line)"
-        }
+        if ($diag.Line -and $diag.ExitCode -in 30,31,33,34) {"位置  TeamMachine.ps1  L$($diag.Line)"}
         $codes=@(if ($diag.Type) {$diag.Type};if ($diag.Native) {"Win32 $($diag.Native)"};if ($diag.HResult) {"HRESULT $($diag.HResult)"})
         if ($codes.Count) {Protect-TeamDiagnostic ($codes -join '  ·  ')}
         if ($diag.Id -and $diag.Id -ne $diag.Reason) {"错误 ID  $(Protect-TeamDiagnostic $diag.Id)"}
@@ -293,10 +282,8 @@ function Format-TeamDiagnostic($diag) {
                 $local=Get-ExecutionPolicy -Scope LocalMachine -ErrorAction Stop
                 "PowerShell  MachinePolicy=$machine  LocalMachine=$local"
             } catch {}
-            foreach ($svc in 'AppIDSvc','ComsolHubTeam') {
-                try {"$svc  $((Get-Service -Name $svc -ErrorAction Stop).Status)"}
-                catch {"$svc  未找到或无法读取"}
-            }
+            try {"ComsolHubTeam  $((Get-Service -Name ComsolHubTeam -ErrorAction Stop).Status)"}
+            catch {'ComsolHubTeam  未找到或无法读取'}
         }
         if ($diag.Channel) {$diag.Channel}
     )
@@ -313,7 +300,7 @@ function Enable-TeamWorker($ui,$request) {
         Confirm-TeamDeployment $rc
         $diag.Step='核对注册信息'
         $installed=[IO.File]::ReadAllText($script:TeamMachine) | ConvertFrom-Json
-        if (!$installed.Checked -or $installed.Path -ne $ScriptDir -or $installed.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+        if ($installed.Path -ne $ScriptDir -or $installed.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
             throw '计算端注册信息不匹配，未接入'
         }
         # Switch the existing process to managed authorization before accepting a
@@ -330,16 +317,6 @@ function Enable-TeamWorker($ui,$request) {
         if ($diag.ExitCode -eq 29 -and $diag.Policy -in 'Restricted','AllSigned' -and
             ($diag.MachinePolicy -in 'Restricted','AllSigned' -or $diag.UserPolicy -in 'Restricted','AllSigned')) {
             $summary='安装脚本受组策略限制，请联系站点管理员'
-        }
-        if ($diag.ExitCode -eq 32) {
-            if ($diag.Identity -eq 'Unavailable') {$summary='无法读取 Windows 应用程序标识服务'}
-            elseif ($diag.StartType -eq 'Disabled') {$summary='系统已禁用应用程序标识服务'}
-            elseif ($diag.Component -eq 'Unavailable') {$summary='缺少 Windows AppLocker 管理组件'}
-            elseif ($diag.Component -in 'LoadFailed','Incomplete') {$summary='无法加载完整的 AppLocker 管理组件'}
-            elseif ($diag.ScriptMode -eq 'ReadFailed') {$summary='无法读取 AppLocker 脚本策略'}
-            elseif ($diag.ScriptMode -eq 'AuditOnly') {$summary='AppLocker 仅审计，未拦截旧版'}
-            elseif ($diag.ScriptMode -in 'Missing','Empty','NotConfigured') {$summary='未检测到强制拦截旧版的脚本规则'}
-            elseif ($diag.GuardAction -eq 'Start') {$summary='应用程序标识服务启动失败'}
         }
         if ($diag.Native -eq 1069) {$summary='服务登录失败，请检查计算账户和服务登录权限'}
         if (!$diag.Reason -and !$diag.ExitCode) {$diag.Reason=$e.Message}
