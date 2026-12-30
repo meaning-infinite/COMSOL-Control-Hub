@@ -71,8 +71,8 @@ namespace ComsolCli {
                 teamDialog=true;
                 try{
                     var peers=TV.Rows("Pairs").ToArray();
-                    bool ready=Yes(TV,"ServiceReady");
-                    using(var d=TeamSheet("接入管理中控",U(peers.Length==0?281:326)))
+                    bool ready=Yes(TV,"ServiceReady"),choose=!Yes(TV,"Managed");
+                    using(var d=TeamSheet("接入管理中控",U((peers.Length==0?281:326)+(choose?47:0))))
                     using(var timer=new Timer{Interval=150}){
                         var body=new TeamCanvas{Dock=DockStyle.Fill,BackColor=Snow,AutoScroll=true};
                         d.Controls.Add(body);
@@ -109,7 +109,22 @@ namespace ComsolCli {
                             pair.SetBounds(U(134),y,U(347),U(32));body.Controls.Add(label);y+=U(45);
                             pair.SelectedIndexChanged+=delegate{code.Enabled=pair.SelectedIndex==0;};
                         }
-                        var note=Caption(ready?"":"首次接入需 Windows 授权。",Slate);
+                        var login=new TeamToggle{Checked=choose||Yes(TV,"Passwordless"),Font=bodyFont,AccessibleName="始终免密"};
+                        if(choose){
+                            var label=Caption("始终免密",Navy);label.SetBounds(U(21),y,U(106),U(32));
+                            login.SetBounds(U(134),y,U(112),U(32));inputs.Add(login);
+                            body.Controls.AddRange(new Control[]{label,login});y+=U(47);
+                            teamHints.SetToolTip(login,"使用已登录的 Windows 账户。关闭后改用服务，需账户密码及服务登录权限。");
+                        }else login.Dispose();
+                        var note=Caption(ready?"":"首次接入需 Windows 管理员授权。",Slate);
+                        if(choose){
+                            Action explain=delegate{
+                                note.ForeColor=Slate;
+                                note.Text=login.Checked?"首次需管理员授权。锁屏可运行，注销后停止。":"无人登录也能运行。需账户密码和服务登录权限。";
+                                teamHints.SetToolTip(note,note.Text);
+                            };
+                            login.Click+=delegate{explain();};explain();
+                        }
                         note.Font=metaFont;note.SetBounds(U(21),y-U(3),U(460),U(37));body.Controls.Add(note);
                         string request="";
                         int baseHeight=d.ClientSize.Height;
@@ -155,7 +170,7 @@ namespace ComsolCli {
                                 error("请粘贴管理中控生成的计算端邀请");code.Focus();return;
                             }
                             var id=Guid.NewGuid().ToString("N");
-                            var values=new Map{{"Request",id},{"Name",name.Text.Trim()},{"Root",root.Text.Trim()},
+                            var values=new Map{{"Request",id},{"Passwordless",choose?login.Checked:Yes(TV,"Passwordless")},{"Name",name.Text.Trim()},{"Root",root.Text.Trim()},
                                 {"Code",pair.SelectedIndex==0?code.Text.Trim():""},{"Pair",pair.SelectedIndex>0?peers[pair.SelectedIndex-1].Text("Id"):""}};
                             if(!SendTeam("接入",values)){error("正在处理上一项操作，请稍后重试");return;}
                             request=id;foreach(var input in inputs)input.Enabled=false;

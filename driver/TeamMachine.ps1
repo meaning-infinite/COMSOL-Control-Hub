@@ -7,6 +7,7 @@ param(
     [string]$Account,
     [int]$ClientPid,
     [PSCredential]$Credential,
+    [switch]$Passwordless,
     [hashtable]$Report=@{}
 )
 $ErrorActionPreference='Stop'
@@ -37,6 +38,34 @@ $state=Join-Path $workerProfile 'AppData\Local\comsol-export\state'
 $base=Join-Path $env:ProgramData 'ComsolHub'
 $flag=Join-Path $base 'team.json'
 $service='ComsolHubTeam'
+# The task uses only the existing interactive token of the verified caller.
+# No elevated worker, password, or change to account logon rights.
+function New-TeamLogonTask($scheduler,[string]$ownerSid,[string]$installRoot) {
+    $task=$scheduler.NewTask(0)
+    $task.RegistrationInfo.Description='COMSOL Hub 团队调度 · 登录计算账户后运行，注销时停止'
+    $task.Principal.UserId=$ownerSid
+    $task.Principal.LogonType=3 # TASK_LOGON_INTERACTIVE_TOKEN
+    $task.Principal.RunLevel=0 # TASK_RUNLEVEL_LUA
+    $trigger=$task.Triggers.Create(9) # TASK_TRIGGER_LOGON
+    $trigger.UserId=$ownerSid
+    $settings=$task.Settings
+    $settings.ExecutionTimeLimit='PT0S'
+    $settings.DisallowStartIfOnBatteries=$false
+    $settings.StopIfGoingOnBatteries=$false
+    $settings.MultipleInstances=2 # ignore a second launch
+    $settings.RestartInterval='PT1M'
+    $settings.RestartCount=3
+    $action=$task.Actions.Create(0)
+    $action.Path=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $action.WorkingDirectory=$installRoot
+    $action.Arguments='-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+(Join-Path $installRoot 'cli.ps1')+'" -TeamWorker'
+    return $task
+}
+function Get-TeamTaskFolder {
+    $script:scheduler=New-Object -ComObject Schedule.Service
+    $script:scheduler.Connect()
+    $script:scheduler.GetFolder('\')
+}
 function Assert-QuietTeam([switch]$AllowWorker) {
     $dbFile=Join-Path $state 'team.db'
     if (Test-Path -LiteralPath $dbFile) {
@@ -69,27 +98,55 @@ function Wait-TeamLock {
         } catch [IO.IOException] {
             if (($_.Exception.GetBaseException().HResult -band 65535) -in 32,33){$ok++}else{$ok=0}
         }
+        if ($taskName) {
+            if ($ok -ge 3 -and $folder.GetTask($taskName).State -eq 4) {return}
+            continue
+        }
         if ($ok -ge 3 -and (Get-Service $service).Status -eq 'Running'){
             $svc=Get-CimInstance Win32_Service -Filter "Name='$service'"
             $child=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($svc.ProcessId) AND Name='powershell.exe'"
             if ($svc.ProcessId -and @($child | Where-Object {$_.CommandLine.EndsWith(('"'+(Join-Path $root 'cli.ps1')+'" -TeamWorker'),[StringComparison]::OrdinalIgnoreCase)}).Count -eq 1) {return}
         }
     }
+    if ($taskName) {
+        $result=$folder.GetTask($taskName).LastTaskResult
+        throw ("登录任务未取得团队调度锁，任务结果 0x{0:X8}" -f $result)
+    }
     throw '服务未取得团队调度锁'
 }
 $restore=$interactive -and (Test-Path -LiteralPath $flag)
-if ($restore) {
+$record=$null
+$taskName=''
+if ($restore -or $Mode -eq 'Remove') {
     $record=[IO.File]::ReadAllText($flag) | ConvertFrom-Json
     if ($record.Sid -ne $sid -or $record.Path -ne $root) {throw '安装身份不匹配'}
 }
+if ($record.Task) {
+    if ($record.Task -cnotmatch '^ComsolHubTeam-[a-f0-9]{32}$') {throw '登录任务标识无效'}
+    $taskName=$record.Task
+    $folder=Get-TeamTaskFolder
+}
 if ($Mode -eq 'Remove'){
-    $m=[IO.File]::ReadAllText($flag) | ConvertFrom-Json
-    if ($m.Sid -ne $sid -or $m.Path -ne $root){throw '安装身份不匹配'}
     Assert-QuietTeam -AllowWorker
-    Stop-Service $service -ErrorAction Stop
-    try {Assert-QuietTeam} catch {Start-Service $service;throw}
-    & "$env:SystemRoot\System32\sc.exe" delete $service
-    if ($LASTEXITCODE){throw '无法注销服务'}
+    if ($taskName) {
+        $task=$folder.GetTask($taskName)
+        $task.Enabled=$false
+        try {
+            $task.Stop(0)
+            for ($i=0;$i -lt 40 -and $folder.GetTask($taskName).State -eq 4;$i++) {Start-Sleep -Milliseconds 250}
+            Assert-QuietTeam
+            $folder.DeleteTask($taskName,0)
+        } catch {
+            $task.Enabled=$true
+            [void]$task.Run($null)
+            throw
+        }
+    } else {
+        Stop-Service $service -ErrorAction Stop
+        try {Assert-QuietTeam} catch {Start-Service $service;throw}
+        & "$env:SystemRoot\System32\sc.exe" delete $service
+        if ($LASTEXITCODE){throw '无法注销服务'}
+    }
     Rename-Item -LiteralPath $flag -NewName ('disabled-'+[guid]::NewGuid().ToString('N')+'.json')
     '已停用调度服务，团队数据保留。'
     return
@@ -101,15 +158,20 @@ if (!$restore) {
 }
 if ($restore) {
     $Report.Stage=34;$Report.Step='恢复调度服务'
-    if ((Get-Service $service).Status -eq 'Stopped') {Start-Service $service}
+    if ($taskName) {
+        $task=$folder.GetTask($taskName)
+        if ($task.State -ne 4) {[void]$task.Run($null)}
+    } elseif ((Get-Service $service).Status -eq 'Stopped') {Start-Service $service}
     Wait-TeamLock
     exit 0
 }
 if (!(Test-Path -LiteralPath $state -PathType Container)){throw '请用计算专用账户运行一次 Hub'}
 if ($Mode -eq 'Check') {'计算账户和队列检查通过，尚未安装服务。';return}
-$Report.Stage=33;$Report.Step='验证计算账户凭据'
-if (!$Credential){$Credential=Get-Credential -UserName $Account -Message '输入计算专用账户凭据。该账户需有作为服务登录的权限。'}
-if (([Security.Principal.NTAccount]$Credential.UserName).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){throw '服务账户不匹配'}
+if (!$Passwordless) {
+    $Report.Stage=33;$Report.Step='核对服务登录账户'
+    if (!$Credential){$Credential=Get-Credential -UserName $Account -Message '无人登录时运行需要此 Windows 账户的密码，不能使用 PIN。账户须有“作为服务登录”权限。可取消并开启“始终免密”。'}
+    if (!$Credential -or ([Security.Principal.NTAccount]$Credential.UserName).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){throw '服务账户不匹配'}
+}
 $Report.Stage=31;$Report.Step='检查活动作业及其他 Hub 实例'
 Assert-QuietTeam
 $Report.Stage=34;$Report.Step='检查调度服务名称'
@@ -121,6 +183,35 @@ if (Test-Path -LiteralPath $base) {
 $acl=[Security.AccessControl.DirectorySecurity]::new()
 $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
 Set-Acl -LiteralPath $base -AclObject $acl
+if ($Passwordless) {
+    $Report.Step='注册计算账户登录任务'
+    $folder=Get-TeamTaskFolder
+    $taskName='ComsolHubTeam-'+[guid]::NewGuid().ToString('N')
+    $definition=New-TeamLogonTask $scheduler $sid $root
+    $security="D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;$sid)"
+    # CREATE only. Never replace another installation's registration.
+    $task=$folder.RegisterTaskDefinition($taskName,$definition,2,$sid,$null,3,$security)
+    $written=$false
+    try {
+        $record=@{Path=$root;Sid=$sid;Version=3;Task=$taskName}|ConvertTo-Json -Compress
+        $stream=[IO.File]::Open($flag,'CreateNew','Write','None')
+        $written=$true
+        try {
+            $bytes=[Text.Encoding]::UTF8.GetBytes($record)
+            $stream.Write($bytes,0,$bytes.Length)
+        } finally {$stream.Dispose()}
+        $Report.Step='启动免密调度任务'
+        [void]$task.Run($null)
+        Wait-TeamLock
+    } catch {
+        try {$task.Stop(0)} catch {}
+        $folder.DeleteTask($taskName,0)
+        if ($written) {Rename-Item -LiteralPath $flag -NewName ('failed-'+[guid]::NewGuid().ToString('N')+'.json')}
+        throw
+    }
+    '免密调度任务已启动。'
+    return
+}
 $Report.Step='编译调度服务'
 $exe=Join-Path $base ('ComsolHubTeam-'+[guid]::NewGuid().ToString('N')+'.exe')
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /codepage:65001 /reference:System.ServiceProcess.dll "/out:$exe" "$PSScriptRoot\TeamService.cs"

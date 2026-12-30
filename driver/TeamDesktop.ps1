@@ -120,10 +120,18 @@ function Set-UnlimitedWorker($c,$id,[bool]$active) {
     if ($active) {$ids+=$id} else {$ids=@($ids | Where-Object {$_ -cne $id})}
     $script:TeamDb.Write($key,$raw,($ids -join ','),'')
 }
+function Test-TeamTaskRunning([string]$taskName) {
+    if ($taskName -cnotmatch '^ComsolHubTeam-[a-f0-9]{32}$') {return $false}
+    $tasks=New-Object -ComObject Schedule.Service
+    $tasks.Connect()
+    return ($tasks.GetFolder('\').GetTask($taskName).State -eq 4)
+}
 function Test-TeamServiceReady {
     if (!$script:TeamManaged) {return $false}
     try {
-        if ((Get-Service -Name ComsolHubTeam -ErrorAction Stop).Status -ne 'Running') {return $false}
+        if ($script:TeamLogonTask) {
+            if (!(Test-TeamTaskRunning $script:TeamLogonTask)) {return $false}
+        } elseif ((Get-Service -Name ComsolHubTeam -ErrorAction Stop).Status -ne 'Running') {return $false}
         $handle=[IO.File]::Open((Join-Path $StateDir 'team-worker.lock'),'Open','Read','Read')
         $handle.Dispose()
         return $false
@@ -142,7 +150,7 @@ function New-TeamDiagnosticMap([string]$name) {
     }
     [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew($name,16384,'ReadWrite','None',$acl,'None')
 }
-function New-TeamInstallerArguments([string]$file,[string]$channel) {
+function New-TeamInstallerArguments([string]$file,[string]$channel,[bool]$passwordless=$false) {
     # UAC starts a separate Windows PowerShell session. Scope RemoteSigned to
     # that session only. Machine-wide settings are never changed.
     if ($channel -cnotmatch '^Local\\HubSetup-[0-9a-f]{32}$' -or $file -match '["\r\n]') {throw '安装参数无效'}
@@ -150,7 +158,7 @@ function New-TeamInstallerArguments([string]$file,[string]$channel) {
         $ErrorActionPreference='Stop'
         $r=@{Stage=29;Step='加载 TeamMachine.ps1'}
         try {
-            & '__FILE__' -Mode Connect -ClientPid __PID__ -Report $r
+            & '__FILE__' -Mode Connect -ClientPid __PID__ -Report $r __LOGIN__
             if (!$?) {if ($LASTEXITCODE) {exit $LASTEXITCODE};exit 1}
             exit 0
         } catch {
@@ -188,7 +196,8 @@ function New-TeamInstallerArguments([string]$file,[string]$channel) {
         }
     }
     $escaped=[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($file)
-    $source=$body.ToString().Replace('__CHANNEL__',$channel).Replace('__PID__',[string]$PID).Replace('__FILE__',$escaped)
+    $option=if ($passwordless) {'-Passwordless'} else {''}
+    $source=$body.ToString().Replace('__LOGIN__',$option).Replace('__CHANNEL__',$channel).Replace('__PID__',[string]$PID).Replace('__FILE__',$escaped)
     '-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -Command "& {'+$source+'}"'
 }
 function Read-TeamDiagnosticMap($map,$diag) {
@@ -202,11 +211,11 @@ function Read-TeamDiagnosticMap($map,$diag) {
         foreach ($key in 'Step','Type','HResult','Native','Line','Id','Reason','Policy','Language','MachinePolicy','UserPolicy','ProcessPolicy','Edition','Bits') {$diag[$key]=[string]$r.$key}
     } finally {$stream.Dispose()}
 }
-function Invoke-TeamDeployment($diag) {
+function Invoke-TeamDeployment($diag,[bool]$passwordless=$false) {
     $exe=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $file=Join-Path $ScriptDir 'driver\TeamMachine.ps1'
     $diag.Step='检查计算账户'
-    if (!$script:TeamManaged -and 'S-1-5-32-544' -in [Security.Principal.WindowsIdentity]::GetCurrent().Groups.Value) {
+    if (!$passwordless -and !$script:TeamManaged -and 'S-1-5-32-544' -in [Security.Principal.WindowsIdentity]::GetCurrent().Groups.Value) {
         throw '请使用非管理员计算账户打开 Hub，安装时再授权'
     }
     $diag.Step='启动 Windows 授权'
@@ -214,7 +223,7 @@ function Invoke-TeamDeployment($diag) {
     $map=$null
     try {
         try {$map=New-TeamDiagnosticMap $channel} catch {$diag.Channel='诊断通道不可用'}
-        $argsText=New-TeamInstallerArguments $file $channel
+        $argsText=New-TeamInstallerArguments $file $channel $passwordless
         try {
             $installer=Start-Process -FilePath $exe -ArgumentList $argsText -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
         } catch {
@@ -289,12 +298,12 @@ function Format-TeamDiagnostic($diag) {
     )
     $lines -join [Environment]::NewLine
 }
-function Enable-TeamWorker($ui,$request) {
+function Enable-TeamWorker($ui,$request,[bool]$passwordless=$false) {
     if (Test-TeamServiceReady) {return}
     $ui.SetWorkerStatus($request,'busy','正在配置调度服务，请完成 Windows 授权…')
     $diag=@{Step='配置调度服务'}
     try {
-        $rc=Invoke-TeamDeployment $diag
+        $rc=Invoke-TeamDeployment $diag $passwordless
         $diag.ExitCode=$rc
         if ($null -eq $rc) {throw '未收到 Windows 安装结果'}
         Confirm-TeamDeployment $rc
@@ -305,6 +314,7 @@ function Enable-TeamWorker($ui,$request) {
         }
         # Switch the existing process to managed authorization before accepting a
         # single peer or any subsequent UI/Agent request. No personal queue fallback.
+        $script:TeamLogonTask=[string]$installed.Task
         $script:TeamManaged=$true
         [ComsolCli.TerminalLink]::TeamManaged=$true
         $script:QueueFile=Join-Path $StateDir 'team-queue.json'
@@ -318,7 +328,10 @@ function Enable-TeamWorker($ui,$request) {
             ($diag.MachinePolicy -in 'Restricted','AllSigned' -or $diag.UserPolicy -in 'Restricted','AllSigned')) {
             $summary='安装脚本受组策略限制，请联系站点管理员'
         }
-        if ($diag.Native -eq 1069) {$summary='服务登录失败，请检查计算账户和服务登录权限'}
+        if ($diag.Native -eq 1069) {$summary='服务登录失败，可开启“始终免密”后重试'}
+        if ($diag.Native -eq 1385) {$summary='缺少服务登录权限，可开启“始终免密”'}
+        if ($diag.Native -eq 1326) {$summary='请使用账户密码，或开启“始终免密”'}
+        if ($diag.Native -eq 1223) {$summary='已取消 Windows 管理员授权'}
         if (!$diag.Reason -and !$diag.ExitCode) {$diag.Reason=$e.Message}
         if (!$diag.Type -and !$diag.ExitCode) {
             $diag.Type=$e.GetType().Name
@@ -339,7 +352,7 @@ function Start-WorkerEnrollment($hub,$ui,$cmd,$c) {
     } elseif (!$cmd.Pair -or $cmd.Pair -cnotin @($script:TeamPairs.Id)) {throw '请选择已配对的管理中控'}
     $root=Initialize-TeamRoot $cmd.Root
     if (!$script:TeamManaged -and @(Get-Queue | Where-Object status -In 'pending','running','disconnected').Count) {throw '请先等待本机作业完成'}
-    Enable-TeamWorker $ui $cmd.Request
+    Enable-TeamWorker $ui $cmd.Request ($cmd.Passwordless -eq $true)
     if (!(Test-TeamServiceReady) -or (Read-Team)) {throw '本机状态已变化，请重新打开接入窗口'}
     $ui.SetWorkerStatus($cmd.Request,'busy','正在连接管理中控…')
     $until=[datetime]::UtcNow.AddMinutes(3)
@@ -555,7 +568,7 @@ function Step-TeamDesktop($hub,$ui) {
         if ($ui.ActiveDeviceId -eq 'local') {
             if ($c) {
                 $v=Get-TeamSnapshot $c $actor $local.Page $local.Filter
-            }else{$v=@{Name='';Pairs=$script:TeamPairs;Managed=$script:TeamManaged;ServiceReady=Test-TeamServiceReady}}
+            }else{$v=@{Name='';Pairs=$script:TeamPairs;Managed=$script:TeamManaged;Passwordless=[bool]$script:TeamLogonTask;ServiceReady=Test-TeamServiceReady}}
             if ($v.Worker) {
                 $devices+=@(@{Id='local';Name=$v.Host;Running=$v.Running;Pending=$v.Pending;Online=$true;Groups=$v.Groups
                     Team=$v.Name;Activity=$v.Activity;Today=$v.Today;Maintenance=$v.Maintenance})

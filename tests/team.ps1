@@ -73,20 +73,22 @@ try {
     # non-elevated process. The child can only open a synthetic test script.
     if (!$Gallery) {
         $fixture=Join-Path $Root "TEMP_Sam's setup.ps1"
-        foreach ($case in 'missing','restricted','service','exit','success') {
-            $expected=@{missing=29;restricted=29;service=34;exit=1;success=0}[$case]
+        foreach ($case in 'missing','restricted','service','exit','success','login') {
+            $expected=@{missing=29;restricted=29;service=34;exit=1;success=0;login=0}[$case]
             if ($case -ne 'missing') {
-                $body='param($Mode,$ClientPid,$Report)'+[Environment]::NewLine
+                $body='param($Mode,$ClientPid,$Report,[switch]$Passwordless)'+[Environment]::NewLine
                 if ($expected -eq 34) {$body+='$Report.Stage=34;$Report.Step="注册服务";throw [ComponentModel.Win32Exception]::new(1069)'}
                 if ($expected -eq 1) {$body+='exit 1'}
                 if ($expected -eq 0) {$body+='if ((Get-ExecutionPolicy -Scope Process) -ne "RemoteSigned") {exit 90}'}
+                if ($case -eq 'login') {$body+=';if (!$Passwordless -or $Mode -ne "Connect") {exit 92}'}
+                if ($case -eq 'success') {$body+=';if ($Passwordless) {exit 93}'}
                 [IO.File]::WriteAllText($fixture,$body,[Text.Encoding]::UTF8)
             }
             $name='Local\HubSetup-'+[guid]::NewGuid().ToString('N')
             $map=New-TeamDiagnosticMap $name
             $diag=@{}
             try {
-                $arguments=New-TeamInstallerArguments $fixture $name
+                $arguments=New-TeamInstallerArguments $fixture $name ($case -eq 'login')
                 # Reproduce the old launch with a Restricted parent. Never inject
                 # the test runner's own execution policy into the child.
                 if ($case -eq 'restricted') {$arguments=$arguments.Replace('-ExecutionPolicy RemoteSigned ','')}
@@ -162,13 +164,67 @@ try {
         } finally {$personal.Dispose();$script:TeamManaged=$false}
         Assert-Team ($control.Names.Count -eq 4 -and !@($control.Names | Where-Object {$_ -ne 'ComsolHubTeam'}).Count) 'only query the Hub service'
         'PASS service readiness without system script rules, independent worker lock'
+        # Build an in-memory definition only. No task, account or service is registered.
+        $make=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-TeamLogonTask'},$true)
+        . ([scriptblock]::Create($make.Extent.Text))
+        $scheduler=New-Object -ComObject Schedule.Service
+        $scheduler.Connect()
+        $who=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $spec=New-TeamLogonTask $scheduler $who $repo
+        $xml=([xml]$spec.XmlText).Task
+        Assert-Team ($xml.Principals.Principal.UserId -eq $who -and $spec.Principal.LogonType -eq 3 -and $spec.Principal.RunLevel -eq 0) 'limited interactive logon only'
+        Assert-Team ($xml.Triggers.LogonTrigger.UserId -eq $who -and $spec.Triggers.Item(1).Type -eq 9 -and $spec.Settings.MultipleInstances -eq 2 -and $spec.Settings.ExecutionTimeLimit -eq 'PT0S') 'login trigger and no job time limit'
+        Assert-Team ($spec.Actions.Item(1).Arguments.EndsWith(('"'+(Join-Path $repo 'cli.ps1')+'" -TeamWorker')) -and $spec.Actions.Item(1).WorkingDirectory -eq $repo) 'fixed worker path'
+        Assert-Team (!(Test-TeamTaskRunning '..\foreign')) 'malformed task name'
+        $script:TeamManaged=$true
+        $script:TeamLogonTask='ComsolHubTeam-'+('a'*32)
+        function Test-TeamTaskRunning($taskName) {$control.TaskRunning -and $taskName -ceq $script:TeamLogonTask}
+        $control.TaskRunning=$true
+        Assert-Team (!(Test-TeamServiceReady)) 'task without lock cannot accept jobs'
+        $guard=[IO.File]::Open((Join-Path $StateDir 'team-worker.lock'),'Open','ReadWrite','None')
+        try {
+            Assert-Team (Test-TeamServiceReady) 'locked logon task ready without service'
+            $control.TaskRunning=$false
+            Assert-Team (!(Test-TeamServiceReady)) 'stopped task fails closed'
+        } finally {$guard.Dispose();$script:TeamManaged=$false;$script:TeamLogonTask=''}
+        'PASS interactive worker definition, account, task and lock checks'
+        # Execute only the passwordless branch against an in-memory task folder.
+        $loginBranch=$ast.Find({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith('if ($Passwordless) {')},$true)
+        $deploy=[scriptblock]::Create($loginBranch.Extent.Text)
+        foreach ($failStart in $false,$true) {
+            $base=Join-Path $StateDir ('TEMP_setup-'+[guid]::NewGuid().ToString('N'))
+            [void][IO.Directory]::CreateDirectory($base)
+            $sid=$who;$flag=Join-Path $base 'team.json';$Passwordless=$true
+            $fixtureTask=[pscustomobject]@{Runs=0;Name='';Removed=$false;Stopped=$false}
+            $fixtureTask | Add-Member ScriptMethod Run {param($arg) $this.Runs++;if ($failStart) {throw 'simulated startup failure'}}
+            $fixtureTask | Add-Member ScriptMethod Stop {param($flags) $this.Stopped=$true}
+            $fixtureTask | Add-Member ScriptMethod RegisterTaskDefinition {
+                param($name,$definition,$flags,$owner,$secret,$type,$acl)
+                if ($flags -ne 2 -or $owner -ne $who -or $secret -or $type -ne 3 -or !$acl.Contains($who)) {throw 'incorrect task registration'}
+                $this.Name=$name
+                return $this
+            }
+            $fixtureTask | Add-Member ScriptMethod DeleteTask {param($name,$flags) if ($name -eq $this.Name) {$this.Removed=$true}}
+            function Get-TeamTaskFolder {return $fixtureTask}
+            function Wait-TeamLock {if (!(Test-Path -LiteralPath $flag)) {throw 'missing registration'}}
+            $failed=$false
+            try {$null=& $deploy} catch {$failed=$true;if (!$failStart) {throw}}
+            Assert-Team ($fixtureTask.Runs -eq 1 -and $failed -eq $failStart) 'start only the newly registered task'
+            if ($failStart) {
+                Assert-Team ($fixtureTask.Removed -and $fixtureTask.Stopped -and !(Test-Path -LiteralPath $flag)) 'rollback failed task startup'
+            } else {
+                $reg=[IO.File]::ReadAllText($flag) | ConvertFrom-Json
+                Assert-Team ($reg.Sid -eq $who -and $reg.Path -eq $repo -and $reg.Task -eq $fixtureTask.Name -and $reg.Version -eq 3) 'verified machine registration'
+            }
+        }
+        'PASS passwordless registration and rollback without Windows changes'
     }
     # Simulate the entire interactive handoff without invoking UAC, SCM or a network peer.
     & {
         $prior=$script:QueueFile
         $script:TeamMachine=Join-Path $StateDir 'team-test.json'
         $state=@{Calls=0;Code=33;Accepted=0;Busy=$false;Ready=$true}
-        function Invoke-TeamDeployment {$state.Calls++;$state.Code}
+        function Invoke-TeamDeployment($diag,$passwordless) {$state.Login=$passwordless;$state.Calls++;$state.Code}
         function Test-TeamServiceReady {$script:TeamManaged -and $state.Ready}
         function Get-Queue {if ($state.Busy) {@{status='running'}}}
         function Read-Team {}
@@ -198,12 +254,15 @@ try {
             $state.Busy=$true;Test-Rejected '作业';$state.Busy=$false
             Assert-Team (!$state.Calls) 'preflight before UAC'
             Test-Rejected '账户授权'
+            $cmd.Passwordless=$true
             $state.Code=34;Test-Rejected '调度服务未就绪'
+            Assert-Team $state.Login 'passwordless choice passed to installer'
             Assert-Team (!$script:TeamManaged -and $script:QueueFile -eq $prior) 'no activation on failed installation'
             $state.Code=0
-            $machine=@{Path=$ScriptDir;Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Version=2}
+            $machine=@{Path=$ScriptDir;Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Version=3;Task=('ComsolHubTeam-'+('b'*32))}
             [IO.File]::WriteAllText($script:TeamMachine,($machine|ConvertTo-Json -Compress))
             $state.Ready=$false;Test-Rejected '尚未就绪'
+            Assert-Team ($script:TeamLogonTask -ceq $machine.Task) 'registration restored in active UI'
             $state.Ready=$true
             Start-WorkerEnrollment $hub $ui $cmd $null
             Assert-Team ($script:TeamManaged -and [ComsolCli.TerminalLink]::TeamManaged -and $script:QueueFile.EndsWith('team-queue.json')) 'managed queue before pairing'
@@ -223,7 +282,7 @@ try {
             Assert-Team ($ui.Phase -eq 'ok' -and !$hub.WorkerEnrollment) 'grant completes enrollment'
         } finally {
             $script:TeamManaged=[ComsolCli.TerminalLink]::TeamManaged=$false
-            $script:QueueFile=$prior;$script:WorkerRoot=$null;$script:TeamMachine=$null
+            $script:QueueFile=$prior;$script:WorkerRoot=$null;$script:TeamMachine=$null;$script:TeamLogonTask=''
         }
     }
     $c=New-TeamProfile '光子学课题组' '张三'
@@ -523,6 +582,7 @@ try {
                                     $dialog.AcceptButton.PerformClick()
                                     $msg=$ui.TakeTeam() | ConvertFrom-Json
                                     $workerCheck.Ok=$workerCheck.Ok -and $msg.Op -eq '接入' -and $msg.Device -eq 'local' -and $msg.Request -cmatch '^[0-9a-f]{32}$' -and !$dialog.AcceptButton.Enabled
+                                    $workerCheck.Ok=$workerCheck.Ok -and ($msg.Passwordless -eq ($op -eq '部署'))
                                     $log=Format-TeamDiagnostic @{Step='启动 ComsolHubTeam 服务';ExitCode=34;Reason='由于登录失败而无法启动服务。';Line=205;Native=1069;Type='Win32Exception';HResult='0x80004005'}
                                     $ui.SetWorkerStatus($msg.Request,'error',('调度服务启动失败'+[string][char]30+$log))
                                     $deadline=[datetime]::UtcNow.AddSeconds(2)
