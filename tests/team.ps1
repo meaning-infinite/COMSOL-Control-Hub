@@ -585,20 +585,36 @@ try {
                     $capture.Stop()
                     try {
                         $buttons=@($dialog.Controls[0].Controls | Where-Object {$_ -is [Windows.Forms.Button]})
+                        $keyDown=$dialog.GetType().GetMethod('OnKeyDown',[Reflection.BindingFlags]'Instance,NonPublic')
+                        $keyDown.Invoke($dialog,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Down)))
+                        if (!$buttons[1].Selected -or !$buttons[1].Focused) {return}
                         foreach($button in $buttons){
                             $button.PerformClick()
                             $dialog.Refresh()
-                            if (!$button.Selected -or $dialog.Controls[1].Controls.Count -lt 10) {break}
+                            $body=$dialog.Controls[1]
+                            $header=$body.Controls['guideHeader']
+                            if (!$header.Visible -or $body.GetChildAtPoint($header.Location) -ne $header) {return}
+                            $lines=@($body.Controls | Where-Object Name -EQ 'guideAction')
+                            $steps=@($body.Controls | Where-Object Name -EQ 'guideStep' | Select-Object -Skip 1)
+                            if (!$button.Selected -or !$lines.Count -or ($steps.Count -and $steps.Count -ne $lines.Count)) {break}
+                            for($row=0;$row -lt $lines.Count;$row++){
+                                $line=$lines[$row]
+                                if ($line.Text -match '[\r\n]' -or $line.PreferredWidth -gt $line.Width -or
+                                    ($row -gt 0 -and $line.Top -lt $lines[$row-1].Bottom)) {return}
+                                if ($steps.Count -and ($steps[$row].Top -ne $line.Top -or [int]$steps[$row].Text -ne $row+1 -or $line.Text -match '[。；]')) {return}
+                            }
                             $check.Pages++
                             $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
                             $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
                             $shot.Save((Join-Path $Gallery "team-$Dpi-guide-$($check.Pages).png"),[Drawing.Imaging.ImageFormat]::Png)
                             $shot.Dispose()
                         }
+                        $keyDown.Invoke($dialog,@([Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Escape)))
+                        $check.Closed=$dialog.DialogResult -eq 'Cancel'
                     } finally {$dialog.DialogResult='Cancel'}
                 })
                 $capture.Start();$guide.PerformClick();$capture.Dispose()
-                Assert-Team ($check.Pages -eq 7 -and !$ui.TakeTeam()) 'all guide pages navigate locally'
+                Assert-Team ($check.Pages -eq 9 -and $check.Closed -and !$ui.TakeTeam()) 'all guide pages navigate locally'
             }
             if ($i -eq 5 -or $i -eq 0) {
                 $rename=Get-BoardControl 'teamRename'

@@ -10,51 +10,172 @@ namespace ComsolCli {
             readonly TeamButton connectNode=new TeamButton{Text="接入计算端",Symbol="\uE710",Selected=true};
             readonly TeamButton updateNodes=new TeamButton{Text="更新全部",Symbol="\uE895"};
             readonly TeamButton teamGuide=new TeamButton{Text="连接指南",Symbol="\uE82D",AccessibleName="打开连接指南"};
-            // Each row names the computer to operate, independently of the current workspace.
-            static readonly string[][] guidePages={
-                new[]{"三端分工","选择你正在操作的电脑","在左侧「本机工作站」打开团队模式。标题里的“本机”和“远端”表示当前查看的位置。",
-                    "管理中控","管理员的电脑。创建团队、邀请成员、分配权限，也可以作为控制端提交作业。",
-                    "计算端","装有 COMSOL 的工作站。接收作业、运行计算、保存文件。每台分别接入。",
-                    "成员控制端","成员自己的电脑。加入团队后提交作业、看进度、取结果。",
-                    "先选线路","只在校内使用，完成校园网接入即可。需要校外访问，再看「校外组网」和「添加线路」。"},
-                new[]{"校园网接入","把计算端加入团队","先确认两台电脑在校内可以互访。只用校园网无需安装 Tailscale。",
-                    "1   管理中控","点「创建团队」，填写团队名和管理员姓名。已有团队可跳过。",
-                    "2   管理中控","在团队概览点「接入计算端」。选计算端可访问的以太网或 Wi-Fi，点「生成邀请」再「复制邀请」。",
-                    "3   计算端","点「接入管理中控」，选专用空目录，粘贴邀请，点「接入」。已配对可直接在「已有配对」选中控。",
-                    "4   管理中控","回到团队概览，确认计算端在线。仅在设备管理里看到配对时，检查计算端是否已接入并同步授权。"},
-                new[]{"邀请成员","让成员用自己的电脑提交","首次加入时保持中控、成员电脑和目标计算端在线。计算端需要能连到成员电脑。",
-                    "1   管理中控","进入「成员与用量」，点「新增成员」。填姓名、选角色，点对勾保存。",
-                    "2   管理中控","点成员行的信封，选成员可访问的中控网卡，生成邀请并私发给本人。",
-                    "3   成员控制端","点「加入团队」，粘贴成员邀请，确认加入。在设备管理核对在线计算端。",
-                    "邀请安全","计算端邀请和成员邀请用途不同。每份限用一次，3 分钟有效。不要发到群聊或截图中。"},
-                new[]{"校外组网","在两台电脑上启用 Tailscale","仅在单位允许时使用。只给需要校外访问的控制端和目标计算端配置。",
-                    "1   两端","安装并打开 Tailscale，点 Log in（登录）。各自用获准账号加入同一专用网络，确认设备在线。",
-                    "2   计算端","打开 Settings（设置），开启 Allow incoming connections（允许传入连接）。按需开启 Run unattended（无人登录时运行）。",
-                    "3   控制端","确认能访问目标计算端。无需开启 Run as exit node（作为出口节点），也无需在路由器映射公网端口。",
-                    "网络权限","只授权必要的用户、设备和端口。校园 VPN 只能访问学校开放的资源，能访问教务系统不代表能访问工作站。"},
-                new[]{"添加线路","为已有配对添加校外线路","先完成校园网配对。等传输结束再修改线路。每个控制端和计算端的组合单独设置。",
-                    "1   计算端","打开「设备管理」，选对应的控制端。在「网络连接」点「飞连 / 组网 · 选择本机接收网卡」。",
-                    "2   计算端","选 Tailscale 组网网卡（通常是 100.x 地址），点「执行所选操作」。点「复制线路」或「复制线路给控制端」。",
-                    "3   控制端","复制收到的「CTUI-NET.」开头的线路。设备管理选对应计算端，点「飞连 / 组网 · 粘贴线路并连接」。",
-                    "4   控制端","在「网络连接」核对实际线路和在线状态。校外打开远程工作区，确认进度可刷新。无需重新配对。"},
-                new[]{"自动选路","校园优先，组网备用","两端保存线路后，启动和掉线重连时自动选择。已连接时保持当前线路，避免中断文件传输。",
-                    "只用校园网","没有组网配置的配对仍走校园网。要停用备用线路，在两端分别选「仅用校园网」，会清除该配对的组网线路。",
-                    "校园地址变了","控制端点「更换本机接收地址」，选网卡。计算端点「粘贴控制端新地址」。原组网线路保留。",
-                    "代理与 VPN","Hub 直接使用 TCP。系统代理一般不介入，TUN 虚拟网卡可能改变路由。先检查 Windows 首选网卡和组网状态。",
-                    "连不上时","确认两端 Hub 已打开，线路属于同一配对。再查目标地址、网络授权和防火墙。不要关闭整机防火墙。"},
-                new[]{"重启与安全","分清组网、Hub 和调度器","Tailscale 负责网络，Hub 负责授权与作业。两者需要分别在线。",
-                    "连接方式","协调服务分发设备信息和访问规则。数据优先加密直连，无法直连时可经加密中继。无需某一台计算端充当总机。",
-                    "重启后","无人值守可让 Tailscale 在登录前运行。Hub 也要启动才能远程访问。「始终免密」调度依赖 Windows 登录，锁屏可继续。",
-                    "掉线后","单台掉线不影响其他在线计算端。全部掉线时无法远程提交，待设备、网络和 Hub 恢复后各自重连。提交中断先查队列。",
-                    "共享电脑","不要共用个人登录凭据。定期检查设备授权和密钥有效期，成员离开时撤销组网和 Hub 两处权限。"}
-            };
+            sealed class GuidePage {
+                public readonly string Name,Icon,Title,Hint,Key,Value;
+                public readonly string[,] Rows;
+                public readonly bool Steps;
+                public GuidePage(string name,string icon,string title,string hint,string[,] rows,
+                                 string key=null,string value="操作"){
+                    Name=name;Icon=icon;Title=title;Hint=hint;Rows=rows;
+                    Steps=key==null;Key=key??"操作端";Value=value;
+                }
+            }
+            GuidePage[] ConnectionGuide(){
+                return new GuidePage[]{
+                    new GuidePage("三端分工","\uE716","先选对电脑","标题里的「本机」和「远端」表示当前查看的位置。",new[,]{
+                        {"管理中控","管理员的电脑，负责建团队、发邀请和授权。"},
+                        {"计算端","安装 COMSOL 的工作站，负责计算和保存文件。"},
+                        {"成员控制端","成员的电脑，用于提交作业、看进度和取结果。"},
+                        {"只用校园网","无需安装 Tailscale。"},
+                        {"需要校外访问","已有配对从「校外组网」开始。"},
+                        {"管理员提交作业","管理中控也可作为控制端。"}
+                    },"角色或场景","说明"),
+                    new GuidePage("创建团队","\uE710","创建团队","仅管理员首次使用时需要。已有团队可跳过本页。",new[,]{
+                        {"管理员电脑","选择「本机工作站」"},
+                        {"管理员电脑","打开「团队模式」"},
+                        {"管理员电脑","点击「创建团队」"},
+                        {"管理员电脑","填写「团队名称」"},
+                        {"管理员电脑","确认「管理员姓名」"},
+                        {"管理员电脑","点击弹窗底部的「创建团队」"},
+                        {"管理中控","确认标题显示「本机 · 管理中控」"}
+                    }),
+                    new GuidePage("校园网接入","\uE968","接入一台计算端","两台电脑须能互访。每份邀请限一台计算端，3 分钟有效。",new[,]{
+                        {"管理中控","打开「团队概览」"},
+                        {"管理中控","点击「接入计算端」"},
+                        {"管理中控","选择计算端可访问的以太网或 Wi-Fi 网卡"},
+                        {"管理中控","点击「生成邀请」"},
+                        {"管理中控","点击「复制邀请」"},
+                        {"管理中控","将邀请私发给计算端负责人"},
+                        {"计算端","选择「本机工作站」"},
+                        {"计算端","打开「团队模式」"},
+                        {"计算端","点击「接入管理中控」"},
+                        {"计算端","为「团队根目录」选择专用空目录"},
+                        {"计算端","在「计算端邀请」中粘贴邀请"},
+                        {"计算端","点击「接入」"},
+                        {"管理中控","在「团队概览」确认计算端在线"}
+                    }),
+                    new GuidePage("邀请成员","\uE8FA","让成员加入团队","三端保持在线。成员邀请仅限本人使用，3 分钟内有效。",new[,]{
+                        {"管理中控","打开「"+teamTabs[1]+"」"},
+                        {"管理中控","点击「新增成员」"},
+                        {"管理中控","填写成员姓名"},
+                        {"管理中控","选择成员角色"},
+                        {"管理中控","点击对勾保存"},
+                        {"管理中控","点击该成员行的「邀请」"},
+                        {"管理中控","选择成员可访问的中控网卡"},
+                        {"管理中控","点击「生成邀请」"},
+                        {"管理中控","点击「复制邀请」"},
+                        {"管理中控","将邀请私发给该成员"},
+                        {"成员控制端","打开「团队模式」"},
+                        {"成员控制端","点击「加入团队」"},
+                        {"成员控制端","在「成员邀请」中粘贴邀请"},
+                        {"成员控制端","点击弹窗底部的「加入团队」"}
+                    }),
+                    new GuidePage("校外组网","\uE774","启用 Tailscale","仅在单位允许时使用。控制端指提交作业的电脑，也可以是管理中控。",new[,]{
+                        {"两端分别操作","安装 Tailscale"},
+                        {"两端分别操作","打开 Tailscale"},
+                        {"两端分别操作","点击 Log in（登录）"},
+                        {"两端分别操作","用各自获准的账号登录同一个专用网络"},
+                        {"计算端","打开 Settings（设置）"},
+                        {"计算端","开启 Allow incoming connections（允许传入连接）"},
+                        {"计算端","按需开启 Run unattended（无人值守）"},
+                        {"控制端","确认 Tailscale 中的目标计算端在线"}
+                    }),
+                    new GuidePage("添加线路","\uE71B","为已有配对添加校外线路","每对设备只需设置一次。请等文件传输结束后再修改线路。",new[,]{
+                        {"计算端","打开「设备管理」"},
+                        {"计算端","选中要接入的控制端"},
+                        {"计算端","在「飞连 / 组网」点击「选择本机接收网卡」"},
+                        {"计算端","选择「Tailscale 组网」网卡（通常为 100.x）"},
+                        {"计算端","点击「执行所选操作」"},
+                        {"计算端","点击「复制线路」或「复制线路给控制端」"},
+                        {"计算端","将线路私发给对应控制端"},
+                        {"控制端","复制收到的整条线路（以 CTUI-NET. 开头）"},
+                        {"控制端","打开「设备管理」"},
+                        {"控制端","选中对应的计算端"},
+                        {"控制端","在「飞连 / 组网」点击「粘贴线路并连接」"},
+                        {"控制端","在「网络连接」确认当前线路"},
+                        {"控制端","打开远程工作区"}
+                    }),
+                    new GuidePage("自动选路","\uE8AB","什么时候会切换线路","在「设备管理」的「网络连接」查看实际使用的线路。",new[,]{
+                        {"仅配对校园网","只走校园直连，不需要组网软件。"},
+                        {"两条线路可用","启动或重连时优先校园直连。"},
+                        {"校园网不可达","自动尝试已保存的组网线路。"},
+                        {"连接稳定","保持当前线路，避免中断文件传输。"},
+                        {"仅保留校园网","两端分别点「仅用校园网」，清除备用线路。"},
+                        {"校园 VPN","访问范围取决于学校授权和路由。"},
+                        {"Tailscale","数据优先加密直连，必要时经加密中继。"},
+                        {"协调服务","负责分发设备信息与访问规则。"}
+                    },"情况","连接方式"),
+                    new GuidePage("连接排查","\uE9D9","连接排查","已有配对通常无需删除。先核对操作端和目标设备。",new[,]{
+                        {"已有配对","计算端在「接入管理中控」的「已有配对」中选择中控。"},
+                        {"团队页缺设备","在计算端检查管理中控授权是否已同步。"},
+                        {"校园地址变更","控制端点「更换本机接收地址」。"},
+                        {"选择新地址后","计算端点「粘贴控制端新地址」。"},
+                        {"组网不通","控制端核对线路是否来自对应的计算端。"},
+                        {"端口超时","在接收端核对该端口的防火墙授权。"},
+                        {"系统代理","Hub 使用 TCP 直连，一般不受系统代理影响。"},
+                        {"开启 TUN","在控制端核对 Windows 首选网卡。"},
+                        {"提交时断线","重提之前先查作业队列。"}
+                    },"情况","检查项"),
+                    new GuidePage("重启与安全","\uEA18","重启与安全","无人值守只维持组网。远程访问还需要计算端 Hub 在线。",new[,]{
+                        {"重启后","Tailscale 无人值守模式可在 Windows 登录前运行。"},
+                        {"始终免密","Hub 调度需要 Windows 登录，锁屏可继续运行。"},
+                        {"单台掉线","其他在线计算端仍可用。"},
+                        {"全部掉线","远程提交暂停，设备联网且 Hub 恢复后各自重连。"},
+                        {"账号","每人使用自己的账号。"},
+                        {"邀请","不要在群聊或截图中公开邀请。"},
+                        {"访问权限","只开放必要的用户、设备和端口。"},
+                        {"公网","无需在路由器映射端口。"},
+                        {"出口节点","无需开启 Run as exit node（作为出口节点）。"},
+                        {"密钥","定期检查组网设备的密钥有效期。"},
+                        {"成员离开","在组网管理后台撤销该成员的访问权限。"},
+                        {"成员离开","在 Hub 中撤销该成员的授权。"}
+                    },"项目","说明")
+                };
+            }
+            void FillGuide(TeamCanvas body,GuidePage page){
+                body.SuspendLayout();
+                body.AutoScrollPosition=Point.Empty;
+                while(body.Controls.Count>0)body.Controls[0].Dispose();
+                int x=U(22),y=U(14),width=body.Width-2*x-SystemInformation.VerticalScrollBarWidth;
+                int step=page.Steps?U(66):0,key=page.Steps?U(124):U(148);
+                int textWidth=width-step-key-U(12);
+                Action<string,string,Font,Color,int,int,int> cell=delegate(string name,string text,Font font,Color color,int left,int w,int h){
+                    var label=Caption(text,color);
+                    label.Name=name;label.Font=font;label.AutoEllipsis=false;
+                    if(name=="guideRole"||name=="guideStep")label.Padding=new Padding(U(10),0,0,0);
+                    label.SetBounds(left,y,w,h);
+                    body.Controls.Add(label);
+                };
+                cell("guideTitle",page.Title,headingFont,Navy,x,width,U(36));y+=U(36);
+                cell("guideHint",page.Hint,metaFont,Slate,x,width,U(30));y+=U(40);
+                for(int i=-1;i<page.Rows.GetLength(0);i++){
+                    bool header=i<0;
+                    string role=header?page.Key:page.Rows[i,0];
+                    string text=header?page.Value:page.Rows[i,1];
+                    Font font=header?metaFont:bodyFont;
+                    int h=header?U(32):Math.Max(U(35),TextRenderer.MeasureText(text,font,new Size(textWidth,0),
+                        TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height+U(10));
+                    if(page.Steps)cell("guideStep",header?"步骤":(i+1).ToString("00"),font,Slate,x,step,h);
+                    Color ink=role=="计算端"?Jade:Ocean;
+                    cell("guideRole",role,font,header?Slate:page.Steps?ink:Navy,x+step,key,h);
+                    cell(header?"guideHeader":"guideAction",text,font,header?Slate:Navy,x+step+key,header?width-step-key:textWidth,h);
+                    if(header){
+                        foreach(Control c in body.Controls)if(c.Top==y)c.BackColor=Paper;
+                    }
+                    y+=h;
+                    var rule=new Panel{BackColor=Stroke};
+                    rule.SetBounds(x,y,width,1);body.Controls.Add(rule);y++;
+                }
+                body.AutoScrollMinSize=new Size(0,y+U(16));
+                body.ResumeLayout(true);
+            }
             void ShowTeamGuide(){
                 if(teamDialog)return;
                 teamDialog=true;
                 try{
-                    using(var d=TeamSheet("团队模式 · 连接指南",U(526))){
-                        d.ClientSize=new Size(Math.Min(U(820),Screen.FromControl(this).WorkingArea.Width-U(40)),d.ClientSize.Height);
-                        int rail=U(172),pad=U(24);
+                    using(var d=TeamSheet("团队模式 · 连接指南",U(644))){
+                        d.ClientSize=new Size(Math.Min(U(888),Screen.FromControl(this).WorkingArea.Width-U(40)),d.ClientSize.Height);
+                        int rail=U(172);
                         var nav=new TeamCanvas{BackColor=Paper,AutoScroll=true,AccessibleName="指南目录"};
                         nav.SetBounds(0,0,rail,d.ClientSize.Height);
                         var body=new TeamCanvas{BackColor=Snow,AutoScroll=true,AccessibleName="指南正文"};
@@ -63,28 +184,9 @@ namespace ComsolCli {
                         var heading=Caption("连接指南",Navy);heading.Font=sectionFont;
                         heading.SetBounds(U(20),U(14),rail-U(32),U(40));nav.Controls.Add(heading);
                         var buttons=new List<TeamButton>();
-                        string[] icons={"\uE716","\uE968","\uE8FA","\uE774","\uE71B","\uE8AB","\uEA18"};
+                        var guidePages=ConnectionGuide();
                         Action<int> show=delegate(int index){
-                            var page=guidePages[index];
-                            body.SuspendLayout();
-                            body.AutoScrollPosition=Point.Empty;
-                            while(body.Controls.Count>0)body.Controls[0].Dispose();
-                            int y=U(18),width=body.Width-pad*2-SystemInformation.VerticalScrollBarWidth;
-                            Action<string,Font,Color> line=delegate(string text,Font font,Color ink){
-                                var label=Caption(text,ink);
-                                label.Font=font;label.AutoEllipsis=false;label.TextAlign=ContentAlignment.TopLeft;
-                                int height=TextRenderer.MeasureText(text,font,new Size(width,0),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height+U(5);
-                                label.SetBounds(pad,y,width,height);
-                                body.Controls.Add(label);y+=height;
-                            };
-                            line(page[1],headingFont,Navy);y+=U(5);
-                            line(page[2],bodyFont,Slate);
-                            for(int i=3;i<page.Length;i+=2){
-                                y+=U(15);line(page[i],sectionFont,Ocean);
-                                line(page[i+1],bodyFont,Navy);
-                            }
-                            body.AutoScrollMinSize=new Size(0,y+pad);
-                            body.ResumeLayout(true);
+                            FillGuide(body,guidePages[index]);
                             for(int i=0;i<buttons.Count;i++){
                                 buttons[i].Selected=i==index;
                                 buttons[i].Invalidate();
@@ -92,7 +194,7 @@ namespace ComsolCli {
                         };
                         for(int i=0;i<guidePages.Length;i++){
                             int slot=i;
-                            var b=new TeamButton{GuideItem=true,Text=guidePages[i][0],Symbol=icons[i],Font=bodyFont,TabIndex=i};
+                            var b=new TeamButton{GuideItem=true,Text=guidePages[i].Name,Symbol=guidePages[i].Icon,Font=bodyFont,TabIndex=i};
                             b.SetBounds(U(10),U(66+46*i),rail-U(20),U(42));
                             b.Click+=delegate{show(slot);};
                             buttons.Add(b);nav.Controls.Add(b);

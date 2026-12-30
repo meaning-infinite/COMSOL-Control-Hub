@@ -386,7 +386,7 @@ try {
                         $item.PerformClick()
                         $dialog.Refresh()
                         $body=$dialog.Controls[1]
-                        $guideCheck.Ok=$item.Selected -and $body.Controls.Count -eq 10 -and
+                        $guideCheck.Ok=$item.Selected -and @($body.Controls | Where-Object Name -EQ "guideAction").Count -eq 13 -and
                             (($body.Controls[0].ForeColor.GetBrightness() -gt $body.BackColor.GetBrightness()) -eq ($j -eq 2))
                         $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
                         try {
