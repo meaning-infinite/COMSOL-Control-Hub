@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+param([string]$Gallery)
 $ErrorActionPreference='Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 $folder=Join-Path ([IO.Path]::GetTempPath()) ('TEMP_transfer_'+[guid]::NewGuid().ToString('N'))
@@ -75,6 +76,62 @@ $left.Go($driver,0)
 Wait-Folder
 $right.Go('D:\',0)
 Reply-Folder 'D:\'
+# Select a second worker in the normal transfer page. A stale reply must not
+# make the wrong directory selectable, and targets outside the scope stay hidden.
+$items=[ComsolCli.DeviceInfo[]]@(
+    [ComsolCli.DeviceInfo]@{Id='local';Online=$true},
+    [ComsolCli.DeviceInfo]@{Id='legacy';Name='计算端 A';Online=$true;Controller=$true;Paired=$true;FileScope='personal';DiskAccess=5;FolderCopy=$true},
+    [ComsolCli.DeviceInfo]@{Id='second';Name='计算端 B';Online=$true;Controller=$true;Paired=$true;FileScope='personal';DiskAccess=3;FolderCopy=$true},
+    [ComsolCli.DeviceInfo]@{Id='other';Name='其他团队';Online=$true;Controller=$true;Paired=$true;FileScope='team/member';DiskAccess=7;FolderCopy=$true})
+$ui.SetDevices($items)
+$page.Sync()
+(Field 'results').Items[0].Selected=$true
+(Field 'selection').Paused=$true
+$forward=Field 'forward'
+if(!$forward.Enabled){throw 'no peer transfer action'}
+$picker=@{Ticks=0;Ok=$false}
+$timer=[Windows.Forms.Timer]::new();$timer.Interval=100
+$timer.add_Tick({
+    $dialog=[Windows.Forms.Application]::OpenForms|Where-Object Text -eq '复制到计算端'|Select-Object -First 1
+    if(!$dialog){return}
+    try {
+        $picker.Ticks++
+        if ($picker.Ticks -gt 60){throw 'target picker timeout'}
+        $combo=$dialog.Controls|Where-Object AccessibleName -eq '目标计算端'
+        $choices=$dialog.Controls|Where-Object AccessibleName -eq '目标子目录'
+        if($combo.Items.Count -ne 1 -or $combo.SelectedItem -ne '计算端 B'){throw 'unfiltered targets'}
+        $message=$ui.Next(0)
+        if ($message) {
+            if($message.Kind -ne 'PeerBrowse' -or $message.PeerId -ne 'second'){throw 'browse command'}
+            $ui.Notify('')
+            $ui.SetPeerFolders('expired',$null,'wrong response')
+            $row=if (!$message.Name) {"E:\`t-1`t0"}else{"下一层`t-1`t0"}
+            $ui.SetPeerFolders($message.BrowseToken,[string[]]@($row),'')
+        } elseif($dialog.AcceptButton.Enabled){
+            if($Gallery){
+                $img=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
+                $dialog.DrawToBitmap($img,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
+                $img.Save((Join-Path $Gallery 'TEMP_peer_picker.png'));$img.Dispose()
+            }
+            $timer.Stop();$picker.Ok=$true;$dialog.AcceptButton.PerformClick()
+        } elseif($choices.Items.Count){
+            $choices.SelectedIndex=0
+            [Windows.Forms.Control].GetMethod('OnDoubleClick',$flags).Invoke($choices,@([EventArgs]::Empty))
+        }
+    } catch {$picker.Failure=$_.Exception.Message;$timer.Stop();$dialog.DialogResult='Cancel'}
+})
+$timer.Start();$forward.PerformClick();$timer.Dispose()
+if(!$picker.Ok){throw "target dialog $($picker.Failure)"}
+$pending=(Field 'history').Items[0].Tag
+if($pending.Command.Kind -ne 'PeerCopy' -or $pending.Command.JobDir -ne 'D:\双端测试.txt' -or $pending.Command.Name -ne 'E:\' -or $pending.Command.PeerId -ne 'second'){throw 'wrong peer command'}
+if($Gallery){
+    $img=[Drawing.Bitmap]::new($page.Width,$page.Height)
+    $page.DrawToBitmap($img,[Drawing.Rectangle]::new(0,0,$page.Width,$page.Height))
+    $img.Save((Join-Path $Gallery 'TEMP_peer_transfer.png'));$img.Dispose()
+}
+$remove=$page.GetType().GetMethod('Remove',$flags)
+$remove.Invoke($page,[object[]]@($pending));$remove.Invoke($page,[object[]]@($pending))
+(Field 'selection').Paused=$false
 $left.Go($PWD.Path,0)
 Wait-Folder
 $directory=(Field 'local').Items | Where-Object Text -eq 'driver'
@@ -254,11 +311,37 @@ if($lines -ge 1 -and $lines -le 6) {
     'PASS high-resolution wheel deltas use the system line count'
 }
 if($list.ContextMenuStrip.Items.Count -ne 6){throw 'file menu'}
-if((Field 'results').ContextMenuStrip.Items.Count -ne 6){throw 'peer menu'}
+if((Field 'results').ContextMenuStrip.Items.Count -ne 7 -or '复制到计算端…' -notin (Field 'results').ContextMenuStrip.Items.Text){throw 'peer menu'}
+$scope=('a'*32)+'/'+('b'*32)
+$items[1].FileScope=$items[2].FileScope=$scope
+$items[1].DiskAccess=7
+$ui.SetDevices($items)
+$ui.SetDiskAccess('legacy',7)
+$page.Sync()
+Wait-Folder
+$cmd=$ui.Next(200)
+if($cmd.Kind -ne 'DiskList' -or $cmd.JobDir -ne '' -or (Field 'history').Items.Count){throw 'team session isolation'}
+$ui.Notify('')
+$ui.SetDiskRows('legacy','',[string[]]@("T:\`t-1`t0","J:\`t-1`t0"),'')
+$page.Sync()
+$teamRows=(Field 'results').Items
+if($teamRows.Count -ne 2 -or !($teamRows.Text -like '*我的传输文件*') -or !($teamRows.Text -like '*只读*')){throw 'team volumes'}
+$right.Go('J:\',0)
+Reply-Folder 'J:\'
+if((Field 'results').Items.Count -ne 1 -or (Field 'send').Enabled){throw 'job root is not an upload target'}
+$items[1].FileScope=('a'*32)+'/'+('c'*32)
+$ui.SetDevices($items)
+$page.Sync()
+if((Field 'results').Items.Count -or $right.Current.Location -ne '磁盘'){throw 'files left visible after member change'}
+Wait-Folder
+'PASS scoped team tabs, readonly job drives, identity change'
 'STUDIO TRANSFER PASS'
 } finally {
     if($page){$page.Dispose()}
     foreach($id in 'local','legacy'){ [IO.File]::Delete((Join-Path $folder "transfer-$id.txt")) }
+    foreach($member in 'b','c'){
+        [IO.File]::Delete((Join-Path $folder ('transfer-legacy-'+('a'*32)+'-'+($member*32)+'.txt')))
+    }
     [IO.Directory]::Delete($folder)
     Pop-Location
 }

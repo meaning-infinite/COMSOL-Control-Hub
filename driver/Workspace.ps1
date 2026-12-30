@@ -345,6 +345,22 @@ function Step-WorkspaceServer($link,$state,$session,$ui,$controllers,$name='',$u
         $mask=[int]$state.Actor.Mask
         if (!$state.Team.RootSelected) {$mask=$mask -band 1}
         $link.TeamGrant($mask,[int]$state.Actor.Agent,[string]$state.Actor.Id)
+        # Resolve only the authenticated member's roots, never a controller path.
+        $owner=[string]$state.Actor.Id
+        if ($state.Team.RootSelected -and $state.Team.Authority -and !$state.Team.Dissolved -and
+            $state.Team.Expires -and $owner -cmatch '^(center|[a-f0-9]{32})$' -and ($mask -band 1)) {
+            if ($state.FilesOwner -cne $owner -or $state.FilesVersion -ne $state.Team.Revision) {
+                $base=Get-TeamMemberRoot $state.Team $owner
+                $output=Get-TeamMemberRoot $state.Team $owner 'Output'
+                $inputRoot=Get-TeamMemberRoot $state.Team $owner 'Input'
+                $solved=Get-TeamMemberRoot $state.Team $owner 'Solved'
+                $state.FileRoots=[string[]]@((Join-Path $base '文件传输'),(Join-Path $output '作业'),
+                    $(if ($inputRoot -ne $output){Join-Path $inputRoot '作业'}),
+                    $(if ($solved -ne $output -and $solved -ne $inputRoot){Join-Path $solved '作业'}))
+                $state.FilesOwner=$owner;$state.FilesVersion=$state.Team.Revision
+            }
+            $link.MemberStorage($owner,$state.FileRoots,([datetimeoffset]::Parse($state.Team.Expires)).UtcDateTime.Ticks)
+        } else {$link.MemberStorage('',$null,0)}
         if ($state.TeamRevision -ne $state.Team.Revision) {
             $state.Next=[datetime]::MinValue;$state.TeamRevision=$state.Team.Revision
         }
@@ -592,7 +608,11 @@ function Step-WorkspaceClient($link,$state,$ui,$catalog,[bool]$active=$true) {
     $visible=$active -and $ui.Remote
     $done=$link.Finish()
     if($done){
-        if ($done.Action -eq 10) {
+        if ($done.BrowseToken) {
+            $ui.SetPeerFolders($done.BrowseToken,$done.DiskRows,$done.Result)
+        } elseif ($done.RelayTarget) {
+            # The source queue owns the single visible receipt.
+        } elseif ($done.Action -eq 10) {
             if (!$done.Accepted){ $ui.Notify('团队操作未生效，请检查权限及最新队列') }
             elseif ($done.RemotePath) {
                 $action=ConvertFrom-Json -InputObject $done.RemotePath

@@ -160,7 +160,18 @@ try {
             $inbound.Link.Paired -and !$inbound.Enroll
         }
         $joined=Get-TeamActor (Read-Team) $inbound.Link.Workspace
-        Assert-Update ($guestNode.Link.Paired -and $joined.Id -ceq $member -and $joined.Mask -eq 7 -and !$joined.Agent -and !$inbound.Link.DiskMask) 'member auto-connected with job-only grant'
+        Assert-Update ($guestNode.Link.Paired -and $joined.Id -ceq $member -and $joined.Mask -eq 7 -and !$joined.Agent -and !$inbound.Link.DiskMask) 'no file access before first authenticated workspace sync'
+        Wait-Pair {
+            Step-WorkspaceServer $inbound.Link $inbound.State $session $computeUi $controllers '成员端' $updates
+            Step-WorkspaceClient $guestNode.Link $guestNode.State $guestUi @() $false
+            $guestNode.State.Frame.Team.Me -ceq $member
+        }
+        Assert-Update ($guestNode.State.Frame.DiskMask -eq 7 -and !$guestNode.State.Frame.DiskEdit -and
+            (Get-HubFileScope $guestNode.State.Frame) -ceq ($id+'/'+$member) -and !$inbound.Link.Allows(9,$true)) 'member file access follows roster and authenticated identity'
+        $browse=[ComsolCli.WorkspaceRequest]@{Action=7;RemotePath='T:\'}
+        Assert-Update ($guestNode.Link.Queue($browse)) 'browse private transfer root'
+        Wait-Pair {$guestNode.Link.Read(-1).Stage -eq 'ready'}
+        Assert-Update ($guestNode.Link.Finish().Accepted -and [IO.Directory]::Exists((Join-Path (Get-TeamMemberRoot (Read-Team) $member) '文件传输'))) 'private transfer directory created only on its worker'
         Assert-Update (!$clients.Offer -and !$guest.Joining.Link.Paired) 'ticket cannot create a persistent management pairing'
         $client.Link.GrantForUpdate($true);$server.Link.GrantForUpdate($true)
         $server.State.Next=[datetime]::MinValue

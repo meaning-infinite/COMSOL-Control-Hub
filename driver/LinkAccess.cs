@@ -102,6 +102,7 @@ namespace ComsolCli {
         public void TeamGrant(int mask,int agent,string owner=""){
             lock(gate){
                 if(teamMask==mask&&teamAgent==agent&&teamOwner==owner)return;
+                if(teamOwner!=owner||mask==0)files=null;
                 teamOwner=owner;
                 teamMask=mask;teamAgent=agent;published="";lastSent="";AccessRevision++;
             }
@@ -109,8 +110,8 @@ namespace ComsolCli {
         bool ManagedPeer {get{return TeamManaged&&paired&&!personal;}}
         int agentMask, peerMask=7;
         bool shareWindow=true, manualDisk, manualMove;
-        public int DiskEdit {get{lock(gate)return DiskMask==0?0:manualMove?2:1;}}
-        public int DiskMask {get{lock(gate)return !ManagedPeer&&paired&&!personal&&manualDisk&&(peerMask&Inspect)!=0?peerMask:0;}}
+        public int DiskEdit {get{lock(gate)return ManagedPeer||DiskMask==0?0:manualMove?2:1;}}
+        public int DiskMask {get{lock(gate)return ManagedPeer?MemberAccess:paired&&!personal&&manualDisk&&(peerMask&Inspect)!=0?peerMask:0;}}
         public bool UnscopedJobs {get{return modelScope==""&&resultScope==""&&Allows(0,false);}}
         public bool ShareWindow {get{return !ManagedPeer&&shareWindow&&modelScope==""&&resultScope==""&&Allows(0,false);}}
         public const int Inspect=1, Submit=2, Download=4, ReadResult=8, UpdateHub=16;
@@ -256,25 +257,25 @@ namespace ComsolCli {
             if(worker)entries.Add("同步本窗口作业进度    "+Flag(ShareWindow));
             if(!worker)entries.Add("Agent    读取结果表格    "+Flag((agentMask&ReadResult)!=0));
             if(CanGrantUpdate)entries.Add("Agent    "+(worker?"允许对方更新本机中台":"更新此计算端中台")+"    "+Flag((agentMask&UpdateHub)!=0));
-            if(worker)entries.Add("人工文件整理 · 允许重命名与移动    "+Flag(manualMove));
-            if(worker)entries.Add("人工文件访问 · 全部本地盘浏览、读取及新增    "+Flag(manualDisk));
+            if(worker&&!ManagedPeer)entries.Add("人工文件整理 · 允许重命名与移动    "+Flag(manualMove));
+            if(worker&&!ManagedPeer)entries.Add("人工文件访问 · 全部本地盘浏览、读取及新增    "+Flag(manualDisk));
             if(!worker&&!String.IsNullOrEmpty(McpEntry))entries.Add("复制 MCP 启动命令");
             entries.Add("返回");
             return entries.ToArray();
         }
         public void Permissions(){
             bool worker=paired&&!personal;
-            Display("policy",worker?"计算端权限":"Agent 权限",worker?
+            Display("policy",worker?"计算端权限":"Agent 权限",ManagedPeer?"团队文件限定在成员自己的目录。查看、提交和下载分别控制浏览、新增和读取。":worker?
                 "人工文件访问独立于作业目录限制，仅供配对控制端，按查看、提交、下载权限分别浏览、新增、读取。":
                 "仅开放已开启的操作。远程操作还需计算端授权。",PermissionOptions());
         }
         void ChangePermission(int index){
             int offset=paired&&!personal?6:0;
             if(index==choices.Length-1){Home();return;}
-            if(offset>0&&index==choices.Length-3){
+            if(offset>0&&!ManagedPeer&&index==choices.Length-3){
                 manualMove=!manualMove;SavePermissions();Permissions();return;
             }
-            if(offset>0&&index==choices.Length-2){
+            if(offset>0&&!ManagedPeer&&index==choices.Length-2){
                 manualDisk=!manualDisk;if(!manualDisk)manualMove=false;SavePermissions();Permissions();return;
             }
             if(offset>0&&index==9){

@@ -67,6 +67,7 @@ namespace ComsolCli {
 '@
 Add-Type -TypeDefinition $source -ReferencedAssemblies System.dll,System.Core.dll,System.Security.dll,System.Windows.Forms.dll,System.Web.Extensions.dll
 . (Join-Path $repo 'driver/Workspace.ps1')
+. (Join-Path $repo 'driver/DeviceHub.ps1')
 
 function Assert($test,$name) { if (-not $test) { throw $name }; Write-Output "PASS $name" }
 function Hash-Bytes([byte[]]$data) {
@@ -431,6 +432,95 @@ try {
     [ComsolCli.TerminalLink]::SetPeerMask($b,7,0)
     [ComsolCli.TerminalLink]::ToggleDiskFixture($b)
     Assert (!$b.DiskMask -and !(Invoke-DiskFixture 7 $folder).Accepted) 'revocation stops stale client before listing'
+    # Two independent TLS pairs. The second worker never sees the controller's paths.
+    $other=[IO.Directory]::CreateDirectory((Join-Path $base 'second')).FullName
+    $c=[ComsolCli.TerminalLink]::new($control,(Join-Path $control 'second.pair'),$false)
+    $d=[ComsolCli.TerminalLink]::new($other,(Join-Path $other 'second.pair'),$false)
+    function Publish-Disk($server,$client,$frame){
+        $server.Publish(($frame|ConvertTo-Json -Compress))
+        for($i=0;$i -lt 250;$i++){
+            if ($client.Snapshot() -like '*DiskMask*') {return}
+            Start-Sleep -Milliseconds 20
+        }
+        throw 'waiting for file capability'
+    }
+    function Copy-Fixture($source,$dest,[bool]$treeCopy=$false){
+        if (!$a.CopyToPeer($c,$source,$dest,$treeCopy)) {throw "relay not queued $source"}
+        $receipt=Finish-Request $a
+        $otherReceipt=Finish-Request $c
+        if (!$receipt.Accepted -or !$otherReceipt.RelayTarget) {throw "relay failed $($receipt.Result)"}
+        $receipt.Result
+    }
+    try {
+        [ComsolCli.TerminalLink]::PairFixture($c,$d)
+        [ComsolCli.TerminalLink]::SetPeerMask($d,7,0)
+        if (!$d.DiskMask) {[ComsolCli.TerminalLink]::ToggleDiskFixture($d)}
+        if (!$b.DiskMask) {[ComsolCli.TerminalLink]::ToggleDiskFixture($b)}
+        Publish-Disk $d $c @{DiskMask=7;FolderTransfer=1}
+        Assert (!$a.CopyToPeer($a,$dst,$other,$false)) 'cannot relay to same pairing'
+        $receipt=Copy-Fixture $bigSaved $other
+        Assert ((Hash-File (Join-Path $other ([IO.Path]::GetFileName($bigSaved)))) -eq $bigHash) 'relay file larger than 64 MiB without controller staging'
+        $relayHash=Hash-File $copy
+        $file=Join-Path $other $name
+        [IO.File]::WriteAllText($file,'keep')
+        $receipt=Copy-Fixture $copy $other
+        Assert ((Hash-File (Join-Path $other ([IO.Path]::GetFileName($copy)))) -eq $relayHash -and [IO.File]::ReadAllText($file) -eq 'keep') 'stream remote file between authenticated workers'
+        $receipt=Copy-Fixture $copy $other
+        Assert ($receipt -like '* (2) (2).bin' -and [IO.File]::Exists($copy)) 'relay never replaces or moves source'
+        $receipt=Copy-Fixture $remoteTree $other $true
+        $destTree=Join-Path $other ([IO.Path]::GetFileName($remoteTree))
+        Assert ([IO.Directory]::Exists((Join-Path $destTree '子目录\空目录')) -and (Hash-File (Join-Path $destTree '子目录\样品.bin')) -eq $srcHash) 'relay folder tree with empty directory'
+        [ComsolCli.TerminalLink]::TeamManaged=$true
+        $owner='d'*32
+        $grant=[datetime]::MaxValue.Ticks
+        $in=Join-Path $compute 'member'
+        $out=Join-Path $other 'member'
+        $b.TeamGrant(7,0,$owner);$d.TeamGrant(7,0,$owner)
+        $b.MemberStorage($owner,[string[]]@($in,$folder,'',''),$grant)
+        $d.MemberStorage($owner,[string[]]@($out,'','',''),$grant)
+        $team=@{TeamId='a'*32;Me=$owner;Bound=$true}
+        $frame=@{DiskMask=7;FolderTransfer=1;TeamVersion=1;Team=$team;HubVersion='v5.4.0'}
+        Publish-Disk $b $a $frame
+        Assert (!$a.CopyToPeer($c,'J:\file',$other,$false)) 'team cannot copy to a personal device'
+        $team.TeamId='f'*32
+        Publish-Disk $d $c $frame
+        Assert (!$a.CopyToPeer($c,'J:\file','T:\',$false)) 'reject cross-team relay'
+        $team.TeamId='a'*32
+        $team.Me='b'*32
+        Publish-Disk $d $c $frame
+        Assert (!$a.CopyToPeer($c,'J:\file','T:\',$false)) 'reject cross-member relay'
+        $team.Me=$owner
+        Publish-Disk $d $c $frame
+        $roots=Invoke-DiskFixture 7 ''
+        Assert ($roots.Accepted -and $roots.DiskRows.Count -eq 2 -and $roots.DiskRows[0].StartsWith('T:\')) 'only virtual member volumes'
+        Assert (!(Invoke-DiskFixture 7 $folder).Accepted -and !(Invoke-DiskFixture 7 'T:\..\').Accepted -and !(Invoke-DiskFixture 8 'J:\').Accepted) 'deny physical, parent and job writes'
+        Assert (!$b.Allows(9,$true) -and !$b.DiskEdit) 'no Agent or unmanaged edits'
+        $relayUi=[pscustomobject]@{Remote=$true;ActiveDeviceId='left';Token=''}
+        $relayUi | Add-Member ScriptMethod Notify {param($message)}
+        $relayUi | Add-Member ScriptMethod SetPeerFolders {param($token,$rows,$message) if (!$message) {$this.Token=$token}}
+        $devices=@{left=@{Id='left';Link=$a;State=@{Frame=$frame}};right=@{Id='right';Link=$c;State=@{Frame=$frame}}}
+        $cmd=@{Kind='PeerBrowse';DeviceId='left';PeerId='right';FileScope=($team.TeamId+'/'+$owner);Name='T:\';BrowseToken='test'}
+        Invoke-HubFileCopy @{Devices=$devices} $cmd $relayUi
+        [ComsolCli.TerminalLink]::WaitFixture($c,'ready')
+        Step-WorkspaceClient $c $devices.right.State $relayUi @() $false
+        Assert ($relayUi.Token -eq 'test') 'destination browse routes its own receipt'
+        $cmd.Kind='PeerCopy';$cmd.JobDir='J:\'+[IO.Path]::GetFileName($copy)
+        Invoke-HubFileCopy @{Devices=$devices} $cmd $relayUi
+        [ComsolCli.TerminalLink]::WaitFixture($a,'ready')
+        [ComsolCli.TerminalLink]::WaitFixture($c,'ready')
+        Step-WorkspaceClient $c $devices.right.State $relayUi @() $false
+        Step-WorkspaceClient $a $devices.left.State $relayUi @() $false
+        Assert ($devices.left.State.TransferSuccess -and $devices.left.State.TransferSequence -eq 1 -and !$devices.right.State.TransferSequence) 'only source queue completes'
+        $receipt=$devices.left.State.TransferResult
+        Assert ($receipt -like '已保存到计算端：T:\*' -and (Hash-File (Join-Path $out ([IO.Path]::GetFileName($copy)))) -eq $relayHash) 'team relay uses private roots and virtual receipts'
+        $b.TeamGrant(3,0,$owner)
+        Assert (!(Invoke-DiskFixture 9 ('J:\'+[IO.Path]::GetFileName($copy))).Accepted) 'server enforces revocation despite stale capability'
+        $b.MemberStorage($owner,[string[]]@($in,$folder,'',''),1)
+        Assert (!$b.DiskMask) 'expired team authorization closes disk access'
+    } finally {
+        [ComsolCli.TerminalLink]::TeamManaged=$false
+        $c.Dispose();$d.Dispose()
+    }
     Write-Output 'TRANSFER ALL PASS'
 } finally {
     if ($a) { $a.Dispose() }

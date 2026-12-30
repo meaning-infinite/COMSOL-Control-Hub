@@ -10,6 +10,14 @@ namespace ComsolCli {
         // The hub owns the link. Local destinations come only from the local pane.
         public Func<string,string,string,string> EditLocal {get;set;}
         public string TransferFolder {get;set;}
+        string browseToken,browseError;
+        string[] browseRows;
+        public void SetPeerFolders(string token,string[] rows,string error){
+            lock(sync){
+                if(String.IsNullOrEmpty(token)||token!=browseToken)return;
+                browseRows=rows??new string[0];browseError=error;
+            }
+        }
         string transferId, transferStage, transferNote, transferResult;
         int transferMask, transferPercent;
         double transferSpeed;
@@ -60,6 +68,7 @@ namespace ComsolCli {
             }
             sealed class Transfer {
                 public UiCommand Command;
+                public string Target;
                 public ListViewItem Row;
                 public bool Waiting=true;
             }
@@ -402,7 +411,7 @@ namespace ComsolCli {
                     menu.Show(control,0,control.Height);
                 }
                 void Render() {
-                    create.Enabled=Current.Location!=Computer;
+                    create.Enabled=Current.Location!=Computer&&(!remote||!owner.TeamFiles);
                     up.Enabled=Current.Location!=Computer;
                     Reset(tabs);
                     int visible=Math.Min(Group.Count,Math.Max(1,(tabs.Width-U(62))/U(105)));
@@ -465,7 +474,7 @@ namespace ComsolCli {
             }
             string SelectionFile(string id) {
                 if(String.IsNullOrEmpty(ui.TransferFolder) || !System.Text.RegularExpressions.Regex.IsMatch(
-                    id,@"\A(local|legacy|[a-f0-9]{32})\z")) return null;
+                    id,@"\A(local|legacy|[a-f0-9]{32})(-[a-f0-9]{32}-(center|[a-f0-9]{32}))?\z")) return null;
                 return Path.Combine(ui.TransferFolder,"transfer-"+id+".txt");
             }
             Selection Restore(string id) {
@@ -516,7 +525,7 @@ namespace ComsolCli {
                 return value;
             }
             void Remember() {
-                string file=SelectionFile(device);
+                string file=SelectionFile(selectionId);
                 if(file==null || selection==null) return;
                 string temp=Path.Combine(ui.TransferFolder,"TEMP_"+Guid.NewGuid().ToString("N"));
                 try {
@@ -562,7 +571,7 @@ namespace ComsolCli {
             readonly TransferProgress progress=new TransferProgress();
             readonly ListView history=new SmoothDetails();
             Selection selection;
-            string device, error, pending, requested;
+            string device, selectionId, error, pending, requested;
             int direction;
             long listSequence;
             bool reading, rebuilding, expanded, fromRight, authorized;
@@ -589,6 +598,15 @@ namespace ComsolCli {
                 right=new Navigation(this,true,results);
                 Menu(left);Menu(right);
                 path=left.Address; reload=left.Reload;
+                AddButton(forward,"复制到计算端",delegate{PickDestination();});
+                forward.FlatAppearance.BorderSize=0;forward.BackColor=Snow;forward.FlatAppearance.MouseOverBackColor=Tint;
+                forward.Padding=new Padding(20,0,0,0);
+                forward.Paint+=delegate(object s,PaintEventArgs e){
+                    using(var glyph=new Font("Segoe MDL2 Assets",U(15),GraphicsUnit.Pixel))
+                        TextRenderer.DrawText(e.Graphics,"\uE8C8",glyph,new Rectangle(U(4),0,U(23),forward.Height),
+                            forward.Enabled?Ocean:Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+                };
+                tips.SetToolTip(forward,"选中右侧文件或文件夹，复制到另一台在线计算端");
                 AddButton(send,"传输",delegate { Enqueue(); });
                 send.Padding=new Padding(0,0,21,0);
                 send.Paint+=delegate(object sender,PaintEventArgs e) {
@@ -612,7 +630,7 @@ namespace ComsolCli {
                 pause.FlatAppearance.BorderSize=expand.FlatAppearance.BorderSize=0;
                 send.FlatAppearance.BorderSize=0;
                 pause.FlatAppearance.MouseOverBackColor=expand.FlatAppearance.MouseOverBackColor=Tint;
-                Setup(history,"文件名","状态","大小","本机路径","远端路径","完成时间","操作");
+                Setup(history,"文件名","状态","大小","本机 / 目标路径","当前计算端路径","完成时间","操作");
                 history.MouseClick+=delegate(object sender,MouseEventArgs e) {
                     var hit=history.HitTest(e.Location);
                     if(e.Button==MouseButtons.Left && hit.Item!=null && hit.SubItem==hit.Item.SubItems[6])
@@ -696,6 +714,7 @@ namespace ComsolCli {
                 detailFont=detail??body;
                 rate.Font=count.Font=scope.Font=status.Font=pause.Font=expand.Font=detailFont;
                 send.Padding=new Padding(0,0,U(24),0);
+                forward.Font=detailFont;forward.Padding=new Padding(U(20),0,0,0);
                 foreach(var list in new[]{local,results,history})
                     list.SmallImageList.ImageSize=new Size(1,Math.Max(U(35),body.Height+U(12)));
                 Arrange();
@@ -733,7 +752,8 @@ namespace ComsolCli {
                 int m=U(12),w=Math.Max(U(270),(Width-m)/2),x=w+m;
                 int h=Math.Max(U(38),path.PreferredHeight+4);
                 host.SetBounds(U(34),0,w-U(108),h);
-                peer.SetBounds(x+U(74),0,w-U(108),h);
+                forward.SetBounds(x+U(56),0,U(139),h);
+                peer.SetBounds(x+U(198),0,Math.Max(U(30),w-U(232)),h);
                 send.SetBounds((Width-U(108))/2,0,U(108),h);
                 int tabTop=h+U(12);
                 left.Arrange(U(6),w-U(12),tabTop,h);
@@ -787,11 +807,163 @@ namespace ComsolCli {
                 return nav.Group!=null && nav.Ready && nav.Current.Location!=Computer &&
                     (nav==left?!reading&&!ui.localFileEdit:authorized&&pending==null&&requested==null);
             }
+            readonly Button forward=new SoftButton {AccessibleName="复制到计算端"};
+            bool picking;
+            bool TeamFiles { get {return ui.Active!=null&&!String.IsNullOrEmpty(ui.Active.FileScope)&&ui.Active.FileScope!="personal";} }
+            static string Volume(string path){
+                switch(path.ToUpperInvariant()){
+                    case "T:\\":return "我的传输文件  (T:)";
+                    case "J:\\":return "我的作业  (J:) · 只读";
+                    case "I:\\":return "输入模型  (I:) · 只读";
+                    case "S:\\":return "已求解模型  (S:) · 只读";
+                    default:return path;
+                }
+            }
+            bool CanTarget(DeviceInfo d,string scopeKey,bool folders){
+                return d!=null&&d.Id!=device&&!d.Local&&d.Selectable&&(d.DiskAccess&3)==3&&
+                    !String.IsNullOrEmpty(scopeKey)&&d.FileScope==scopeKey&&(!folders||d.FolderCopy);
+            }
+            void PickDestination(){
+                if(picking||!Available(right)||results.SelectedItems.Count==0)return;
+                var chosen=new List<ListViewItem>();
+                bool folders=false;
+                foreach(ListViewItem row in results.SelectedItems){chosen.Add(row);folders|=((Entry)row.Tag).Folder;}
+                string owner=device,key;
+                DeviceInfo[] targets;
+                lock(ui.sync){
+                    if((Mask&5)!=5||ui.Active==null||folders&&!ui.Active.FolderCopy){status.Text=error="请检查源端读取权限和文件夹传输版本";return;}
+                    key=ui.Active.FileScope;
+                    targets=Array.FindAll(ui.devices,d=>CanTarget(d,key,folders));
+                }
+                if(targets.Length==0){
+                    status.Text=error=TeamFiles?"没有同一团队、同一成员可写的其他在线计算端":"请连接另一台已授权浏览和新增文件的计算端";
+                    tips.SetToolTip(status,error);return;
+                }
+                picking=true;
+                try{
+                    using(var dialog=new Form{Text="复制到计算端",Font=Font,AutoScaleMode=AutoScaleMode.None,BackColor=Snow,
+                        ShowInTaskbar=false,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog})
+                    using(var timer=new Timer{Interval=100}){
+                        var area=Screen.FromControl(this).WorkingArea;
+                        int w=Math.Min(U(496),area.Width-U(40)),h=Math.Min(U(452),area.Height-U(72));
+                        dialog.ClientSize=new Size(w,h);dialog.AutoScroll=true;h=Math.Max(h,U(330));
+                        var title=new Label{Text="目标计算端",ForeColor=Navy,TextAlign=ContentAlignment.MiddleLeft};
+                        var combo=new ComboBox{AccessibleName="目标计算端",DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat};
+                        combo.DrawMode=DrawMode.OwnerDrawFixed;combo.ItemHeight=Math.Max(U(27),Font.Height+U(5));
+                        combo.DrawItem+=delegate(object sender,DrawItemEventArgs e){
+                            if(e.Index<0||e.Index>=targets.Length)return;
+                            var box=e.Bounds;bool hot=(e.State&DrawItemState.Selected)!=0;
+                            using(var brush=new SolidBrush(hot?Tint:Paper))e.Graphics.FillRectangle(brush,box);
+                            TextRenderer.DrawText(e.Graphics,targets[e.Index].Name,Font,new Rectangle(box.Left+U(7),box.Top,box.Width-U(14),box.Height),
+                                Navy,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine);
+                        };
+                        foreach(var d in targets)combo.Items.Add(d.Name);
+                        var address=new Label{ForeColor=Navy,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,UseMnemonic=false};
+                        var back=new Button{Text="↑",AccessibleName="上一级",FlatStyle=FlatStyle.Flat,ForeColor=Ocean};
+                        var reloadTarget=new Button{Text="刷新",FlatStyle=FlatStyle.Flat,ForeColor=Ocean};
+                        foreach(var b in new[]{back,reloadTarget})b.FlatAppearance.BorderSize=0;
+                        var dirs=new ListBox{AccessibleName="目标子目录",BorderStyle=BorderStyle.None,BackColor=Paper,IntegralHeight=false,
+                            DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=Math.Max(Font.Height+U(10),U(34))};
+                        var hint=new Label{AutoEllipsis=true,UseMnemonic=false,ForeColor=Muted,Font=detailFont??Font,TextAlign=ContentAlignment.MiddleLeft};
+                        var ok=new SoftButton{Text="复制到此处",BackColor=Ocean,ForeColor=Color.White,Enabled=false};
+                        var cancel=new SoftButton{Text="取消",DialogResult=DialogResult.Cancel,ForeColor=Navy,BackColor=Paper};
+                        title.SetBounds(U(20),U(14),U(109),U(38));combo.SetBounds(U(134),U(20),w-U(155),U(32));
+                        back.SetBounds(U(13),U(60),U(40),U(34));address.SetBounds(U(60),U(60),w-U(158),U(34));
+                        reloadTarget.SetBounds(w-U(83),U(60),U(68),U(34));dirs.SetBounds(U(21),U(101),w-U(42),h-U(207));
+                        hint.SetBounds(U(21),h-U(101),w-U(42),U(39));
+                        cancel.SetBounds(w-U(247),h-U(55),U(94),U(36));ok.SetBounds(w-U(142),h-U(55),U(121),U(36));
+                        dialog.Controls.AddRange(new Control[]{title,combo,back,address,reloadTarget,dirs,hint,cancel,ok});
+                        dialog.CancelButton=cancel;dialog.AcceptButton=ok;
+                        string path="",token=null;bool waiting=false,loaded=false;
+                        DateTime deadline=DateTime.MinValue;
+                        Action<string> navigate=delegate(string next){
+                            path=next;token=Guid.NewGuid().ToString("N");waiting=true;loaded=false;
+                            deadline=DateTime.UtcNow.AddSeconds(25);dirs.Items.Clear();ok.Enabled=false;
+                            back.Enabled=path.Length>0&&(!TeamFiles||path.Length>3);
+                            address.Text=path==""?"磁盘":TeamFiles&&path.Length==3?Volume(path):path;
+                            tips.SetToolTip(address,address.Text);hint.Text="正在读取目录…";
+                        };
+                        dirs.DrawItem+=delegate(object sender,DrawItemEventArgs e){
+                            if(e.Index<0||e.Index>=dirs.Items.Count)return;
+                            var box=e.Bounds;bool hot=(e.State&DrawItemState.Selected)!=0;
+                            using(var brush=new SolidBrush(hot?Tint:Paper))e.Graphics.FillRectangle(brush,box);
+                            FileGlyph(e.Graphics,U(10),box.Top+box.Height/2,U(17),true);
+                            TextRenderer.DrawText(e.Graphics,(string)dirs.Items[e.Index],Font,new Rectangle(U(38),box.Top,box.Width-U(45),box.Height),
+                                Navy,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine);
+                        };
+                        Action open=delegate{
+                            var leaf=dirs.SelectedItem as string;
+                            if(loaded&&leaf!=null)navigate(path==""?leaf:Path.Combine(path,leaf));
+                        };
+                        dirs.DoubleClick+=delegate{open();};
+                        dirs.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;open();}};
+                        back.Click+=delegate{navigate(Path.GetDirectoryName(path)??"");};
+                        reloadTarget.Click+=delegate{navigate(path);};
+                        combo.SelectedIndexChanged+=delegate{tips.SetToolTip(combo,targets[combo.SelectedIndex].Name);navigate(TeamFiles?@"T:\":"");};
+                        combo.SelectedIndex=0;
+                        timer.Tick+=delegate{
+                            var target=targets[combo.SelectedIndex];
+                            lock(ui.sync){
+                                if(owner!=ui.activeId||ui.Active==null||key!=ui.Active.FileScope||(Mask&5)!=5||
+                                    !CanTarget(ui.FindDevice(target.Id),key,folders)){
+                                    ok.Enabled=false;hint.Text="连接或授权已变化，请重新选择计算端";return;
+                                }
+                                if(token==null)return;
+                                if(DateTime.UtcNow>deadline){hint.Text="读取超时，请刷新重试";token=null;return;}
+                                if(waiting&&!ui.busy){
+                                    waiting=false;ui.browseToken=token;ui.browseRows=null;
+                                    ui.Send(new UiCommand{Kind="PeerBrowse",DeviceId=owner,PeerId=target.Id,FileScope=key,Name=path,BrowseToken=token});
+                                }
+                                if(waiting||ui.browseToken!=token||ui.browseRows==null)return;
+                                token=null;
+                                if(!String.IsNullOrEmpty(ui.browseError)){hint.Text=ui.browseError;return;}
+                                var names=new List<string>();
+                                foreach(string row in ui.browseRows){
+                                    string[] p=row.Split('\t');
+                                    if(p.Length!=3||p[1]!="-1")continue;
+                                    if(path==""?!System.Text.RegularExpressions.Regex.IsMatch(p[0],@"\A[A-Za-z]:\\\z"):
+                                        p[0]==""||p[0]=="."||p[0]==".."||p[0].IndexOfAny(Path.GetInvalidFileNameChars())>=0)continue;
+                                    names.Add(p[0]);
+                                }
+                                names.Sort(StringComparer.CurrentCultureIgnoreCase);
+                                dirs.BeginUpdate();try{dirs.Items.AddRange(names.ToArray());}finally{dirs.EndUpdate();}
+                                loaded=true;ok.Enabled=path!="";
+                                hint.Text=path==""?"双击打开目标磁盘":chosen.Count+" 项  ·  "+(names.Count==0?"无子目录":"双击进入子目录")+"  ·  同名自动编号";
+                            }
+                        };
+                        ok.Click+=delegate{
+                            var target=targets[combo.SelectedIndex];
+                            lock(ui.sync){
+                                if(!loaded||path==""||owner!=ui.activeId||key!=ui.Active.FileScope||(Mask&5)!=5||
+                                    !CanTarget(ui.FindDevice(target.Id),key,folders))return;
+                                foreach(var row in chosen){
+                                    var entry=(Entry)row.Tag;
+                                    var cmd=new UiCommand{Kind="PeerCopy",DeviceId=owner,PeerId=target.Id,FileScope=key,
+                                        JobDir=entry.Path,Name=path,Policy=entry.Folder?"folder":null};
+                                    var log=new ListViewItem(new[]{"→ "+row.Text,"排队中",entry.Folder?"文件夹":row.SubItems[1].Text,
+                                        target.Name+" · "+path,ui.Active.Name+" · "+entry.Path,"","取消"});
+                                    var t=new Transfer{Command=cmd,Row=log,Target=target.Name};
+                                    log.Tag=t;log.ToolTipText=log.SubItems[4].Text+"\n→ "+log.SubItems[3].Text;
+                                    selection.History.Add(t);history.Items.Insert(0,log);
+                                }
+                                dialog.DialogResult=DialogResult.OK;
+                            }
+                        };
+                        timer.Start();dialog.ShowDialog(FindForm());
+                        tips.SetToolTip(address,null);tips.SetToolTip(combo,null);
+                    }
+                }finally{
+                    picking=false;lock(ui.sync){ui.browseToken=null;ui.browseRows=null;}
+                    error=null;Sync();refresh();
+                }
+            }
             void Menu(Navigation nav){
                 var list=Pane(nav);
                 var menu=new ContextMenuStrip {ShowImageMargin=false,Font=Font};
                 var copy=menu.Items.Add("复制",null,delegate{CaptureFiles(nav,false);}) as ToolStripMenuItem;
                 var cut=menu.Items.Add("剪切",null,delegate{CaptureFiles(nav,true);}) as ToolStripMenuItem;
+                ToolStripItem toPeer=null;
+                if(nav==right)toPeer=menu.Items.Add("复制到计算端…",null,delegate{PickDestination();});
                 var paste=menu.Items.Add("粘贴",null,delegate{Paste(nav);}) as ToolStripMenuItem;
                 menu.Items.Add(new ToolStripSeparator());
                 var rename=menu.Items.Add("重命名",null,delegate{NameItem(nav,false);}) as ToolStripMenuItem;
@@ -806,6 +978,13 @@ namespace ComsolCli {
                     rename.Enabled=ready&&list.SelectedItems.Count==1;
                     paste.Enabled=ready&&clipboard.Count>0;
                     create.Enabled=ready;
+                    if(toPeer!=null)toPeer.Enabled=ready&&(Mask&5)==5&&list.SelectedItems.Count>0;
+                    if(TeamFiles){
+                        if(nav==right){
+                            cut.Enabled=rename.Enabled=create.Enabled=false;
+                            paste.Enabled=paste.Enabled&&origin==left&&!cutting&&nav.Current.Location.StartsWith("T:",StringComparison.OrdinalIgnoreCase);
+                        }else if(origin==right&&cutting)paste.Enabled=false;
+                    }
                 };
                 list.ContextMenuStrip=menu;
                 list.Disposed+=delegate{menu.Dispose();};
@@ -813,6 +992,7 @@ namespace ComsolCli {
             void CaptureFiles(Navigation nav,bool cut){
                 var list=Pane(nav);
                 if(!Available(nav)||list.SelectedItems.Count==0)return;
+                if(nav==right&&TeamFiles&&cut){status.Text=error="团队文件仅支持复制";return;}
                 clipboard.Clear();origin=nav;cutting=cut;
                 foreach(ListViewItem row in list.SelectedItems)clipboard.Add(row);
                 status.Text=(cut?"已剪切":"已复制")+"  "+clipboard.Count+" 项"+(cut?"，跨设备移动后源端备份至 .hub-recovery":"，进入目标目录后粘贴");
@@ -820,6 +1000,9 @@ namespace ComsolCli {
             void Paste(Navigation nav){
                 if(!Available(nav)||clipboard.Count==0)return;
                 string destination=nav.Current.Location;
+                if(TeamFiles&&nav==right&&(origin==nav||cutting||!destination.StartsWith("T:",StringComparison.OrdinalIgnoreCase))){
+                    status.Text=error="请复制到「我的传输文件」";return;
+                }
                 if(origin!=nav){
 
                     if(!authorized||(Mask&(origin==right?4:2))==0){status.Text=error="未授权此传输方向";return;}
@@ -841,7 +1024,7 @@ namespace ComsolCli {
                 return new UiCommand {DeviceId=device,Kind="DiskPut",Policy=action,JobDir=source,Name=value};
             }
             void NameItem(Navigation nav,bool create){
-                if(!Available(nav))return;
+                if(!Available(nav)||nav==right&&TeamFiles)return;
                 var list=Pane(nav);
                 if(!create&&list.SelectedItems.Count!=1)return;
                 var row=create?null:Selected(list);
@@ -1016,7 +1199,7 @@ namespace ComsolCli {
                         } else if(String.IsNullOrEmpty(name) || name=="." || name==".." ||
                             name.IndexOfAny(Path.GetInvalidFileNameChars())>=0) continue;
                         string dest=location==Computer?name:Path.Combine(location,name);
-                        rows.Add(Row(dest,name,location==Computer||entry.Directory,entry.Size,
+                        rows.Add(Row(dest,TeamFiles&&location==Computer?Volume(name):name,location==Computer||entry.Directory,entry.Size,
                             entry.UtcTicks<=0 || entry.UtcTicks>DateTime.MaxValue.Ticks?DateTime.MinValue:
                             new DateTime(entry.UtcTicks,DateTimeKind.Utc).ToLocalTime()));
                     }
@@ -1031,7 +1214,8 @@ namespace ComsolCli {
                     var source=fromRight?results:local;
                     int files=source.SelectedIndices.Count;
                     var target=fromRight?left:right;
-                    send.Enabled=authorized && (Mask&(fromRight?4:2))!=0 && left.Ready && right.Ready &&
+                    forward.Enabled=authorized&&(Mask&5)==5&&Available(right)&&results.SelectedIndices.Count>0;
+                    send.Enabled=(!TeamFiles||fromRight||target.Current.Location.StartsWith("T:",StringComparison.OrdinalIgnoreCase))&&authorized && (Mask&(fromRight?4:2))!=0 && left.Ready && right.Ready &&
                         !reading && pending==null && requested==null && !left.Address.Visible && !right.Address.Visible &&
                         target.Current.Location!=Computer && files>0;
                     if(send.Enabled) foreach(ListViewItem chosen in source.SelectedItems) {
@@ -1089,6 +1273,12 @@ namespace ComsolCli {
                     running.Row.ToolTipText+=Environment.NewLine+ui.transferResult;
                     if(ui.transferSuccess) {
                         // Only display the reported save path. It must never be used as a command target.
+                        if(running.Command.Kind=="PeerCopy"){
+                            running.Row.SubItems[1].Text="已复制";
+                            if((ui.transferResult??"").StartsWith("已保存到计算端：",StringComparison.Ordinal))
+                                running.Row.SubItems[3].Text=running.Target+" · "+ui.transferResult.Substring("已保存到计算端：".Length);
+                            Remember();return;
+                        }
                         bool receiving=running.Command.Kind=="DiskGet";
                         string prefix=receiving?"已保存到本机：":"已保存到计算端：";
                         if((ui.transferResult??"").StartsWith(prefix,StringComparison.Ordinal))
@@ -1107,7 +1297,7 @@ namespace ComsolCli {
                     } else error=ui.transferResult;
                     Remember();
                 }
-                if(!Idle || selection.Running!=null || requested!=null || !authorized ||
+                if(picking||!Idle || selection.Running!=null || requested!=null || !authorized ||
                     ui.pendingConfirmation!=null || ui.renaming || ui.restoringDevice) return;
                 if(pending!=null) {
                     requested=pending; pending=null;
@@ -1118,7 +1308,15 @@ namespace ComsolCli {
                 if(selection.Paused) return;
                 var next=selection.History.Find(t=>t.Waiting);
                 if(next==null) return;
-                if((Mask&(next.Command.Kind=="DiskGet"?4:2))==0) {
+                if(next.Command.Kind=="PeerCopy"){
+                    var target=ui.FindDevice(next.Command.PeerId);
+                    if(target!=null&&target.FileBusy){error="目标计算端忙，等待空闲";return;}
+                    error=null;
+                    if(ui.Active.FileScope!=next.Command.FileScope||!CanTarget(target,next.Command.FileScope,next.Command.Policy=="folder")){
+                        selection.Paused=true;error="目标离线或权限变化，已暂停";return;
+                    }
+                }
+                if((Mask&(next.Command.Kind=="DiskGet"||next.Command.Kind=="PeerCopy"?4:2))==0) {
                     selection.Paused=true; error="授权已变化，队列暂停"; return;
                 }
                 selection.Sequence=ui.transferSequence;
@@ -1137,11 +1335,15 @@ namespace ComsolCli {
             public void Sync() {
                 if(!IsHandleCreated || IsDisposed) return;
                 lock(ui.sync) {
-                    if(device!=ui.activeId) {
-                        clipboard.Clear();
+                    string key=ui.activeId;
+                    if(TeamFiles)key+="-"+ui.Active.FileScope.Replace('/','-');
+                    if(device==ui.activeId&&ui.remote&&(Mask&1)==0&&selectionId!=null)key=selectionId;
+                    if(device!=ui.activeId||key!=selectionId) {
+                        clipboard.Clear();error=null;
                         if(selection!=null) Remember();
                         device=ui.activeId;
-                        if(!selections.TryGetValue(device,out selection)) selections[device]=selection=Restore(device);
+                        selectionId=key;
+                        if(!selections.TryGetValue(key,out selection)) selections[key]=selection=Restore(key);
                         left.Group=selection.Left; right.Group=selection.Right;
                         authorized=left.Ready=right.Ready=false;
                         pending=requested=null;
@@ -1153,8 +1355,10 @@ namespace ComsolCli {
                         ReadFolder(left.Current.Location,0);
                     }
                     peer.Text=ui.remote && ui.Active!=null?ui.Active.Name:"未选择计算端";
+                    if(tips.GetToolTip(peer)!=peer.Text)tips.SetToolTip(peer,peer.Text);
                     if((Mask&1)==0) {
                         if(authorized) {
+                            clipboard.Clear();
                             Populate(right,results,new List<ListViewItem>());
                             if(selection.History.Exists(t=>t.Waiting)) selection.Paused=true;
                         }
@@ -1171,7 +1375,7 @@ namespace ComsolCli {
                     Pump();
                     if(pending!=null || requested!=null) scope.Text="正在读取远端目录…";
                     else if(authorized && right.Ready && String.IsNullOrEmpty(error))
-                        scope.Text=results.Items.Count+" 项"+((Mask&6)==6?"":(Mask&2)!=0?"   仅允许发送":(Mask&4)!=0?"   仅允许接收":"   仅允许浏览");
+                        scope.Text=(TeamFiles?(right.Current.Location==Computer?"仅本人目录":Volume(Path.GetPathRoot(right.Current.Location)))+"   ·   ":"")+results.Items.Count+" 项"+((Mask&6)==6?"":(Mask&2)!=0?"   仅允许发送":(Mask&4)!=0?"   仅允许接收":"   仅允许浏览");
                     int pct=selection.Running==null?-1:ui.transferPercent;
                     int waiting=selection.History.FindAll(t=>t.Waiting).Count;
                     string line=selection.Running!=null?selection.Running.Row.Text+"   "+(pct<0?"传输中":pct+"%"):

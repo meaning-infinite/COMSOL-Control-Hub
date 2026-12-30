@@ -168,6 +168,34 @@ function Get-HubActivity($entry) {
 }
 
 # Screen revisions are per link and may repeat across devices and reconnects.
+function Get-HubFileScope($frame) {
+    if (!$frame -or $frame.Restricted -or $frame.HubInstalling -or !($frame.DiskMask -band 1)) {return ''}
+    if (!$frame.TeamVersion -and !$frame.Team) {return 'personal'}
+    $team=$frame.Team
+    if ($team.Bound -and !$team.Dissolved -and $team.TeamId -cmatch '^[a-f0-9]{32}$' -and $team.Me -cmatch '^(center|[a-f0-9]{32})$') {
+        return ($team.TeamId+'/'+$team.Me)
+    }
+    return ''
+}
+function Invoke-HubFileCopy($hub,$request,$ui) {
+    $src=$hub.Devices[$request.DeviceId]
+    $dst=$hub.Devices[$request.PeerId]
+    if (!$ui.Remote -or $ui.ActiveDeviceId -cne $src.Id -or !$src -or !$dst -or $src.Id -eq $dst.Id) {throw '请重新选择两台计算端'}
+    foreach ($d in $src,$dst) {
+        if ($d.Id -eq 'local' -or !$d.Link.Personal -or !$d.Link.Online -or !$request.FileScope -or
+            (Get-HubFileScope $d.State.Frame) -cne $request.FileScope) {throw '连接或团队身份已变化，请重新选择设备'}
+    }
+    if (($src.State.Frame.DiskMask -band 5) -ne 5 -or ($dst.State.Frame.DiskMask -band 3) -ne 3) {throw '需要源端读取和目标端新增权限'}
+    if ($request.Kind -eq 'PeerBrowse') {
+        $q=[ComsolCli.WorkspaceRequest]::new()
+        $q.Action=7;$q.RemotePath=[string]$request.Name;$q.BrowseToken=$request.BrowseToken
+        if (!$q.BrowseToken -or !$dst.Link.Queue($q)) {throw '目标计算端忙，请刷新重试'}
+    } elseif (!$src.Link.CopyToPeer($dst.Link,$request.JobDir,$request.Name,($request.Policy -eq 'folder'))) {
+        throw '两端须空闲并授权传输，请检查版本和成员身份'
+    }
+    $ui.Notify('')
+}
+
 function Sync-HubDisplay($hub,$ui) {
     $managed=[string]$ui.ManagedDeviceId
     $active=$hub.Devices[$ui.ActiveDeviceId]
@@ -230,12 +258,21 @@ function Sync-HubDisplay($hub,$ui) {
             'error' {'配对失败'}
             default { if ($online -and $link.Paired) { Get-HubActivity $entry } else { '' } }
         }
-        if (!$info -or $info.Name -cne $name -or $info.Online -ne $online -or $info.Controller -ne $link.Personal -or
+        $scope='';$access=0;$folders=$false
+        if ($online -and $link.Personal -and $entry.Id -ne 'local') {
+            $scope=Get-HubFileScope $entry.State.Frame
+            if ($scope) {
+                $access=[int]$entry.State.Frame.DiskMask -band 7
+                $folders=$entry.State.Frame.FolderTransfer -eq 1
+            }
+        }
+        $fileBusy=[bool]($scope -and ($current.Stage -ne 'ready' -or $entry.State.Receiving))
+        if (!$info -or $info.FileBusy -ne $fileBusy -or $info.FileScope -cne $scope -or $info.DiskAccess -ne $access -or $info.FolderCopy -ne $folders -or $info.Name -cne $name -or $info.Online -ne $online -or $info.Controller -ne $link.Personal -or
             $info.Paired -ne $link.Paired -or $info.Pending -ne $pending -or $info.Detail -ne $detail -or
             $info.Version -cne $version -or $info.Latency -ne [string]$link.Latency) {
             $entry.Name=$entry.State.Name=$name
             $entry.Info=[ComsolCli.DeviceInfo]@{Id=$entry.Id; Name=$name; Online=$online; Controller=$link.Personal;
-                Paired=$link.Paired; Version=$version; Pending=$pending; Latency=[string]$link.Latency; Detail=$detail}
+                Paired=$link.Paired; FileScope=$scope; DiskAccess=$access; FolderCopy=$folders; FileBusy=$fileBusy; Version=$version; Pending=$pending; Latency=[string]$link.Latency; Detail=$detail}
             $hub.Dirty=$true
         }
     }

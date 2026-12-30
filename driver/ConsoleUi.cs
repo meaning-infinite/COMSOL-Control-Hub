@@ -13,7 +13,7 @@ namespace ComsolCli
     {
         internal SettingsFeedback Reply;
         public string Kind, Policy, JobDir, DeviceId, Name;
-        public string WorkRoot, ComsolVersion;
+        public string WorkRoot, ComsolVersion, PeerId, FileScope, BrowseToken;
         public int Mode;
         public bool StayOnCreate, PreserveSelection, Remote;
         public int[] Models, Recipes, Groups;
@@ -23,7 +23,9 @@ namespace ComsolCli
     // The connection manager owns the link. The UI receives a value snapshot only.
     public sealed class DeviceInfo
     {
-        public string Id, Name, Latency, Detail, Version;
+        public string Id, Name, Latency, Detail, Version, FileScope;
+        public int DiskAccess;
+        public bool FolderCopy, FileBusy;
         public bool Paired, Controller, Online, Pending;
         internal bool Local { get { return Id == "local"; } }
         internal bool Selectable { get { return Local || (Paired && Online && Controller); } }
@@ -36,6 +38,7 @@ namespace ComsolCli
         }
         internal bool Same(DeviceInfo d) {
             return Id == d.Id && Name == d.Name && Latency == d.Latency && Detail == d.Detail && Version == d.Version &&
+                DiskAccess==d.DiskAccess && FileScope==d.FileScope && FolderCopy==d.FolderCopy && FileBusy==d.FileBusy &&
                 Paired == d.Paired && Controller == d.Controller && Online == d.Online && Pending == d.Pending;
         }
     }

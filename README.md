@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.3.5" src="https://img.shields.io/badge/version-v5.3.5-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.4.0" src="https://img.shields.io/badge/version-v5.4.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -74,6 +74,8 @@
 3. **两端分别核对权限**　新配对默认全开，包含 Agent、远程更新及人工浏览、读取和新增磁盘文件。只与可信设备配对，在设备详情中关闭不需要的权限。已有配对沿用原授权。
 
 点击侧栏下方的设备切换提交目标。拖动设备管理中的列表行即可调整顺序。两端更新至 v4.7.0 后，在「文件传输」一侧选择文件或文件夹，另一侧打开接收目录，点击中间的「传输」。也可以右键整理文件，或在两侧之间复制粘贴。
+
+计算端之间复制时，先在侧栏选择源计算端，再到「文件传输」右栏选中文件或文件夹，点「复制到计算端」。[团队目录与权限](docs/团队模式.md#计算端之间复制文件)
 
 ## 第一次使用工作流
 

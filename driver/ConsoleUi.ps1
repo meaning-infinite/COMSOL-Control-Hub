@@ -468,6 +468,10 @@ function Start-Terminal {
                         Submit-TeamAuto $hub $ui $request $catalog
                         continue
                     }
+                    if ($script:DesktopTicket -and $request.Kind -in 'PeerBrowse','PeerCopy') {
+                        Invoke-HubFileCopy $hub $request $ui
+                        continue
+                    }
                     if ($request.Remote) {
                         $device=$hub.Devices[$request.DeviceId]
                         if (!$device -or $device.Id -eq 'local') { throw '计算端已移除，请重新选择设备' }
@@ -530,7 +534,8 @@ function Start-Terminal {
                     }
                 } catch {
                     if ($request.Kind -eq 'DiskList') { $ui.SetDiskRows($request.DeviceId,$request.JobDir,$null,$_.Exception.Message) }
-                    if ($request.Kind -in 'DiskPut','DiskGet' -and $hub.Devices[$request.DeviceId]) {
+                    if ($request.Kind -eq 'PeerBrowse') {$ui.SetPeerFolders($request.BrowseToken,$null,$_.Exception.Message)}
+                    if ($request.Kind -in 'DiskPut','DiskGet','PeerCopy' -and $hub.Devices[$request.DeviceId]) {
                         $failed=$hub.Devices[$request.DeviceId].State
                         $failed.TransferSequence=1+[long]$failed.TransferSequence
                         $failed.TransferSuccess=$false
