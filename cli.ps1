@@ -177,7 +177,7 @@ function Write-BoxRows([string]$title, $rows, [string]$border = 'Cyan') {
 # 开场字标：ANSI 阴影块字（6 行）＋对角渐变（白 → 亮青 → 青 → 深青）
 # 渐变靠 24 位 ANSI 逐字符上色，需要 VT 打开；拿不到 VT 时退化成 DarkCyan 单色，字形不变。
 # 字模里 C 自带 1 格尾空、O 自带 1 格首空，所以 C 与第一个 O 之间不再额外留空（视觉间距与其它字母一致）。
-$script:CliVersion = 'v5.3.3'
+$script:CliVersion = 'v5.3.4'
 $script:CliExit = 0
 $script:ArtRows = @(
     ' ██████╗  ██████╗   ███╗   ███╗  ███████╗   ██████╗   ██╗     ',
@@ -1551,7 +1551,7 @@ function Get-JobStates {
 
 # 驱动 class 里的版本串（DRIVER_VERSION 常量），用来发现「只更新了脚本、没更新 driver」的情况：
 # 远程出现过 cli.ps1 是新的、driver 还是旧 class，于是同样的 bug 反复报。
-$script:ExpectedDriverVersion = 'v1.22.0'
+$script:ExpectedDriverVersion = 'v1.22.1'
 
 function Get-DriverClassVersion([string]$dir) {
     $p = Join-Path $dir 'ExportDriver.class'
@@ -2490,6 +2490,40 @@ function Format-SolveError($lines) {
     return ($text.Substring(0,252) + ' … ' + $text.Substring($text.Length - 256))
 }
 
+# The .mph.recovery file is a pointer, never authority to delete its target.
+# Use a short, private path outside both the Desktop profile and transferred results.
+function Get-BatchRecoveryPath([string]$id) {
+    if ($id -cnotmatch '\A[0-9a-f]{32}\z') { throw '无效的求解恢复目录标识' }
+    return [IO.Path]::Combine($env:LOCALAPPDATA,'comsol-export','recovery',$id)
+}
+
+function Clear-CompletedRecovery($job) {
+    if (-not $job.recoveryId -or $null -eq $job.solveExitCode -or $job.solveExitCode -ne 0) { return }
+    try {
+        $path = Get-BatchRecoveryPath $job.recoveryId
+        if (-not [IO.Directory]::Exists($path)) { return }
+        $saved = Get-JobSolvedPath $job
+        if (-not [IO.File]::Exists([IO.Path]::Combine($job.jobDir,'solved')) -or
+            [IO.File]::Exists([IO.Path]::Combine($job.jobDir,'killed')) -or
+            [IO.File]::Exists($saved + '.lock') -or -not [IO.File]::Exists($saved) -or
+            ([IO.FileInfo]::new($saved)).Length -eq 0) { return }
+        $status = Read-FileTailText ($saved + '.status') 4096
+        if (-not (Test-BatchDone $status)) { return }
+        foreach ($dir in [IO.Path]::GetDirectoryName($path),$path) {
+            if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) { throw '恢复路径为链接' }
+        }
+        $owner = [IO.Path]::Combine($path,'hub.owner')
+        if ([IO.File]::ReadAllText($owner) -cne $job.jobDir) { throw '恢复目录不属于该作业' }
+        [IO.Directory]::Delete($path,$true)
+    } catch {
+        Write-Warning ('求解已完成，无法清理本次恢复目录 ' + $path + ' · ' + $_.Exception.GetBaseException().Message)
+    }
+}
+
+function Test-BatchDone([string]$state) {
+    return $state -match '(?im)^[ \t]*(?:(?:status|状态)[ \t]*[:：=][ \t]*)?(?:Done|已完成|完成)\s*\z'
+}
+
 # COMSOL writes these two files next to its batch output. Keep their bytes in the owning job.
 function Move-SolvedBatchFiles($job, [switch]$Historical) {
     if ($job.mode -notin @('solve','solve-only')) { return }
@@ -2507,7 +2541,7 @@ function Move-SolvedBatchFiles($job, [switch]$Historical) {
             }
             $statusFile = $saved + '.status'
             if (-not [IO.File]::Exists($statusFile)) { $statusFile = [IO.Path]::Combine($job.jobDir,'solve.status') }
-            if ((Read-FileTailText $statusFile 4096) -notmatch '(?im)^[ \t]*(?:(?:status|状态)[ \t]*[:：=][ \t]*)?Done\b') { return }
+            if (-not (Test-BatchDone (Read-FileTailText $statusFile 4096))) { return }
         }
         foreach ($ext in 'status','recovery') {
             $source = $saved + '.' + $ext
@@ -2561,7 +2595,11 @@ function Test-SolveOk($job) {
     if (-not $solved) { return 'solve-no-spec' }
     if (-not [IO.File]::Exists($solved) -or ([IO.FileInfo]::new($solved)).Length -eq 0) { return 'solve-no-output' }
     $tail = Read-FileTailText (Join-Path $dir 'solve.log') 8192
-    if ($state -match '(?im)^[ \t]*(?:(?:status|状态)[ \t]*[:：=][ \t]*)?Done\b' -or $tail -match '(?im)^[ \t]*(?:总时间|Total time)[ \t]*[:：]') { return '' }
+    if (Test-BatchDone $state) { return '' }
+    # A time summary can also be printed for a partial result. Only old launches
+    # without a native status file may fall back to it.
+    if (-not $job.recoveryId -and -not [IO.File]::Exists($solved + '.status') -and
+        -not $state -and $tail -match '(?im)^[ \t]*(?:总时间|Total time)[ \t]*[:：]') { return '' }
     return 'solve-incomplete'
 }
 
@@ -2606,7 +2644,9 @@ function Start-SolvePhase($job) {
         return
     }
     $logF = Join-Path $job.jobDir 'solve.log'
-    $argList = @('-inputfile', ('"' + $model + '"'), '-outputfile', ('"' + $solved + '"'),
+    $recoveryId = [guid]::NewGuid().ToString('N')
+    $recoveryDir = Get-BatchRecoveryPath $recoveryId
+    $argList = @('-recoverydir', ('"' + $recoveryDir + '"'), '-inputfile', ('"' + $model + '"'), '-outputfile', ('"' + $solved + '"'),
                  '-batchlog', ('"' + $logF + '"'), '-batchlogout', '-alivetime', '5')
     if (-not [string]::IsNullOrWhiteSpace($study)) { $argList += @('-study', ('"' + $study + '"')) }
     if ($job.cores -gt 0) { $argList += @('-np', [string]$job.cores) }
@@ -2628,6 +2668,10 @@ function Start-SolvePhase($job) {
         foreach ($name in 'solve.log','solve.out','solve.err','solve.exit','solve.exit.tmp','solve.monitor-error') {
             [IO.File]::Delete((Join-Path $job.jobDir $name))
         }
+        if ([IO.Directory]::Exists($recoveryDir)) { throw '求解恢复目录已存在' }
+        [void][IO.Directory]::CreateDirectory($recoveryDir)
+        [IO.File]::WriteAllText([IO.Path]::Combine($recoveryDir,'hub.owner'),$job.jobDir)
+        Set-JobProp $job 'recoveryId' $recoveryId
         [IO.File]::WriteAllText($launchFile,$launchInfo)
         $runner = Join-Path $ScriptDir 'driver\Invoke-BatchSolve.ps1'
         if ($job.pinnedDriver -and [IO.Directory]::Exists($job.pinnedDriver)) {
@@ -3395,6 +3439,7 @@ function Invoke-SchedulerLoop($submitted, $recorder) {
                                     # 求解成功：写 solved 标记（驱动据此走 resume），接着起导出
                                     [System.IO.File]::WriteAllText((Join-Path $job.jobDir 'solved'), '', (New-Object System.Text.UTF8Encoding($false)))
                                     Write-JobEvent $job 'solved'
+                                    Clear-CompletedRecovery $job
                                     Move-SolvedBatchFiles $job
                                     Invoke-AutoArchive $job $q
                                     if ($job.mode -eq 'solve-only') {

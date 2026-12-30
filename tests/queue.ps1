@@ -199,6 +199,21 @@ try {
     Assert ((Test-SolveOk $sweep) -eq 'solve-error' -and $sweep.solveError -match '^java.io.FileNotFoundException.*系统找不到指定的文件。') 'long Java exception retains its type and trailing OS explanation'
     [IO.File]::Delete((Join-Path $jobDir 'solve.err'))
     Assert ((Test-SolveOk $sweep) -eq '') 'native success and a complete output may enter export'
+    [IO.File]::WriteAllLines(($solved+'.status'),@('Done','Running'))
+    Assert ((Test-SolveOk $sweep) -eq 'solve-incomplete') 'a stale Done and total time cannot override Running'
+    [IO.File]::Delete(($solved+'.status'))
+    Assert ((Test-SolveOk $sweep) -eq '') 'legacy launches without status can still use total time'
+    Set-JobProp $sweep 'recoveryId' ([guid]::NewGuid().ToString('N'))
+    Assert ((Test-SolveOk $sweep) -eq 'solve-incomplete') 'new launches require native completion'
+    [IO.File]::WriteAllLines(($solved+'.status'),@('1798571260314','Done'))
+    Assert ((Test-SolveOk $sweep) -eq '') 'timestamp followed by Done is a native completion'
+    $private = Get-BatchRecoveryPath $sweep.recoveryId
+    [void][IO.Directory]::CreateDirectory($private)
+    [IO.File]::WriteAllText((Join-Path $private 'hub.owner'),'another job')
+    [IO.File]::WriteAllText((Join-Path $jobDir 'solved'),'')
+    Clear-CompletedRecovery $sweep 3>$null
+    Assert ([IO.Directory]::Exists($private)) 'different job owner prevents cleanup'
+    [IO.File]::Delete((Join-Path $jobDir 'solved'))
     [IO.File]::WriteAllText($solved,'')
     Assert ((Test-SolveOk $sweep) -eq 'solve-no-output') 'zero-byte output never enters export'
 

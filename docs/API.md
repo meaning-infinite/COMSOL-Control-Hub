@@ -1,6 +1,6 @@
 # COMSOL Hub · 命令行与 API
 
-> 最后更新 2026-12-30 · 对应 v5.3.3 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
+> 最后更新 2026-12-30 · 对应 v5.3.4 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
 > 接口与内部约定的参考手册，随版本持续更新。使用说明见 [README.md](../README.md)，配方写法见 [recipes/README.md](../recipes/README.md)。
 
 ## 1. 分层与调用链
@@ -423,13 +423,14 @@ static void exportFoo(Job j, int i) throws Exception {
 
 选择「求解并导出」时，CLI 依次启动两个进程。
 
-1. **求解阶段**：`comsolbatch.exe -inputfile <原模型> -outputfile <solvedfile> -batchlog <jobDir>\solve.log -batchlogout -alivetime 5`（配方给了 `Study` 就加 `-study`，显式指定 `-Cores` 时才加 `-np`）。
+1. **求解阶段**使用 `comsolbatch.exe -recoverydir <本次恢复目录> -inputfile <原模型> -outputfile <solvedfile> -batchlog <jobDir>\solve.log -batchlogout -alivetime 5`（配方给了 `Study` 就加 `-study`，显式指定 `-Cores` 时才加 `-np`）。
    - 不弹 COMSOL 窗口，headless；**不在原模型旁留 `.lock`**（实测只有它自己的输出模型会被写）。
    - `driver/Invoke-BatchSolve.ps1` 在后台启动并等待 `comsolbatch.exe`，原样转存标准输出和标准错误。求解阶段的队列 PID 指向这个后台进程。即使关闭 CLI，退出码仍会写入作业目录的 `solve.exit`。
-   - CLI 核对退出码、求解日志、输出文件和完成标记。退出码为零、输出文件非空，且有 `Done` 或总时间记录时才交接导出。中英文求解错误或失败状态优先于完成标记。失败时窗口和 `EXPORT_MANIFEST.md` 记录原因，队列记录 `solveError` 和已取得的 `solveExitCode`。
+   - 新作业须原生退出码为零、输出文件非空且状态末行为 `Done` 或“完成”“已完成”。求解报错优先。只有旧作业缺少状态文件时才用总时间记录辅助判断。失败时窗口和 `EXPORT_MANIFEST.md` 记录原因，队列记录 `solveError` 和已取得的 `solveExitCode`。
+   - 每次启动使用计算端的 `%LOCALAPPDATA%\comsol-export\recovery\<recoveryId>`，实际路径见 `log\launch-solve.txt` 的 `-recoverydir`。沿用 COMSOL 求解自动保存设置。确认成功后核对归属并清理本次恢复目录。失败、取消或完成证据不足时保留该目录，恢复数据留在计算端。不会扫描或删除桌面及历史恢复目录。
    - 确认求解成功并写入 `solved` 标记后，CLI 将该模型的 `.mph.status` 与 `.mph.recovery` 原样移入作业目录，文件名为 `solve.status` 与 `solve.recovery`。未完成的求解保留原生恢复指针。`-Resume` 同时检查历史队列，只归档仍有解文件、成功标记、`Done` 状态且文件未被后续作业更新的记录。
    - 旧版本启动的作业可直接监视或续跑，结束时依据已有的日志、状态和输出文件判定。
-2. **导出阶段**：直接导出用 solve=0，求解后按 solved 标记读取 solvedfile，流程为打开 → 清点解 → 分块导出。
+2. **导出阶段**直接导出用 solve=0，求解后按 solved 标记读取 solvedfile，流程为打开 → 清点解 → 分块导出。只读导出及工作流参数预览按 COMSOL 安装隔离偏好，使用 `%LOCALAPPDATA%\comsol-export\reader\<安装标识>` 下的默认设置，关闭其中的恢复自动保存，不改桌面偏好。预览释放模型后主动退出 JVM。
 
 作业目录里的 `phase` 文件记录当前在 `solve` 还是 `export`，重启 CLI 后据此续跑。
 
@@ -713,6 +714,7 @@ v5.1.0 通过团队快照的 `TeamJoin=1` 和 `RootSelected` 判断是否可以�
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v5.3.4 | 2026-12-30 | 计算端按作业隔离 COMSOL 恢复目录，确认求解完成后清理，保留失败和中断现场。修复总时间覆盖未完成状态的问题。只读导出和参数预览关闭进程内恢复自动保存。 |
 | v5.3.3 | 2026-12-30 | 修复 Windows 默认禁止运行脚本时计算端接入报退出码 29 的问题。安装和调度仅为各自的 PowerShell 进程指定 RemoteSigned，保留组策略和旧版限制。加载失败时可复制各作用域的策略。 |
 | v5.3.2 | 2026-12-30 | 设置、目录保存和团队邀请分别显示自己的提示。切换设置页或关闭窗口后，迟到的回执不会出现在新页面。邀请超时不再中断其他操作的忙碌状态。 |
 | v5.3.1 | 2026-12-30 | 计算端安装调度服务失败时可查看并复制诊断，包含失败阶段、退出码和可用的 Windows 错误信息。保留接入表单，支持原地重试。 |

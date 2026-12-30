@@ -5,10 +5,22 @@ import java.nio.charset.StandardCharsets;
 
 /** Read parameter definitions on an isolated copy, never run a study or save. */
 public final class WorkflowParameters {
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
+        int code = 0;
+        try { read(args); }
+        catch (Throwable failure) {
+            failure.printStackTrace(System.err);
+            code = 1;
+        }
+        // COMSOL leaves non-daemon threads running after clear(). Let the JVM
+        // execute its shutdown hooks before the preview controller times out.
+        System.exit(code);
+    }
+
+    private static void read(String[] args) throws Exception {
         if (args.length != 1) throw new IllegalArgumentException("model");
         PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
-        ModelUtil.initStandalone(false);
+        ExportDriver.initReader();
         try {
             Model m = ModelUtil.loadCopy("hub_parameters", args[0]);
             out.println("名称\t表达式\t单位\t说明");

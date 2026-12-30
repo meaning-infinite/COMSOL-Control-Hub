@@ -93,6 +93,13 @@ class Worker {
         File.WriteAllText(solve ? "TEMP_solve_group" : "TEMP_export_group", cpu.Group.ToString());
         File.AppendAllText(solve ? "TEMP_solve_count" : "TEMP_export_count", "1");
         if (solve) {
+            int index = Array.IndexOf(a,"-recoverydir");
+            if (index < 0 || a.Contains("-autosave")) return 21;
+            string recovery = a[index+1];
+            if (!File.Exists(Path.Combine(recovery,"hub.owner"))) return 22;
+            Directory.CreateDirectory(Path.Combine(recovery,"MPHRecovery1.mph"));
+            File.WriteAllText(Path.Combine(recovery,"MPHRecovery1.mph","recovery.xml"),"checkpoint");
+            File.WriteAllText("TEMP_recovery_path",recovery);
             string dest = a[Array.IndexOf(a,"-outputfile")+1];
             File.WriteAllText(dest+".status","Running"); File.WriteAllText(dest+".recovery","recovery-location");
             File.WriteAllText(a[Array.IndexOf(a,"-batchlog")+1],"Current progress: 4 % - active");
@@ -214,6 +221,12 @@ if (!(Read-Team)) {
     if ($resume.Proc.ExitCode -notin @(0,4)) { throw ('Resume failed ' + $resume.Out.Result + $resume.Err.Result) }
     $jobs = @(Read-Jobs | Sort-Object id)
     if (($jobs.status -join ',') -ne 'done,killed,done') { throw ('Unexpected terminal queue ' + ($jobs.status -join ',')) }
+    $paths = @($jobs | ForEach-Object { [IO.File]::ReadAllText((Join-Path $_.jobDir 'TEMP_recovery_path')) })
+    if (@($paths | Select-Object -Unique).Count -ne 3 -or [IO.Directory]::Exists($paths[0]) -or
+        [IO.Directory]::Exists($paths[2]) -or -not [IO.File]::Exists((Join-Path $paths[1] 'MPHRecovery1.mph/recovery.xml'))) {
+        throw 'Resume or cancellation crossed private recovery directories'
+    }
+    Write-Output 'PASS independent recovery paths, resumed success cleanup and killed checkpoint retention'
     foreach ($j in $jobs) {
         if ([IO.File]::ReadAllText((Join-Path $j.jobDir 'TEMP_solve_count')) -ne '1') { throw 'Solve launched more than once' }
         if ($j.status -eq 'done' -and [IO.File]::ReadAllText((Join-Path $j.jobDir 'TEMP_export_count')) -ne '1') { throw 'Export launched more than once' }
@@ -269,6 +282,8 @@ if (!(Read-Team)) {
         throw 'Nonzero solver exit was accepted as a completed job'
     }
     if (-not [IO.File]::Exists($failed.solvedFile+'.recovery') -or -not [IO.File]::Exists($failed.solvedFile+'.status')) { throw 'Failed solve lost its recovery files' }
+    $failedPath = [IO.File]::ReadAllText((Join-Path $failed.jobDir 'TEMP_recovery_path'))
+    if (-not [IO.File]::Exists((Join-Path $failedPath 'MPHRecovery1.mph/recovery.xml'))) { throw 'Nonzero exit lost checkpoint' }
     Write-Output 'PASS native exit 17 persists with no controller and blocks export despite a saved partial result and Done'
     [IO.File]::WriteAllText((Join-Path $scriptDir 'recipes/second.psd1'),$recipe.Replace("Task='test'","Task='second'; SolScope='all'; Chunk=7"),[Text.Encoding]::UTF8)
     $plain = Start-Controller ($common.Replace('-Recipe test ', '-Recipe "test,second" ') + '5,6') -answers @('3','1')
@@ -314,6 +329,9 @@ if (!(Read-Team)) {
     if (-not $g.Out.Result.Contains('run.bat -Mode export') -or -not $g.Out.Result.Contains($jg.solvedFile) -or
         -not [IO.File]::Exists($jg.solvedFile)) { throw 'A failed export must identify the saved batch result for recovery' }
     foreach ($completed in $je,$jf,$jg) {
+        if ([IO.Directory]::Exists([IO.File]::ReadAllText((Join-Path $completed.jobDir 'TEMP_recovery_path')))) {
+            throw 'Successful solve left checkpoint data behind'
+        }
         if ([IO.File]::Exists($completed.solvedFile+'.status') -or [IO.File]::Exists($completed.solvedFile+'.recovery') -or
             [IO.File]::ReadAllText((Join-Path $completed.jobDir 'solve.status')) -ne 'Done' -or
             [IO.File]::ReadAllText((Join-Path $completed.jobDir 'solve.recovery')) -ne 'recovery-location') {

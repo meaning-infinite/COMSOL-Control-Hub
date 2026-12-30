@@ -115,7 +115,7 @@ public class ExportDriver {
     }
 
     // 驱动版本：远程日志里没有这行就说明跑的是旧 class（更新没覆盖到 driver 目录）
-    static final String DRIVER_VERSION = "v1.22.0";
+    static final String DRIVER_VERSION = "v1.22.1";
 
     static int progressBlock, progressBlocks, progressTotal, progressDone;
     static boolean progressFiles;
@@ -196,7 +196,13 @@ public class ExportDriver {
             log(stackOf(e));
             System.err.println(error);
         } finally {
-            try { ModelUtil.clear(); } catch (Throwable ignored) { }
+            try { ModelUtil.clear(); }
+            catch (Throwable failure) {
+                String note = "释放 COMSOL 模型失败 " + errText(failure);
+                j.details.add(note);
+                log(note);
+                if (code == 0) { code = 4; error = note; }
+            }
             if (j.tmpdir != null) {
                 try { deleteTree(j.tmpdir); } catch (IOException e) { String note = "临时目录清理失败 " + j.tmpdir + " " + e; j.details.add(note); log(note); }
             }
@@ -215,6 +221,24 @@ public class ExportDriver {
         try { Files.writeString(j.jobDir.resolve("exit"), Integer.toString(code)); }
         catch (IOException e) { System.err.println(e); }
         System.exit(code);
+    }
+
+    // Standalone COMSOL writes preferences at JVM exit even without savePreferences().
+    // Keep its defaults and recovery index separate from Desktop, per installation.
+    static void initReader() throws IOException {
+        String local = System.getenv("LOCALAPPDATA");
+        if (local == null || local.isBlank()) throw new IOException("缺少 LOCALAPPDATA");
+        String installation = UUID.nameUUIDFromBytes(System.getProperty("java.home")
+                .getBytes(StandardCharsets.UTF_8)).toString();
+        Path prefs = Paths.get(local, "comsol-export", "reader", installation).toAbsolutePath().normalize();
+        Path recovery = Files.createDirectories(prefs.resolve("recoveries"));
+        for (String folder : List.of("resources", "recent", "applications/files/common", "applications/files/user"))
+            Files.createDirectories(prefs.resolve(folder));
+        System.setProperty("cs.prefsdir", prefs.toString());
+        ModelUtil.initStandalone(false);
+        Path actual = Paths.get(ModelUtil.getPreference("tempfiles.recovery.recoverydir"));
+        if (!Files.isSameFile(recovery, actual)) throw new IOException("COMSOL 读取进程恢复目录未隔离");
+        ModelUtil.setPreference("tempfiles.recovery.autosave", "off");
     }
 
     static void execute(Job j) throws Exception {
@@ -241,7 +265,8 @@ public class ExportDriver {
             throw new JobFailure(3, "批处理求解未完成，缺少 solved 标记");
         j.solutionFile = load;
         j.loadedModel = load.toString();
-        ModelUtil.initStandalone(false);
+        if (!solve || resume) initReader();
+        else ModelUtil.initStandalone(false); // legacy standalone study, keep solver recovery
         j.runtime = ModelUtil.getComsolVersion();
         log("[driver] COMSOL " + j.runtime + " 读取 " + load);
         j.model = ModelUtil.loadCopy("m_export", load.toString());
