@@ -611,8 +611,12 @@ function Step-TeamDesktop($hub,$ui) {
             }
             $drives=@($v.Storage | Where-Object Kind -EQ '磁盘')
             if ($drives.Count) {
-                $sum=($drives | Measure-Object Total -Sum).Sum
-                $used=($drives | Measure-Object Used -Sum).Sum
+                # Windows PowerShell 5.1 的 Measure-Object 无法按属性名读取哈希表键。
+                $sum=0L;$used=0L
+                foreach ($drive in $drives) {
+                    $sum+=[long]$drive.Total
+                    $used+=[long]$drive.Used
+                }
                 $v.Storage=@(@{Name='全部磁盘';Kind='汇总';Used=$used;Total=$sum;Info=('共 {0} 卷  ·  总计 {1:N1} GB  ·  剩余 {2:N1} GB' -f $drives.Count,($sum/1GB),(($sum-$used)/1GB))})+@($v.Storage)
             }
             if ($c) {

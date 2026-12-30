@@ -316,6 +316,19 @@ try {
     Assert-Team ($out.View.Center -and $out.Devices.Count -eq 1 -and $out.Devices[0].Id -eq 'cpu' -and $out.View.Groups[0].Device -eq 'cpu') 'center aggregates authorized workers only'
     Assert-Team ($out.View.Stats[0].Id -eq $c.Local -and $out.View.Stats[0].Count -eq 4) 'center submissions map to administrator'
     Assert-Team ($out.Devices[0].Solvers -eq '6.2 · 6.4' -and $out.Pool -eq '6.2|6.4') 'center version list'
+    # Paired over campus or overlay, the next published frame includes storage after the first scan.
+    $remoteFrame.Storage=@(
+        [pscustomobject]@{Kind='磁盘';Name='C:';Total=3TB;Used=1TB}
+        [pscustomobject]@{Kind='磁盘';Name='D:';Total=2TB;Used=40GB}
+        [pscustomobject]@{Kind='成员';Name='李四';Total=2GB;Used=1GB})
+    $fixture.Devices.other.State.Frame.Team.Admin=$true
+    $fixture.Devices.other.State.Frame.Team.Storage=$remoteFrame.Storage
+    $fixture.Devices.unbound=@{Id='unbound';Link=@{Personal=$true;Online=$true;Paired=$true};State=@{Frame=@{}}}
+    $script:NextTeam=[datetime]::MinValue
+    Step-TeamDesktop $fixture $fakeUi
+    $out=$fakeUi.Payload
+    Assert-Team ($out.Devices.Count -eq 1 -and $out.Devices[0].Id -eq 'cpu' -and $out.View.Storage.Count -eq 4 -and
+        $out.View.Storage[0].Kind -eq '汇总' -and $out.View.Storage[0].Total -eq 5TB -and $out.View.Storage[0].Used -eq (1TB+40GB)) 'disk totals retain only same-team devices after the first scan'
     $router=[pscustomobject]@{TeamCores=0}
     $router | Add-Member ScriptMethod Notify {param($msg)}
     $fixture.Devices.cpu.State.Frame.AllowUpload=$true
@@ -368,6 +381,16 @@ try {
     $disk=$script:DiskRows | Where-Object Id -EQ $member.Id
     Assert-Team ($disk.Used -eq 4 -and $disk.Info -like '配额 5 GB*') 'quota and unique roots'
     Assert-Team ([bool]$script:TeamDb.Read("usage/$($member.Id)")) 'storage history'
+    & {
+        function Get-Queue { @() }
+        $workerHub=@{Devices=@{local=@{Id='local';State=@{}}}}
+        $script:NextTeam=[datetime]::MinValue
+        $savedPairs=$script:TeamPairs
+        try {Step-TeamDesktop $workerHub $fakeUi} finally {$script:TeamPairs=$savedPairs}
+        $out=$fakeUi.Payload
+        Assert-Team ($out.View.Worker -and $out.Devices.Count -eq 1 -and $out.Devices[0].Id -eq 'local' -and
+            $out.View.Storage[0].Kind -eq '汇总' -and $out.View.Storage.Count -eq $script:DiskRows.Count+1) 'worker publishes dashboard after disk scan'
+    }
     $source=Join-Path $Root 'from';$dest=Join-Path $Root 'to'
     [ComsolCli.TeamStorage]::Ensure($source)
     foreach ($name in 'one','two'){[IO.File]::WriteAllText((Join-Path $source $name),'test')}
