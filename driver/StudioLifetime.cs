@@ -38,7 +38,7 @@ namespace ComsolCli {
             bool choosingClose;
             FormWindowState restoreState=FormWindowState.Normal;
             CloseMode AskCloseMode(out bool remember) {
-                using(var dialog=new Form {Text="关闭 COMSOL Hub",ShowInTaskbar=false,
+                using(var dialog=new StudioDialog {Text="关闭 COMSOL Hub",ShowInTaskbar=false,
                     StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
                     MaximizeBox=false,MinimizeBox=false,AutoScaleMode=AutoScaleMode.None,
                     BackColor=Snow,Font=bodyFont,ClientSize=new Size(U(458),U(228))}) {
@@ -56,7 +56,6 @@ namespace ComsolCli {
                     dialog.KeyDown+=delegate(object sender,KeyEventArgs e){
                         if(e.KeyCode==Keys.Escape) {e.SuppressKeyPress=true;dialog.DialogResult=DialogResult.Cancel;}
                     };
-                    Appearance.Attach(dialog);
                     var choice=dialog.ShowDialog(this);
                     remember=save.Checked;
                     return choice==DialogResult.Yes?CloseMode.Tray:choice==DialogResult.No?CloseMode.Exit:CloseMode.Ask;

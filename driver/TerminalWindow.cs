@@ -56,7 +56,7 @@ namespace ComsolCli
             readonly Label brand=Caption("COMSOL Hub",RailText);
             readonly VersionLink version=new VersionLink(),quickUpdate=new VersionLink{Text="更新",AccessibleName="检查并安装 Hub 更新",TabStop=true};
             readonly HostPicker targets=new HostPicker(true);
-            sealed class SettingsWindow : Form {
+            sealed class SettingsWindow : StudioDialog {
                 protected override bool ProcessCmdKey(ref Message msg,Keys data) {
                     if(data!=Keys.Escape) return base.ProcessCmdKey(ref msg,data);
                     // Holding Escape while a nested modal closes must not close settings.
@@ -76,7 +76,7 @@ namespace ComsolCli
             readonly TransferPage transfers;
             readonly JobsPage jobs;
             readonly Icon appIcon;
-            readonly string[] names={"工作区","作业进度","文件传输","设备管理","模型归档","设置","反馈","工作流","团队模式"};
+            readonly string[] names={"作业提交","作业进度","文件传输","设备管理","模型归档","系统设置","意见反馈","研究流程","团队模式"};
             Control page;
             bool transfer,quitting,rendering,ready;
             string openingId,openingJob;
@@ -186,7 +186,6 @@ namespace ComsolCli
                     c.Visible=false; Controls.Add(c);
                 }
                 Appearance.Attach(this);
-                Appearance.Attach(popup);
                 Appearance.Changed+=Restyle;
                 ready=true;
                 WindowState=FormWindowState.Maximized;
@@ -245,6 +244,7 @@ namespace ComsolCli
                 quickUpdate.SetBounds(version.Right+U(4),U(36),Math.Min(U(64),side-version.Right-U(7)),U(23));
                 int[] order={0,7,1,2,4,3,8};
                 for(int i=0;i<order.Length;i++) nav[order[i]].SetBounds(0,U(68)+i*line,side,line);
+                nav[5].Font=nav[6].Font=Face(14,FontStyle.Bold);
                 nav[5].SetBounds(0,h-line,side/2,line);
                 nav[6].SetBounds(side/2,h-line,side-side/2,line);
                 if(lastIndex>=0) destination=nav[lastIndex].Top;
@@ -325,7 +325,7 @@ namespace ComsolCli
                     if(index!=8)copiedOffer="";
                     if(!ui.busy)ui.notice="";
                     transfer=index==2;flowOpen=index==7;teamOpen=index==8;
-                    if(teamOpen){teamTab=0;return;}
+                    if(teamOpen){teamTab=OverviewTab;return;}
                     if(flowOpen){if(flows.Controls.Count==0)GuardFlow(()=>FlowHome(-1));return;}
                     if(index==3) ui.OpenDevices(ui.activeId);
                     else if(!transfer) ui.ActivateTab(index==0?View.Workspace:index==1?View.Progress:View.Archive);
@@ -367,7 +367,11 @@ namespace ComsolCli
                         if(ui.settings) { ui.settings=false; BeginInvoke(new Action(ShowSettings)); }
                         int index=ui.deviceMenu||ui.linkPage?3:teamOpen?8:flowOpen?7:transfer?2:ui.inArchive?4:ui.monitor?1:0;
                         var tv=ui.teamData.Child("View");
-                        nav[8].Text=ui.teamData.Text("Title").Length>0?ui.teamData.Text("Title"):tv.Text("Name").Length>0?tv.Text("Name"):"团队模式";
+                        string railTitle=ui.teamData.Text("Title").Length>0?ui.teamData.Text("Title"):tv.Text("Name").Length>0?tv.Text("Name"):"团队模式";
+                        if(nav[8].Text!=railTitle){
+                            nav[8].AccessibleName=nav[8].Text=railTitle;
+                            teamHints.SetToolTip(nav[8],railTitle);
+                        }
                         Control nextPage=index==8||index==1&&TeamProgress()?(Control)teamPane:index==7?(Control)flows:index==3?(Control)devicesPage:
                             index==2?(Control)transfers:index==0?(Control)home:jobs;
 
@@ -392,7 +396,7 @@ namespace ComsolCli
                             lastIndex=index;
                         }
                         quickUpdate.Visible=ui.updateVersion.Length>0||Yes(TV,"Controller")||TV.Text("Name")!=""&&!Yes(TV,"Center")&&ui.activeId!="local";
-                        nav[5].Text=ui.updateVersion.Length>0?"设置   •":names[5];
+                        nav[5].UpdateAvailable=ui.updateVersion.Length>0;
                         nav[3].Text=names[3]+(ui.pendingCount==0?"":"  "+ui.pendingCount);
                         accept.Visible=cancel.Visible=confirm;
                         page.Enabled=!confirm && !ui.installing && !ui.restoringDevice;

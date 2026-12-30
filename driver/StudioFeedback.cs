@@ -9,7 +9,7 @@ namespace ComsolCli {
 
     public sealed partial class Terminal {
         // Publishing credentials stay on the maintainer-hosted relay.
-        sealed class FeedbackDialog : Form {
+        sealed class FeedbackDialog : StudioDialog {
             // Public HTTPS URL only. Never store a GitHub credential in the client.
             const string PublishedEndpoint="https://comsol-hub-feedback.onrender.com/issues";
             const string Mailbox="2311648@mail.nankai.edu.cn";
@@ -87,7 +87,6 @@ namespace ComsolCli {
                 Controls.AddRange(new Control[]{impactLabel,desc,description,submit,files,drop,attach,remove,copyFiles,copyText,launch,hint});
                 files.SelectedIndexChanged+=delegate {remove.Enabled=files.SelectedIndex>=0;};
                 description.TextChanged+=delegate {CheckInput();};
-                Appearance.Attach(this);
                 Arrange();
             }
             protected override bool ProcessCmdKey(ref Message msg,Keys keyData) {

@@ -24,7 +24,12 @@ namespace ComsolCli {
                     var g=e.Graphics;
                     bool danger=Text=="取消作业"||Text=="删除原件"||Text=="解散团队"||Text=="解除绑定";
                     var ink=!Enabled?Slate:danger?Danger:Selected||hot?Ocean:Navy;
-                    g.Clear(hot?Ice:Parent.BackColor);
+                    bool primary=Selected&&!Tab&&Symbol=="\uE710";
+                    g.Clear(Parent.BackColor);
+                    if(primary||hot||Selected){
+                        DrawSurface(g,primary?(hot?AccentHover:Ocean):Ice,1,1,Width-2,Height-2,6,Color.Empty);
+                        if(primary)ink=OnAccent;
+                    }
                     int size=(int)(Font.GetHeight(g)*.79f),pad=Math.Max(5,size/2);
                     int x=pad;
                     if(!String.IsNullOrEmpty(Symbol)){
@@ -49,10 +54,9 @@ namespace ComsolCli {
                     case "资源保护":return "\uEA18";
                     case "权限管理":return "\uE72E";
                     case "团队概览":return "\uE9D2";
-                    case "成员与用量":case "全部":return "\uE716";
-                    case "计算与存储":return "\uE7F8";
+                    case "成员用量":case "全部":return "\uE716";
+                    case "算力存储":return "\uE7F8";
                     case "调度中心":return "\uE8FD";
-                    case "操作记录":return "\uE81C";
                     case "设置":return "\uE713";
                     case "新增成员":case "创建":return "\uE710";
                     case "编辑成员":case "目录":case "处理器组":return "\uE70F";
@@ -175,7 +179,6 @@ namespace ComsolCli {
             readonly TeamGrid disks=new TeamGrid();
             readonly Label diskTitle=Caption("磁盘与成员存储",Navy);
             readonly Label teamSection=Caption("",Navy);
-            readonly Label emptyTeam=Caption("",Slate);
             readonly TeamCanvas tabsTeam=new TeamCanvas(),cmdTeam=new TeamCanvas();
             string activityStamp="";
             void TeamBar(Panel bar,string labels,string selected,Action<string> click){
@@ -187,7 +190,7 @@ namespace ComsolCli {
                     while(bar.Controls.Count>0)bar.Controls[0].Dispose();
                     foreach(string name in labels.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries)){
                         string title=name;
-                        var b=new TeamButton{Text=name=="取消"?"取消作业":name,Symbol=TeamSymbol(name),Tab=tabs,
+                        var b=new TeamButton{Text=CommandLabel(name),Symbol=TeamSymbol(name),Tab=tabs,
                             AccessibleName=name,Tag=name,Font=tabs?bodyFont:metaFont};
                         b.Click+=delegate{click(title);};
                         bar.Controls.Add(b);
@@ -201,25 +204,114 @@ namespace ComsolCli {
                 }
                 ArrangeTeamBar(bar);
             }
+            static string CommandLabel(string key){
+                switch(key){
+                case "取消":return "取消作业";
+                case "全部":return "全部作业";
+                case "我的":return "我的作业";
+                case "上一页":return "向前翻页";
+                case "下一页":return "向后翻页";
+                case "目录":return "设置目录";
+                default:return key;
+                }
+            }
             void ArrangeTeamBar(Panel bar){
-                int total=0;
-                foreach(TeamButton b in bar.Controls)
-                    total+=TextRenderer.MeasureText((string)b.Tag=="取消"?"取消作业":(string)b.Tag,b.Font,Size.Empty,TextFormatFlags.NoPadding).Width+U(48);
-                int x=0;
-                foreach(TeamButton b in bar.Controls){
-                    int n=TextRenderer.MeasureText((string)b.Tag=="取消"?"取消作业":(string)b.Tag,b.Font,Size.Empty,TextFormatFlags.NoPadding).Width+U(48);
-                    bool compact=total>bar.Width&&bar==cmdTeam;
-                    if(compact)n=U(39);
-                    string name=(string)b.Tag;
-                    string display=compact?"":name=="取消"?"取消作业":name;
-                    if(display!=b.Text)b.Text=display;
+                if(bar.Controls.Count==0)return;
+                var items=bar.Controls.Cast<TeamButton>().ToArray();
+                var widths=items.Select(b=>TextRenderer.MeasureText(CommandLabel((string)b.Tag),b.Font,Size.Empty,
+                    TextFormatFlags.NoPadding).Width+U(48)).ToArray();
+                int total=widths.Sum();
+                bool compact=total>bar.Width&&bar==cmdTeam;
+                int x=bar==storageTools?Math.Max(0,bar.Width-total):0;
+                for(int i=0;i<items.Length;i++){
+                    var b=items[i];
+                    int n=compact?U(39):widths[i];
+                    if(bar==tabsTeam&&bar.Width>0&&total>bar.Width)n=bar.Width/items.Length;
+                    string label=compact?"":CommandLabel((string)b.Tag);
+                    if(b.Text!=label)b.Text=label;
                     b.SetBounds(x,0,n,bar.Height);x+=n;
                 }
+            }
+            // The audit feed is owned by the overview. Expanding it keeps the device list
+            // and live totals in place, reclaiming the space used by the trend chart.
+            readonly TeamGrid historyGrid=new TeamGrid{ColumnHeadersVisible=false,MultiSelect=false,AccessibleName="操作记录"};
+            readonly Label historyTitle=Caption("操作记录",Navy);
+            readonly TeamButton historyToggle=new TeamButton{AccessibleName="展开操作记录"};
+            readonly TextBox historyFind=new TextBox{AccessibleName="搜索操作记录",BorderStyle=BorderStyle.FixedSingle};
+            bool showHistory,historyExpanded;
+            string[] historySource;
+            void InitTeamHistory(){
+                teamPane.Controls.AddRange(new Control[]{historyTitle,historyGrid,historyToggle,historyFind});
+                TeamColumns(historyGrid,"时间|操作记录",100);
+                var time=historyGrid.Columns[0];
+                time.AutoSizeMode=DataGridViewAutoSizeColumnMode.None;
+                time.DefaultCellStyle.ForeColor=Slate;
+                historyToggle.Click+=delegate{ExpandHistory(!historyExpanded);};
+                historyFind.TextChanged+=delegate{if(!bindingRows)FilterHistory();};
+                historyFind.KeyDown+=delegate(object sender,KeyEventArgs e){
+                    if(e.KeyCode!=Keys.Escape)return;
+                    e.SuppressKeyPress=true;
+                    if(historyFind.Text!="")historyFind.Clear();else ExpandHistory(false);
+                };
+                historyGrid.KeyDown+=delegate(object sender,KeyEventArgs e){
+                    if(e.KeyCode==Keys.Escape&&historyExpanded){e.SuppressKeyPress=true;ExpandHistory(false);}
+                };
+                teamHints.SetToolTip(historyFind,"输入日期或关键词筛选，Esc 清除搜索或收起");
+            }
+            void ExpandHistory(bool expand){
+                historyExpanded=expand;
+                if(!expand)historyFind.Clear();
+                FilterHistory();LayoutTeam();
+                if(expand)historyFind.Focus();else historyToggle.Focus();
+            }
+            void LayoutTeamHistory(int width,int height){
+                int y=tg.Bottom+U(8),line=U(32);
+                historyTitle.Font=sectionFont;
+                historyToggle.Font=historyGrid.Font=historyFind.Font=metaFont;
+                historyTitle.SetBounds(0,y,width-U(368),line);
+                historyToggle.Text=historyExpanded?"收起记录":"展开记录";
+                historyToggle.AccessibleName=historyToggle.Text;
+                historyToggle.Symbol=historyExpanded?"\uE70E":"\uE70D";
+                historyToggle.SetBounds(width-U(106),y,U(106),line);
+                historyFind.Visible=historyExpanded;
+                historyFind.SetBounds(width-U(348),y+U(3),U(230),line);
+                historyGrid.Columns[0].Width=U(168);
+                historyGrid.RowTemplate.Height=line;
+                int space=height-y-line-U(6);
+                int rows=historyExpanded?Math.Max(3,historyGrid.Rows.Count):Math.Max(1,Math.Min(3,historyGrid.Rows.Count));
+                historyGrid.SetBounds(0,y+line+U(3),width,Math.Max(line,Math.Min(space,rows*line+1)));
+            }
+            void BindTeamHistory(Map view){
+                object raw;
+                var entries=view.TryGetValue("Log",out raw)?raw as System.Collections.IEnumerable:null;
+                var source=entries==null?new string[0]:entries.Cast<object>().Take(100).Select(x=>Convert.ToString(x)).ToArray();
+                if(historySource!=null&&historySource.SequenceEqual(source))return;
+                historySource=source;
+                FilterHistory();
+            }
+            void FilterHistory(){
+                var source=historySource??new string[0];
+                string query=historyFind.Text.Trim();
+                int count=0;
+                foreach(string line in source){
+                    if(query!=""&&line.IndexOf(query,StringComparison.OrdinalIgnoreCase)<0)continue;
+                    if(count==historyGrid.Rows.Count)historyGrid.Rows.Add();
+                    var row=historyGrid.Rows[count++];
+                    row.Cells[0].Value=line.Length>=19?line.Substring(0,19):"";
+                    row.Cells[1].Value=line.Length>=19?line.Substring(19).Trim():line;
+                    row.Cells[1].ToolTipText=line;
+                }
+                while(historyGrid.Rows.Count>count)historyGrid.Rows.RemoveAt(historyGrid.Rows.Count-1);
+                historyGrid.Describe(query==""?"暂无操作记录":"未找到匹配记录",
+                    query==""?"成员、设备和配置变更会显示在这里。":"按 Esc 清除搜索。","\uE81C");
+                historyTitle.Text=historyExpanded?"操作记录    "+count+" / "+source.Length:"操作记录";
+                historyToggle.Enabled=source.Length>0||historyExpanded;
+                LayoutTeamHistory(teamPane.Width,teamPane.Height);
             }
             void PaintActivity(object sender,PaintEventArgs e){
                 var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
                 int w=activity.Width,h=activity.Height;
-                if(w<U(460)||h<U(110))return;
+                if(w<U(460)||h<U(80))return;
                 var hosts=ui.teamData.Rows("Devices").ToArray();
                 var online=hosts.Where(d=>Yes(d,"Online")).ToArray();
                 var groups=online.SelectMany(d=>d.Rows("Groups")).ToArray();
@@ -247,6 +339,7 @@ namespace ComsolCli {
                     WriteLine(g,labels[i],metaFont,Slate,new Rectangle(x,U(9),w/4-U(72),U(24)));
                     WriteLine(g,nums[i],Face(25,FontStyle.Bold),Navy,new Rectangle(x,U(32),w/4-U(72),U(38)));
                 }
+                if(h<=bar+gap)return;
                 int left=(int)(w*.62),right=left+gap,rw=w-right;
                 surface(0,top,left,h-top-U(3));surface(right,top,rw,h-top-U(3));
                 WriteLine(g,"作业趋势",sectionFont,Navy,new Rectangle(U(18),top+U(10),left/2,U(28)));

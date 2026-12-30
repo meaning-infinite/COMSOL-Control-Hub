@@ -58,6 +58,12 @@ namespace ComsolCli {
             readonly WheelMotion motion;
             int offset;
             public int PixelOffset {get{return offset;}}
+            string emptyTitle="",emptyHint="";
+            public void DescribeEmpty(string title,string hint){
+                if(title==emptyTitle&&hint==emptyHint)return;
+                emptyTitle=title;emptyHint=hint;
+                if(Items.Count==0)Invalidate();
+            }
             public SmoothDetails(){
                 DoubleBuffered=true;
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
@@ -100,7 +106,12 @@ namespace ComsolCli {
                 Invalidate(); Update();
             }
             protected override void OnPaint(PaintEventArgs e){
-                if(Items.Count==0 || TopItem==null)return;
+                if(Items.Count==0){
+                    int top=Font.Height+12;
+                    EmptyState.PaintMessage(e.Graphics,new Rectangle(0,top,Width,Height-top),Font,emptyTitle,emptyHint,"\uE8B7");
+                    return;
+                }
+                if(TopItem==null)return;
                 int first=TopItem.Index;
                 var row=GetItemRect(first);
                 if(row.Height<=0)return;

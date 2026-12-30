@@ -33,6 +33,34 @@ function Save-DesktopFrame([string]$Page) {
     Write-Output $path
 }
 
+function Assert-BoardTab($Grid,$Tab) {
+    if($Tab -eq '团队概览') {
+        $Grid=$type.GetField('historyGrid',$flags).GetValue($form)
+        if(!$Grid.Visible -or $Grid.Bottom -gt $Grid.Parent.Height){throw 'History layout'}
+        if($Grid.Rows.Count -or !$Grid.EmptyTitle){throw 'Invisible empty state'}
+        $img=[Drawing.Bitmap]::new($Grid.Width,$Grid.Height)
+        try {
+            $Grid.DrawToBitmap($img,$Grid.ClientRectangle)
+            $baseline=$img.GetPixel(5,$Grid.Height-6).ToArgb()
+            $ink=0
+            for($y=4;$y -lt $Grid.Height-6;$y+=3){
+                for($x=[int]($Grid.Width/3);$x -lt $Grid.Width*2/3;$x+=3){
+                    if($img.GetPixel($x,$y).ToArgb() -ne $baseline){$ink++}
+                }
+            }
+            if($ink -lt 6){throw 'Empty-state text was not painted'}
+        } finally {$img.Dispose()}
+        return
+    }
+    if($Grid.Rows.Count -ne 3 -or !$Grid.Columns.Contains('actions')) {throw "Missing rows on $Tab"}
+    if($Grid.Right -gt $Grid.Parent.Width -or $Grid.Bottom -gt $Grid.Parent.Height) {throw "Team grid overflow $Tab"}
+    $Grid.CurrentCell=$Grid.Rows[1].Cells[0]
+    $menu=$Grid.ContextMenuStrip
+    $event=[ComponentModel.CancelEventArgs]::new()
+    $menu.GetType().GetMethod('OnOpening',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($menu,@($event))
+    if($event.Cancel -or !$menu.Items.Count -or $menu.BackColor -ne $Grid.DefaultCellStyle.BackColor) {throw "Row menu $Tab"}
+}
+
 function Assert-CenteredActions($Dialog,$Buttons) {
     $row=@($Buttons | Sort-Object Left)
     $gap=$row[1].Left-$row[0].Right
@@ -313,6 +341,35 @@ try {
             }
         }
         Write-Output 'PASS VPN desktop appearance matrix'
+        $sample=@{
+            Device=$ui.ActiveDeviceId;Title='光子器件与集成光学研究组';Online=$true
+            Devices=@(@{Id='worker';Name='计算端 A';Online=$true})
+            View=@{Name='光子器件与集成光学研究组';Center=$true;Admin=$true;CanBind=$true;Me='owner'
+                Members=@(@{Id='owner';Name='林晓';Role='管理员';Enabled=$true},
+                    @{Id='user';Name='陈思远';Role='成员';Enabled=$true},
+                    @{Id='guest';Name='王雨';Role='成员';Enabled=$false})
+                Stats=@(@{Id='user';Count=28;Hours=36.8;Cores=588.8;Started=26;Done=24;Failed=1;WaitMinutes=52})
+                Access=@(@{Pair='pair';Target='worker';Host='计算端 A';Name='实验室电脑';Member='user';Mask=7;Agent=5;Version=2})
+            }
+        }
+        $ui.SetTeam(($sample|ConvertTo-Json -Depth 7 -Compress))
+        $type.GetMethod('Navigate',$flags).Invoke($form,@(8))
+        $tabs=$type.GetField('tabsTeam',$flags).GetValue($form)
+        $grid=$type.GetField('tg',$flags).GetValue($form)
+        foreach($i in 0,1,2){
+            $style.SelectedIndex=$i
+            foreach($j in 1,2){
+                $mode.SelectedIndex=$j
+                $theme=$style.Text+'-'+@('system','light','dark')[$j]
+                foreach($tab in '成员用量','权限管理','团队概览'){
+                    $button=$tabs.Controls | Where-Object Text -eq $tab
+                    $button.PerformClick()
+                    Assert-BoardTab $grid $tab
+                    Save-DesktopFrame "team-$tab-$theme"
+                }
+            }
+        }
+        Write-Output 'PASS team usage, access and empty states across six themes'
     }
 } finally {
     if($form){$form.Dispose()}

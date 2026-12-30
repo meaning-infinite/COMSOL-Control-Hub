@@ -35,7 +35,7 @@ namespace ComsolCli {
             }
             void LayoutTeamTitle(){
                 int w=teamPane.Width;
-                bool editable=shownTab==0&&Yes(TV,"Admin")&&Yes(ui.teamData,"Online");
+                bool editable=shownTab==OverviewTab&&Yes(TV,"Admin")&&Yes(ui.teamData,"Online");
                 if(!editable)titleEditing=false;
                 titleInput.Visible=renameOK.Visible=renameCancel.Visible=titleEditing;
                 gear.Visible=teamRename.Visible=editable&&!titleEditing;
@@ -84,7 +84,9 @@ namespace ComsolCli {
                 teamEditor.Controls.AddRange(new Control[]{editName,editChoice,editEnabled,editReset,editSave,unbind,roleMember});
                 teamEditor.Paint+=delegate(object s,PaintEventArgs e){
                     using(var b=new SolidBrush(Ocean))e.Graphics.FillRectangle(b,0,0,U(3),teamEditor.Height);
-                    if(shownTab==1&&editingRow>=0&&editingRow<tg.Rows.Count){
+                    if(shownTab==MembersTab&&editingRow>=0&&editingRow<tg.Rows.Count){
+                        TextRenderer.DrawText(e.Graphics,Convert.ToString(tg.Rows[editingRow].HeaderCell.Value),metaFont,
+                            new Rectangle(0,0,tg.RowHeadersWidth,teamEditor.Height),Slate,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
                         for(int i=3;i<tg.Columns.Count-1;i++){
                             var cell=tg.GetCellDisplayRectangle(i,editingRow,false);
                             WriteLine(e.Graphics,Convert.ToString(tg.Rows[editingRow].Cells[i].Value),bodyFont,Navy,
@@ -113,28 +115,9 @@ namespace ComsolCli {
                 tg.Scroll+=delegate{PlaceRow();};
                 tg.ColumnWidthChanged+=delegate{PlaceRow();};
                 tg.SizeChanged+=delegate{PlaceRow();};
-                tg.CellMouseMove+=delegate(object s,DataGridViewCellMouseEventArgs e){
-                    int tool=MemberTool(e);
-                    string hint=tool==2?"修改成员名称":tool==1?"生成成员邀请":tool==0?(shownTab==1?"权限管理":"编辑设备授权"):"";
-                    tg.Cursor=hint!=""?Cursors.Hand:Cursors.Default;
-                    if(hint==""&&shownTab==1&&e.ColumnIndex==0&&e.RowIndex>=0)
-                        hint=Convert.ToString(tg.Rows[e.RowIndex].Cells[0].Value);
-                    if(teamHints.GetToolTip(tg)!=hint)teamHints.SetToolTip(tg,hint);
-                };
-                tg.MouseLeave+=delegate{teamHints.SetToolTip(tg,"");};
-                tg.CellMouseClick+=delegate(object s,DataGridViewCellMouseEventArgs e){
-                    int tool=MemberTool(e);
-                    if(tool<0||Editing||e.Button!=MouseButtons.Left)return;
-                    var r=(Map)tg.Rows[e.RowIndex].Tag;
-                    if(shownTab==1&&tool==0)GoToAccess();
-                    else if(tool==1){
-                        if(Yes(r,"Enabled"))OfferDialog(true,r);
-                        else teamInfo.Text="请先启用该成员";
-                    }else BeginRow(false);
-                };
                 teamPane.Disposed+=delegate{Application.RemoveMessageFilter(this);};
                 teamEditor.Leave+=delegate{
-                    if(Editing&&shownTab==1&&!addingMember&&IsHandleCreated)
+                    if(Editing&&shownTab==MembersTab&&!addingMember&&IsHandleCreated)
                         BeginInvoke(new Action(()=>{if(!IsDisposed&&!teamEditor.ContainsFocus)FinishMemberEdit();}));
                 };
             }
@@ -149,28 +132,16 @@ namespace ComsolCli {
                 return false;
             }
             void FinishMemberEdit(){
-                if(Editing&&!addingMember&&shownTab==1)CommitEditor(false);
+                if(Editing&&!addingMember&&shownTab==MembersTab)CommitEditor(false);
             }
             int NamePencil(string name,int width){
                 int text=TextRenderer.MeasureText(name,bodyFont,Size.Empty,TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine).Width;
                 return Math.Min(width-U(24),U(56)+text);
             }
-            int MemberTool(DataGridViewCellMouseEventArgs e){
-                if(!canEditRows||e.RowIndex<0||e.ColumnIndex<0||e.RowIndex>=tg.Rows.Count||Editing&&editingRow==e.RowIndex)return -1;
-                var cell=tg.Rows[e.RowIndex].Cells[e.ColumnIndex];
-                int width=cell.Size.Width;
-                if(Math.Abs(e.Y-cell.Size.Height/2)>U(16))return -1;
-                if(shownTab==1&&e.ColumnIndex==0)
-                    return Math.Abs(e.X-NamePencil(Convert.ToString(cell.Value),width)-U(8))<=U(13)?2:-1;
-                if(e.ColumnIndex!=tg.Columns.Count-1)return -1;
-                int zone=(width-e.X)/U(34);
-                return zone<(shownTab==1?2:1)?zone:-1;
-            }
-            void PaintRowTools(DataGridViewCellPaintingEventArgs e){
-                e.PaintBackground(e.CellBounds,true);
-                var icons=shownTab==1?new[]{"\uE72E","\uE715"}:new[]{"\uE70F"};
-                for(int k=0;k<icons.Length;k++)DrawTeamIcon(e.Graphics,icons[k],e.CellBounds.Right-U(25+34*k),e.CellBounds.Top+(e.CellBounds.Height-U(16))/2,U(16),Ocean);
-                e.Handled=true;
+            bool NameTool(DataGridViewCellMouseEventArgs e){
+                if(shownTab!=MembersTab||!canEditRows||Editing||e.RowIndex<0||e.ColumnIndex!=0)return false;
+                var cell=tg.Rows[e.RowIndex].Cells[0];
+                return Math.Abs(e.Y-cell.Size.Height/2)<=U(16)&&Math.Abs(e.X-NamePencil(Convert.ToString(cell.Value),cell.Size.Width)-U(8))<=U(13);
             }
             void SetRole(bool admin){
                 roleMember.Text=admin?"管理员":"成员";roleMember.Invalidate();
@@ -180,23 +151,25 @@ namespace ComsolCli {
                 b.AccessibleName=b.Text+(enabled?"，已授权":"，未授权");b.Invalidate();
             }
             void GoToAccess(){
-                accessFocus=SelectedTeam.Text("Id");teamTab=5;RefreshPage();
+                accessFocus=SelectedTeam.Text("Id");teamTab=AccessTab;RefreshPage();
             }
             string EditorKey(Map r){
-                return shownTab==5?r.Text("Target")+"/"+r.Text("Pair"):r.Text("Id");
+                if(PendingMember(r))return "person/"+r.Text("PendingMember");
+                return shownTab==AccessTab?r.Text("Target")+"/"+r.Text("Pair"):r.Text("Id");
             }
             void PlaceRow(){
                 if(!Editing||bindingRows||editingRow<0||editingRow>=tg.Rows.Count||tg.Columns.Count<4)return;
                 var box=tg.GetRowDisplayRectangle(editingRow,false);
                 if(box.Top<tg.ColumnHeadersHeight||box.Height==0){teamEditor.Visible=false;return;}
                 int w=tg.ClientSize.Width-(tg.Controls.OfType<VScrollBar>().Any(b=>b.Visible)?SystemInformation.VerticalScrollBarWidth:0);
-                bool access=shownTab==5;
+                bool access=shownTab==AccessTab;
                 teamEditor.SetBounds(0,box.Top,w,box.Height-1);teamEditor.Visible=true;teamEditor.BringToFront();
                 editName.Font=editChoice.Font=editEnabled.Font=bodyFont;roleMember.Font=metaFont;
                 editReset.Font=editSave.Font=unbind.Font=bodyFont;
                 int input=access?w/3:tg.GetCellDisplayRectangle(1,editingRow,false).Left;
                 teamEditor.Invalidate();
-                editName.SetBounds(U(19),(U(50)-editName.PreferredHeight)/2,input-U(34),U(25));
+                int start=access?0:tg.RowHeadersWidth;
+                editName.SetBounds(start+U(19),(U(50)-editName.PreferredHeight)/2,Math.Max(U(48),input-start-U(34)),U(25));
                 roleMember.SetBounds(input,U(8),tg.Columns[1].Width,U(34));
                 editEnabled.SetBounds(input+tg.Columns[1].Width+U(3),U(11),tg.Columns[2].Width-U(3),U(28));
                 editChoice.SetBounds(input+U(8),U(12),w-input-U(246),U(29));
@@ -212,24 +185,24 @@ namespace ComsolCli {
                 if(!Editing)return;
                 var row=tg.Rows.Cast<DataGridViewRow>().FirstOrDefault(r=>addingMember?Yes((Map)r.Tag,"Draft"):EditorKey((Map)r.Tag)==editKey);
                 if(row==null){EndRow(false);return;}
-                if(editingRow!=row.Index&&editingRow>=0&&editingRow<tg.Rows.Count)tg.Rows[editingRow].Height=U(44);
+                if(editingRow!=row.Index&&editingRow>=0&&editingRow<tg.Rows.Count)tg.Rows[editingRow].Height=U(TeamRowHeight);
                 editingRow=row.Index;
-                int height=U(shownTab==5?120:51);
+                int height=U(shownTab==AccessTab?120:51);
                 if(row.Height!=height)row.Height=height;
                 PlaceRow();
             }
             void EndRow(bool refresh=true){
                 Application.RemoveMessageFilter(this);
-                if(editingRow>=0&&editingRow<tg.Rows.Count)tg.Rows[editingRow].Height=U(44);
+                if(editingRow>=0&&editingRow<tg.Rows.Count)tg.Rows[editingRow].Height=U(TeamRowHeight);
                 teamEditor.Visible=false;addingMember=false;editKey="";editSource=null;editingRow=-1;
                 teamFind.Enabled=addPerson.Enabled=true;
                 if(refresh){RefreshPage();tg.Focus();}
             }
             void BeginRow(bool create){
-                if(!canEditRows||Editing||!create&&SelectedTeam==null)return;
+                if(!canEditRows||Editing||!create&&(SelectedTeam==null||PendingMember(SelectedTeam)))return;
                 addingMember=create;
                 var r=create?null:SelectedTeam;
-                bool access=shownTab==5;
+                bool access=shownTab==AccessTab;
                 editSource=r;editKey=create?"new":EditorKey(r);editVersion=access?r.Text("Version"):teamVersion;
                 bool locked=!access&&!create&&r.Text("Id")==TV.Text("Me");
                 editName.Text=r.Text("Name");editName.AccessibleName=access?"控制端名称":"成员姓名";
@@ -252,13 +225,14 @@ namespace ComsolCli {
                 teamFind.Enabled=addPerson.Enabled=!access&&!create;
                 if(!access&&!create)Application.AddMessageFilter(this);
                 if(create){teamFind.Text="";RefreshPage();tg.CurrentCell=tg.Rows[0].Cells[0];}
+                if(!access&&tg.HorizontalScrollingOffset!=0)tg.HorizontalScrollingOffset=0;
                 tg.FirstDisplayedScrollingRowIndex=Math.Max(0,tg.CurrentCell.RowIndex-Math.Max(0,tg.DisplayedRowCount(false)-4));
-                TrackEditor();editName.Focus();editName.SelectAll();
+                TrackEditor();LayoutTeam();PlaceRow();editName.Focus();editName.SelectAll();
             }
             void CommitEditor(bool remove){
                 if(!Editing||editingRow<0||editingRow>=tg.Rows.Count)return;
                 var r=editSource;
-                bool access=shownTab==5;
+                bool access=shownTab==AccessTab;
                 var current=(Map)tg.Rows[editingRow].Tag;
                 if(!addingMember&&EditorKey(current)!=editKey||(access?current.Text("Version"):teamVersion)!=editVersion){
                     teamInfo.Text="资料已在另一端更新，请取消后重新核对。";return;
@@ -284,7 +258,7 @@ namespace ComsolCli {
                 if(SendTeam(access?"绑定":"成员",args)){accessFocus="";EndRow();}
             }
             static string RightsText(Map r,bool agent){
-                var names=agent?new[]{"查看","提交","下载","读表","更新"}:new[]{"查看","提交","下载"};
+                var names=agent?new[]{"查看","提交","下载","读表","更新"}:new[]{"查看","管理","下载"};
                 int mask=(int)Num(r,agent?"Agent":"Mask");
                 return mask==0?"—":String.Join(" · ",names.Where((s,i)=>(mask&(1<<i))!=0));
             }

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.5.4" src="https://img.shields.io/badge/version-v5.5.4-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.6.0" src="https://img.shields.io/badge/version-v5.6.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -42,7 +42,7 @@
 
 - **想让 Agent 跑流程，又不放心把公共电脑交给它？**
 
-  在「工作流」选择持续研究或联合验证。由本机 Codex 或 DSH 准备模型、分析结果，Hub 按授权提交并取回。支持逐轮确认和限额内自动运行。
+  在「研究流程」选择持续研究或联合验证。由本机 Codex 或 DSH 准备模型、分析结果，Hub 按授权提交并取回。支持逐轮确认和限额内自动运行。
 
 ### 尚有极大优化空间，欢迎提 [issues](https://github.com/meaning-infinite/COMSOL-Hub/issues)、[PR](https://github.com/meaning-infinite/COMSOL-Hub/pulls)！
 
@@ -59,11 +59,11 @@
 3. 选择计算目标、运行模式、模型和 CPU 组。需要导出时再选配方。点击「提交作业」进入进度页，或用「连续提交」留在工作区。
 4. 点击首页项目卡片切换到对应设备的作业进度。
 
-在「设置 → 常规 → 外观与语言」切换 Fluent、E-Ink 或 Linear，可选跟随系统、浅色或深色。选择即时生效，并保存在本机当前用户下。
+在「系统设置 → 常规 → 外观与语言」切换 Fluent、E-Ink 或 Linear，可选跟随系统、浅色或深色。选择即时生效，并保存在本机当前用户下。
 
-点击左上角版本号，或打开「设置 → 更新日志」，可按版本、日期或关键词查找历次更新。
+点击左上角版本号，或打开「系统设置 → 更新日志」，可按版本、日期或关键词查找历次更新。
 
-关闭窗口时可以选择退出或收起到系统托盘。勾选「记住选择」后，下次不再询问。可在「设置 → 常规」中更改。
+关闭窗口时可以选择退出或收起到系统托盘。勾选「记住选择」后，下次不再询问。可在「系统设置 → 常规」中更改。
 
 默认将解文件写到 `models/solved/`，将导出结果和日志写到同级的 `output/`。提交成功后清空模型选择，保留配方和 CPU 组。
 
@@ -83,7 +83,7 @@
 
 ## 第一次使用工作流
 
-打开「工作流 → 模板」，填写研究目标，选择课题资料、已配置的助手和计算端。首次建议逐轮确认。也可以拖入自己的 `.workflow.json` 文件，在本机重新绑定资料和设备。
+打开「研究流程 → 模板」，填写研究目标，选择课题资料、已配置的助手和计算端。首次建议逐轮确认。也可以拖入自己的 `.workflow.json` 文件，在本机重新绑定资料和设备。
 
 [使用与模板编写指南](docs/工作流.md) · [交接协议](docs/API.md#研究工作流) · [模板格式](docs/workflow.schema.json)
 
@@ -97,7 +97,7 @@
 
 ## 使用与反馈
 
-GUI 使用 `ComsolHub.exe`，命令行和 Agent 保留 `run.bat` 入口。点击左下角「反馈」，可以免登录提交文字，也可以用自己的 GitHub 账号提交并添加附件。两种方式都会公开创建 Issue。希望私下沟通时，请发邮件至 [2311648@mail.nankai.edu.cn](mailto:2311648@mail.nankai.edu.cn)。
+GUI 使用 `ComsolHub.exe`，命令行和 Agent 保留 `run.bat` 入口。点击左下角「意见反馈」，可以免登录提交文字，也可以用自己的 GitHub 账号提交并添加附件。两种方式都会公开创建 Issue。希望私下沟通时，请发邮件至 [2311648@mail.nankai.edu.cn](mailto:2311648@mail.nankai.edu.cn)。
 
 [安装与更新](docs/API.md#67-结果交接与安装) · [设备与权限](docs/API.md#连接和进度) · [Agent 接入](docs/API.md#agent) · [反馈服务配置](https://github.com/meaning-infinite/COMSOL-Hub/tree/master/feedback) · [更新记录](docs/API.md#7-变更记录)
 

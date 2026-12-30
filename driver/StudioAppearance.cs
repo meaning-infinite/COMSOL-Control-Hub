@@ -64,11 +64,33 @@ namespace ComsolCli {
                 public override Color CheckBackground {get{return Ice;}}
                 public override Color CheckSelectedBackground {get{return Ice;}}
             }
-            public StudioMenu() { Renderer=new ToolStripProfessionalRenderer(new MenuColors()); }
+            sealed class MenuRenderer : ToolStripProfessionalRenderer {
+                public MenuRenderer():base(new MenuColors()){RoundedEdges=false;}
+                protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
+                    if(!e.Item.Selected||!e.Item.Enabled)return;
+                    DrawSurface(e.Graphics,Ice,4,1,e.Item.Width-8,e.Item.Height-2,5,Color.Empty);
+                }
+                protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e){
+                    using(var p=new Pen(Stroke))e.Graphics.DrawLine(p,10,e.Item.Height/2,e.Item.Width-10,e.Item.Height/2);
+                }
+                protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
+                    e.TextColor=!e.Item.Enabled?Slate:e.Item.Selected?Ocean:Navy;
+                    base.OnRenderItemText(e);
+                }
+            }
+            public StudioMenu() {
+                Renderer=new MenuRenderer();ShowImageMargin=false;
+            }
             protected override void OnOpening(System.ComponentModel.CancelEventArgs e) {
-                BackColor=Snow; ForeColor=Navy;
-                foreach(ToolStripItem item in Items)item.ForeColor=Navy;
                 base.OnOpening(e);
+                BackColor=Snow; ForeColor=Navy;
+                int pad=Math.Max(4,Font.Height/3);
+                Padding=new Padding(1,pad,1,pad);
+                foreach(ToolStripItem item in Items){
+                    if(item is ToolStripSeparator)continue;
+                    item.ForeColor=item.Enabled?Navy:Slate;
+                    item.Padding=new Padding(pad*2,pad,pad*2,pad);
+                }
             }
         }
 

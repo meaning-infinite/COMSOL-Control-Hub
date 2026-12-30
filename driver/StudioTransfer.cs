@@ -852,7 +852,7 @@ namespace ComsolCli {
                 }
                 picking=true;
                 try{
-                    using(var dialog=new Form{Text="复制到计算端",Font=Font,AutoScaleMode=AutoScaleMode.None,BackColor=Snow,
+                    using(var dialog=new StudioDialog{Text="复制到计算端",Font=Font,AutoScaleMode=AutoScaleMode.None,BackColor=Snow,
                         ShowInTaskbar=false,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog})
                     using(var timer=new Timer{Interval=100}){
                         var area=Screen.FromControl(this).WorkingArea;
@@ -957,7 +957,6 @@ namespace ComsolCli {
                                 dialog.DialogResult=DialogResult.OK;
                             }
                         };
-                        Appearance.Attach(dialog);
                         timer.Start();dialog.ShowDialog(FindForm());
                         tips.SetToolTip(address,null);tips.SetToolTip(combo,null);
                     }
@@ -1040,7 +1039,7 @@ namespace ComsolCli {
                 string source=create?nav.Current.Location:((Entry)row.Tag).Path;
                 string initial=create?"新建文件夹":row.Text;
                 string owner=device;
-                using(var dialog=new Form {Text=create?"新建文件夹":"重命名",Font=Font,StartPosition=FormStartPosition.CenterParent,
+                using(var dialog=new StudioDialog {Text=create?"新建文件夹":"重命名",Font=Font,StartPosition=FormStartPosition.CenterParent,
                     FormBorderStyle=FormBorderStyle.FixedDialog,ShowInTaskbar=false,MaximizeBox=false,MinimizeBox=false,
                     BackColor=Snow,ClientSize=new Size(U(386),U(124))}){
                     var field=new TextBox {Text=initial,AccessibleName="名称"};
@@ -1053,7 +1052,6 @@ namespace ComsolCli {
                     dialog.Controls.AddRange(new Control[]{field,ok,cancel});
                     dialog.AcceptButton=ok; dialog.CancelButton=cancel;
                     dialog.Shown+=delegate{field.Select(0,create||((Entry)row.Tag).Folder||initial.LastIndexOf('.')<=0?initial.Length:initial.LastIndexOf('.'));};
-                    Appearance.Attach(dialog);
                     if(dialog.ShowDialog(FindForm())!=DialogResult.OK||owner!=device||!Available(nav))return;
                     string name=field.Text.Trim();
                     if(!create&&name==initial)return;
@@ -1388,6 +1386,12 @@ namespace ComsolCli {
                     if(pending!=null || requested!=null) scope.Text="正在读取远端目录…";
                     else if(authorized && right.Ready && String.IsNullOrEmpty(error))
                         scope.Text=(TeamFiles?(right.Current.Location==Computer?"仅本人目录":Volume(Path.GetPathRoot(right.Current.Location)))+"   ·   ":"")+results.Items.Count+" 项"+((Mask&6)==6?"":(Mask&2)!=0?"   仅允许发送":(Mask&4)!=0?"   仅允许接收":"   仅允许浏览");
+                    ((SmoothDetails)local).DescribeEmpty(reading?"正在读取本机目录":left.Ready?"文件夹为空":"无法读取本机目录",
+                        reading?"":left.Ready?"可选择此处作为接收目录。":"请检查路径和访问权限。");
+                    bool loading=pending!=null||requested!=null;
+                    ((SmoothDetails)results).DescribeEmpty(!authorized||loading?scope.Text:right.Ready?"文件夹为空":"未读取到目录",
+                        !authorized||loading?"":!right.Ready?"检查连接后重新打开目录。":(Mask&2)!=0?"可从本机传入文件。":"此目录没有可浏览的文件。");
+                    ((SmoothDetails)history).DescribeEmpty("暂无传输记录","传输任务会显示在这里。");
                     int pct=selection.Running==null?-1:ui.transferPercent;
                     int waiting=selection.History.FindAll(t=>t.Waiting).Count;
                     string line=selection.Running!=null?selection.Running.Row.Text+"   "+(pct<0?"传输中":pct+"%"):

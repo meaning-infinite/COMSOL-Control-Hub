@@ -474,6 +474,10 @@ namespace ComsolCli
                     var list=i==0?ui.Models:ui.workspace.recipes;
                     bool enabled=i==0 || ui.workspace.mode!=1;
                     picks[i].Enabled=all[i].Enabled=enabled;
+                    if(list.Items.Length==0){
+                        picks[i].EmptyTitle=!ui.workspace.ready?"正在读取工作区":i==0?"暂无模型":"暂无配方";
+                        picks[i].EmptyHint=!ui.workspace.ready?"":i==0?(ui.remote?"请检查计算端模型目录。":"拖入模型，或放入模型目录。"):"请检查配方目录。";
+                    }
                     picks[i].Bind(list);
                     string title=i==0?"模型":"配方";
                     if(i==0 || home.Width>=U(1010)) title+="   "+list.Count+" / "+list.Items.Length;

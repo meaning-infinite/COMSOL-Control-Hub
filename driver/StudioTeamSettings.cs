@@ -60,10 +60,9 @@ namespace ComsolCli {
                 y+=U(41);
             }
             Form TeamSheet(string caption,int height){
-                var dialog=new Form{Text=caption,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
+                var dialog=new StudioDialog{Text=caption,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
                     AutoScaleMode=AutoScaleMode.None,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,
                     ShowInTaskbar=false,ClientSize=new Size(U(508),Math.Min(height,Screen.FromControl(this).WorkingArea.Height-U(70)))};
-                Appearance.Attach(dialog);
                 return dialog;
             }
             void ConnectWorker(){

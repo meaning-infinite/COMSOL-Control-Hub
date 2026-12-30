@@ -70,7 +70,8 @@ namespace ComsolCli {
         internal sealed class JobsPage : UserControl {
             readonly Terminal ui;
             readonly Action refresh;
-            readonly Label summary = new Label(), empty = new Label();
+            readonly Label summary = new Label();
+            readonly EmptyState empty=new EmptyState();
             readonly TextBox detail = new TextBox();
             readonly JobViewport list = new JobViewport();
             readonly StudioPanel metrics=new StudioPanel {BackColor=Paper};
@@ -96,7 +97,6 @@ namespace ComsolCli {
                 ForeColor = Navy;
                 summary.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
                 summary.AutoEllipsis = true;
-                empty.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
                 detail.ForeColor = empty.ForeColor = Slate;
                 detail.ReadOnly = detail.Multiline = true;
                 detail.ScrollBars = ScrollBars.Vertical;
@@ -218,10 +218,10 @@ namespace ComsolCli {
                 if (files != null) {
                     summary.Text = "共 " + count + " 个模型     已选 " + files.Count + (files.Numbers.Length>0?"     编号 "+files.Numbers:"");
                     info = selected < 0 ? "" : "archive/" + files.Items[selected];
-                    empty.Text = "暂无归档模型";
+                    empty.Describe("暂无归档模型","归档的模型会显示在这里。","\uE7B8");
                 } else if (past) {
                     summary.Text = "历史记录    " + count + " 项";
-                    empty.Text = "暂无历史记录";
+                    empty.Describe("暂无历史记录","作业结束后，可在这里查看运行记录。","\uE81C");
                 } else {
                     int running = 0, pending = 0, done = 0, failed = 0, stopped = 0;
                     cpu = new string[count];
@@ -243,11 +243,12 @@ namespace ComsolCli {
                         values=updated; metrics.Invalidate(); break;
                     }
                     summary.Text=loads+"采样  "+device.sampledAt;
-                    empty.Text = device.submittedDir != null ? "读取进度…" :
-                        ui.remote ? "暂无远程作业，请检查计算端是否共享进度" : "当前没有作业";
+                    if(device.submittedDir!=null)empty.Describe("正在读取进度","等待计算端回传作业状态。","\uE895");
+                    else if(ui.remote)empty.Describe("暂无远程作业","请确认计算端已共享进度，或在工作区提交作业。","\uE7F8");
+                    else empty.Describe("当前没有作业","在「作业提交」选择模型并提交，即可在这里查看进度。","\uE9D2");
                 }
                 if (detail.Text != info) detail.Text = info;
-                if (ui.busy) empty.Text = "读取中…";
+                if (ui.busy) empty.Describe("正在读取数据","","\uE895");
                 if(tip.GetToolTip(summary)!=summary.Text) tip.SetToolTip(summary,summary.Text);
                 list.Visible = count > 0;
                 empty.Visible = count == 0;

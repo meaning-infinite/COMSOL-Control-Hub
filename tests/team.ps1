@@ -430,7 +430,7 @@ try {
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
-        $v.Host='计算服务器 A';$v.Storage=@(@{Name='D:\';Total=2TB;Used=1.4TB;Info='剩余 614.4 GB'},@{Name='张三';Total=1.4TB;Used=840GB;Info='输入 12 GB · 解 820 GB · 结果 8 GB'})
+        $v.Host='计算服务器 A';$v.Storage=@(@{Name='D:\';Total=2TB;Used=1.4TB;Info='剩余 614.4 GB'},@{Name='张三';Id=$member.Id;Kind='成员';Total=1.4TB;Used=840GB;Info='输入 12 GB · 解 820 GB · 结果 8 GB'})
         $devices=@(foreach ($i in 1..3) {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
@@ -462,18 +462,38 @@ try {
             $type.GetMethod('Navigate',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($(if($i -in 8,10,11){1}else{8})))
             if ($i -lt 8) {
                 $tabs=Get-BoardControl 'tabsTeam'
-                $label=@('团队概览','成员与用量','计算与存储','调度中心','操作记录','团队概览','成员与用量','权限管理')[$i]
+                $label=@('团队概览','成员用量','算力存储','调度中心','团队概览','团队概览','成员用量','权限管理')[$i]
                 $button=$tabs.Controls | Where-Object Text -EQ $label | Select-Object -First 1
                 $slot=$tabs.Controls.IndexOf($button)
                 $button.PerformClick()
                 Assert-Team ([object]::ReferenceEquals($tabs.Controls[$slot],$button) -and $button.Selected) 'tabs stay mounted during navigation'
                 Assert-Team ((Get-BoardControl 'tg').ColumnHeadersHeightSizeMode -eq 'DisableResizing' -and (Get-BoardControl 'disks').ColumnHeadersHeightSizeMode -eq 'DisableResizing') 'fixed headers'
+                if ($i -in 1,2,6,7) {
+                    Assert-Team (!(Get-BoardControl 'cmdTeam').Visible) 'no detached footer'
+                    $grid=Get-BoardControl 'tg'
+                    if($i -in 1,6) {Assert-Team ($grid.RowHeadersVisible -and $grid.Rows[1].HeaderCell.Value -eq '2') 'numbered members'}
+                    if($i -eq 2) {
+                        $volumes=Get-BoardControl 'disks'
+                        Assert-Team ($volumes.Rows[1].Cells['actions'].Value -match '配额.*目录.*定位' -and !$volumes.Rows[0].Cells['actions'].Value) 'storage commands belong to member rows'
+                    }
+                }
                 if ($i -eq 3) {
                     $grid=Get-BoardControl 'tg'
                     $mouse=[Windows.Forms.MouseEventArgs]::new('Left',1,18,10,0)
                     $grid.GetType().GetMethod('OnMouseDown',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($grid,@($mouse))
                     Assert-Team ($null -eq (Get-BoardControl 'dragAt')) 'header cannot start queue drag'
                     $grid.GetType().GetMethod('OnMouseUp',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($grid,@($mouse))
+                }
+                if ($i -eq 4) {
+                    $history=Get-BoardControl 'historyGrid'
+                    $toggle=Get-BoardControl 'historyToggle'
+                    Assert-Team ($history.Visible -and $history.Rows.Count -gt 0 -and $history.Top -ge (Get-BoardControl 'tg').Bottom) 'recent operations integrated below devices'
+                    $toggle.PerformClick()
+                    $query=Get-BoardControl 'historyFind'
+                    $query.Text='__missing_operation__'
+                    Assert-Team ($query.Visible -and !$history.Rows.Count -and $history.Bottom -le $history.Parent.Height) 'search in expanded history'
+                    $query.Clear()
+                    Assert-Team ($history.Rows.Count -gt 0 -and $history.Rows.Count -le 100) 'clear history filter'
                 }
                 if ($i -eq 6) {
                     (Get-BoardControl 'addPerson').PerformClick()
@@ -483,6 +503,28 @@ try {
                     $sent=$ui.TakeTeam()|ConvertFrom-Json
                     Assert-Team ($sent.Op -eq '成员' -and $sent.Name -eq '测试成员' -and !$sent.Id) 'create command'
                     (Get-BoardControl 'editReset').PerformClick()
+                }
+                if($i -eq 7){
+                    $savedAccess=$center.Access
+                    $center.Access=@()
+                    $teamData.Title='超长课题组名称与多尺度计算联合研究实验室'
+                    $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))
+                    $form.Render()
+                    Assert-Team ($grid.Rows.Count -gt 0 -and $grid.Rows[0].Tag.PendingMember) 'members without online pair remain visible'
+                    $type.GetMethod('BeginRow',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($false))
+                    Assert-Team (!(Get-BoardControl 'teamEditor').Visible) 'no synthetic grant for missing device'
+                    $img=[Drawing.Bitmap]::new($form.Width,$form.Height)
+                    $form.DrawToBitmap($img,[Drawing.Rectangle]::new(0,0,$form.Width,$form.Height))
+                    $img.Save((Join-Path $Gallery "team-$Dpi-unpaired.png"),[Drawing.Imaging.ImageFormat]::Png)
+                    $img.Dispose()
+                    $search=Get-BoardControl 'teamFind'
+                    $search.Text='不存在的成员'
+                    Assert-Team ($grid.EmptyTitle -eq '未找到匹配项' -and (Get-BoardControl 'clearSearch').Visible) 'no-match state'
+                    (Get-BoardControl 'clearSearch').PerformClick()
+                    $center.Access=$savedAccess
+                    $teamData.Title=$v.Name
+                    $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))
+                    $form.Render()
                 }
                 if ($i -in 6,7) {
                     $grid=Get-BoardControl 'tg'
@@ -544,6 +586,7 @@ try {
                     $capture.Stop()
                     $dialog=$form.OwnedForms | Where-Object Visible | Select-Object -First 1
                     if ($dialog) {
+                        if (!$dialog.ShowIcon -or $dialog.Icon -ne $form.Icon){$script:ToggleError=$true}
                         $controls=$dialog.Controls | ForEach-Object {$_.Controls} | Where-Object {$_.GetType().Name -eq 'TeamToggle'}
                         if (@($controls).Count -lt 2){$script:ToggleError=$true}
                         if ($i -eq 0) {

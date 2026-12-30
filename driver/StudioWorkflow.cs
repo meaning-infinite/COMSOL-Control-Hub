@@ -112,10 +112,15 @@ namespace ComsolCli {
                 using(var dialog=new OpenFileDialog{Filter="工作流|*.workflow.json"})
                     if(dialog.ShowDialog(this)==DialogResult.OK)ImportFlow(dialog.FileName);
             }
+            void EmptyFlow(Control area,string title,string hint){
+                var empty=new EmptyState{Font=bodyFont};
+                empty.Describe(title,hint,"\uE8FD");
+                AddRow(area,empty,148);
+            }
             void FlowHome(int tab){
                 if(library==null)return;
                 if(tab<0)tab=Directory.Exists(library) && Directory.GetFiles(library,"*.local.json").Length>0?0:1;
-                var area=BeginFlow("工作流",Act("我的工作流",()=>FlowHome(0),tab==0),Act("模板",()=>FlowHome(1),tab==1),
+                var area=BeginFlow("研究流程",Act("我的工作流",()=>FlowHome(0),tab==0),Act("模板",()=>FlowHome(1),tab==1),
                     Act("运行记录",()=>FlowHome(2),tab==2),Act("导入工作流",PickFlow));
                 var sync=new List<Action>();
                 Action<string,string,string,Button[]> card=(title,subtitle,note,buttons)=>{
@@ -135,8 +140,9 @@ namespace ComsolCli {
                     }
                 }else if(tab==0){
                     AddRow(area,Bar(Act("＋ 新建",()=>FlowHome(1),true)));
-                    if(!Directory.Exists(library))return;
-                    foreach(string path in Directory.GetFiles(library,"*.local.json").OrderByDescending(File.GetLastWriteTimeUtc)){
+                    var saved=Directory.Exists(library)?Directory.GetFiles(library,"*.local.json"):new string[0];
+                    if(saved.Length==0)EmptyFlow(area,"暂无工作流","点击「新建」选择模板，或导入已有工作流。");
+                    foreach(string path in saved.OrderByDescending(File.GetLastWriteTimeUtc)){
                         try{
                             var b=Data.Decode<Binding>(File.ReadAllText(path));b.flow.Validate();
                             var match=engines.LastOrDefault(x=>x.View.binding.flow.name==b.flow.name && x.View.binding.project==b.project);
@@ -146,7 +152,7 @@ namespace ComsolCli {
                         }catch(Exception ex){AddRow(area,Line(ex.Message,Danger));}
                     }
                 }else{
-                    if(engines.Count==0)AddRow(area,Line("尚无研究记录，请从模板创建。",Slate));
+                    if(engines.Count==0)EmptyFlow(area,"暂无运行记录","启动工作流后，可在这里查看每轮进度。");
                     foreach(var engine in engines.OrderByDescending(x=>x.View.started)){
                         var s=engine.View;
                         var row=new Panel{BackColor=Snow,Padding=new Padding(U(16),U(8),U(16),0)};
@@ -336,9 +342,8 @@ namespace ComsolCli {
                 sync(0);
             }
             void ShowFlowText(string title,string text){
-                using(var win=new Form{Text=title,Font=bodyFont,StartPosition=FormStartPosition.CenterParent,Size=new Size(U(690),U(460))}){
+                using(var win=new StudioDialog{Text=title,Font=bodyFont,StartPosition=FormStartPosition.CenterParent,Size=new Size(U(690),U(460))}){
                     win.Controls.Add(new TextBox{Text=text,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,Dock=DockStyle.Fill});
-                    Appearance.Attach(win);
                     win.ShowDialog(this);
                 }
             }

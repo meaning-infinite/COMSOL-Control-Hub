@@ -42,6 +42,7 @@ namespace ComsolCli
             // Headers are native. Render the virtual rows independently so the
             // clipped first and last cells share the same origin as hit testing.
             protected override void OnRowPrePaint(DataGridViewRowPrePaintEventArgs e) { e.Handled=true; }
+            public string EmptyTitle="",EmptyHint="";
             void DrawBody(Graphics g) {
                 int first=ScrollPosition/ItemHeight;
                 if(first<0||Data==null||BodyHeight<=0)return;
@@ -50,6 +51,7 @@ namespace ComsolCli
                 var save=g.Save();
                 g.IntersectClip(body);
                 using(var fill=new SolidBrush(Snow))g.FillRectangle(fill,body);
+                if(Order.Length==0)EmptyState.PaintMessage(g,body,Font,EmptyTitle,EmptyHint,"\uE8A5");
                 int y=top-ScrollPosition%ItemHeight;
                 for(int i=first;i<Order.Length&&y<body.Bottom;i++,y+=ItemHeight) {
                     bool selected=Enabled&&Data.Marked(Order[i]);
@@ -385,6 +387,52 @@ namespace ComsolCli
             }
         }
 
+        // Dialogs borrow the owner's icon. The main window owns its lifetime.
+        class StudioDialog : Form {
+            public StudioDialog() {
+                StartPosition=FormStartPosition.CenterParent;
+                ShowInTaskbar=false;
+                AutoScaleMode=AutoScaleMode.None;
+                BackColor=Snow; ForeColor=Navy;
+            }
+            protected override void OnLoad(EventArgs e) {
+                if(Owner!=null){Icon=Owner.Icon;ShowIcon=true;}
+                base.OnLoad(e);
+            }
+        }
+
+        // No interactive overlay: the underlying list keeps its context menu and keyboard focus.
+        sealed class EmptyState : Control {
+            string hint="",symbol="";
+            public EmptyState(){ DoubleBuffered=true; ResizeRedraw=true; TabStop=false; BackColor=Snow; }
+            public void Describe(string title,string detail,string icon="\uE8A5"){
+                if(Text==title&&hint==detail&&icon==symbol)return;
+                Text=title;hint=detail;symbol=icon;
+                AccessibleName=title;AccessibleDescription=detail;Invalidate();
+            }
+            protected override void OnPaint(PaintEventArgs e){
+                PaintMessage(e.Graphics,ClientRectangle,Font,Text,hint,symbol);
+            }
+            public static void PaintMessage(Graphics g,Rectangle area,Font font,string title,string hint,string symbol){
+                if(area.Width<20||area.Height<1||String.IsNullOrEmpty(title))return;
+                int line=font.Height+4,size=line+4;
+                bool tall=area.Height>=line*4;
+                var flags=TextFormatFlags.NoPrefix|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine;
+                if(area.Height<line*2){
+                    TextRenderer.DrawText(g,title,font,area,Slate,flags);return;
+                }
+                int y=area.Top+(area.Height-(tall?size+10:0)-(hint==""?1:2)*line)/2;
+                if(tall){
+                    using(var face=new Font("Segoe MDL2 Assets",size-4,GraphicsUnit.Pixel))
+                        TextRenderer.DrawText(g,symbol,face,new Rectangle(area.Left,y,area.Width,size),Ocean,flags);
+                    y+=size+10;
+                }
+                using(var bold=new Font(font,FontStyle.Bold))
+                    TextRenderer.DrawText(g,title,bold,new Rectangle(area.Left+6,y,area.Width-12,line),Navy,flags);
+                TextRenderer.DrawText(g,hint,font,new Rectangle(area.Left+6,y+line,area.Width-12,line),Slate,flags);
+            }
+        }
+
         // All dimensions are in the owning dialog's scaled pixels.
         static void CenterActions(int width,int y,int height,int gap,Control a,int wa,
                                   Control b=null,int wb=0,Control c=null,int wc=0) {
@@ -409,7 +457,7 @@ namespace ComsolCli
             int width=Math.Min(px(460),area.Width-px(40)),pad=px(24);
             bool pair=buttons!=MessageBoxButtons.OK,yesNo=buttons==MessageBoxButtons.YesNo;
             bool safe=pair&&focus==MessageBoxDefaultButton.Button2;
-            var d=new Form{Text=caption,Font=parent.Font,BackColor=Snow,ForeColor=Navy,ShowInTaskbar=false,
+            var d=new StudioDialog{Text=caption,Font=parent.Font,BackColor=Snow,ForeColor=Navy,ShowInTaskbar=false,
                     AutoScaleMode=AutoScaleMode.None,FormBorderStyle=FormBorderStyle.FixedDialog,
                     StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
             var body=new Panel{AutoScroll=true};
@@ -456,7 +504,6 @@ namespace ComsolCli
                     e.SuppressKeyPress=true;
                 }
             };
-            Appearance.Attach(d);
             return d;
         }
 
@@ -489,6 +536,10 @@ namespace ComsolCli
             readonly int kind;
             public bool Selected;
             public int Band=-10000;
+            bool updateAvailable;
+            public bool UpdateAvailable {
+                set { if(value!=updateAvailable){updateAvailable=value;Invalidate();} }
+            }
             bool hot;
             float hover;
             readonly System.Windows.Forms.Timer fade=new System.Windows.Forms.Timer {Interval=15};
@@ -528,9 +579,28 @@ namespace ComsolCli
                     DrawSurface(g,Appearance.SubtleNavigation?Ocean:OnAccent,15,accentOffset+10,Math.Max(3,Height/12),Height-20,2,Color.Empty);
                 }
                 Color ink=Selected?(Appearance.SubtleNavigation?Navy:OnAccent):RailText;
+                if(updateAvailable)using(var dot=new SolidBrush(RailAccent))
+                    g.FillEllipse(dot,Width-15,5,7,7);
                 float scale=Height/46f;
                 var save=g.Save();
-                float left=kind>=5 && kind!=7 && kind!=8?Width*.14f:Width*.205f;
+                float left=kind==5||kind==6?Width*.15f:Width*.205f;
+                if(kind==8){
+                    var flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine;
+                    int span=TextRenderer.MeasureText(g,Text,Font,Size.Empty,flags).Width;
+                    int spanWithIcon=span+(int)(32*scale);
+                    if(spanWithIcon<=Width-48) left=(Width-spanWithIcon)/2f;
+                    else {
+                        var area=new Rectangle(24,3,Width-48,Height-6);
+                        float pixels=Math.Min(Height*.28f,Font.GetHeight(g)*.68f);
+                        using(var small=new Font(Font.FontFamily,pixels,FontStyle.Bold,GraphicsUnit.Pixel)){
+                            if(TextRenderer.MeasureText(g,Text,small,Size.Empty,flags).Width>area.Width){
+                                flags=(flags&~TextFormatFlags.SingleLine)|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis;
+                            }
+                            TextRenderer.DrawText(g,Text,small,area,ink,flags|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+                        }
+                        g.Restore(save);return;
+                    }
+                }
                 g.TranslateTransform(left,13*scale);
                 g.ScaleTransform(scale,scale);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -566,13 +636,8 @@ namespace ComsolCli
                     }
                 }
                 g.Restore(save);
-                int offset=(int)(left+(kind>=5 && kind!=7 && kind!=8?29:37)*scale);
-                // Give three ideographs the same optical span as the four-character labels.
-                if((kind==0 || kind==7) && Text.Length==3) {
-                    int span=TextRenderer.MeasureText(g,"作业进度",Font,Size.Empty,TextFormatFlags.NoPadding).Width;
-                    for(int i=0;i<3;i++)
-                        WriteLine(g,Text.Substring(i,1),Font,ink,new Rectangle(offset+(3*span*i+4)/8,0,span/2,Height));
-                } else WriteLine(g,Text,Font,ink,new Rectangle(offset,0,Width-offset-4,Height));
+                int offset=(int)(left+(kind==8?32:kind>=5 && kind!=7 && kind!=8?29:37)*scale);
+                WriteLine(g,Text,Font,ink,new Rectangle(offset,0,Width-offset-4,Height));
             }
         }
 
