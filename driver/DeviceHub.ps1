@@ -301,7 +301,7 @@ function Sync-HubDisplay($hub,$ui) {
             $stamp="$($focus.Id)|$($focus.Revision)|$($focus.Link.Online)"
             if ($stamp -cne $hub.InspectorStamp) {
                 $ui.SetInspector($focus.Id,$focus.Screen.Stage,$focus.Screen.Choices,
-                    $focus.Link.PermissionOptions(),$focus.Link.RouteOptions())
+                    $focus.Link.PermissionOptions(),$focus.Link.RouteOptions(),$focus.Link.RouteStatus())
                 $hub.InspectorStamp=$stamp
             }
         } else { $hub.InspectorStamp='' }

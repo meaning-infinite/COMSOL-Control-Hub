@@ -6,7 +6,7 @@ namespace ComsolCli
     public sealed partial class Terminal
     {
         // Snapshots are generated on the PowerShell thread and contain no live link handles.
-        string inspectorId="", inspectorStage="";
+        string inspectorId="", inspectorStage="", inspectorNetwork="";
         string[] connectionRows=new string[0], accessRows=new string[0], routeRows=new string[0];
         public void ShowInspector(string id) {
             lock(sync) {
@@ -15,10 +15,10 @@ namespace ComsolCli
             }
         }
         public string InspectorId {get{lock(sync) return deviceMenu?Focused.Id:"";}}
-        public void SetInspector(string id,string stage,string[] connection,string[] permissions,string[] routes) {
+        public void SetInspector(string id,string stage,string[] connection,string[] permissions,string[] routes,string network="") {
             lock(sync) {
                 if(id!=InspectorId) return;
-                inspectorId=id; inspectorStage=stage??"";
+                inspectorId=id; inspectorStage=stage??""; inspectorNetwork=network??"";
                 connectionRows=connection??new string[0]; accessRows=permissions??new string[0]; routeRows=routes??new string[0];
                 dirty=true;
             }
@@ -51,7 +51,7 @@ namespace ComsolCli
                 Caption("1   在控制端生成邀请",Ocean),Caption("选择局域网网关，将复制的邀请私下发给计算端。",Navy),
                 Caption("2   在计算端接受邀请",Ocean),Caption("复制收到的邀请，在本机粘贴并授权。",Navy),
                 Caption("3   两端分别核对权限",Ocean),Caption("请仅连接可信设备。新配对默认开放全部权限，包括 Agent、远程更新和人工磁盘访问。配对后可按需关闭。",Navy),
-                Caption("目前仅支持局域网（如校园网）。跨网连接调试中，系统代理通常无需调整。",Slate)
+                Caption("首次配对需两端互通。已配对后，可在设备详情用飞连或私有组网连接。需允许访问计算端地址和端口。",Slate)
             };
             Button hostPair,joinPair,cancelPair;
             void SendPair(string policy) {
@@ -230,7 +230,7 @@ namespace ComsolCli
             void FillOptions(DeviceInfo d) {
                 bool loaded=d.Id==ui.inspectorId;
                 string stage=ui.inspectorStage;
-                string key=String.Join("|",d.Id,loaded,stage,scale,options.Width,
+                string key=String.Join("|",d.Id,loaded,stage,scale,options.Width,ui.inspectorNetwork,
                     String.Join("|",ui.accessRows),String.Join("|",ui.routeRows),String.Join("|",ui.connectionRows));
                 if(optionsKey==key) { if(loaded) RevealOptions(); return; }
                 bool sameDevice=optionsKey.StartsWith(d.Id+"|",StringComparison.Ordinal);
@@ -268,6 +268,13 @@ namespace ComsolCli
                                 section=title;
                                 var group=Caption(title,Ocean);group.Font=sectionFont;
                                 group.SetBounds(0,y,w,U(41));options.Controls.Add(group); y+=U(41);
+                                if(title=="网络连接" && ui.inspectorNetwork.Length>0) {
+                                    var info=Caption(ui.inspectorNetwork,Slate);
+                                    info.Font=metaFont; info.AutoEllipsis=false; info.UseMnemonic=false;
+                                    int height=TextRenderer.MeasureText(info.Text,info.Font,new Size(Math.Max(1,w-U(16)),0),
+                                        TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height+U(12);
+                                    info.SetBounds(U(4),y,w-U(8),height); options.Controls.Add(info); y+=height;
+                                }
                             }
                             int index=i,command=mode;
                             bool currentRoute=mode==4 && label.EndsWith(" · 返回概览");

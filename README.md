@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.5.0" src="https://img.shields.io/badge/version-v5.5.0-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.5.1" src="https://img.shields.io/badge/version-v5.5.1-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -69,11 +69,13 @@
 
 ## 连接多台设备
 
-两端安装 COMSOL 和 COMSOL Hub，接入同一局域网（如校园网）。跨网连接尚在调试中。
+两端安装 COMSOL 和 COMSOL Hub。首次配对建议接入同一局域网（如校园网）。
 
 1. **控制端**　在「设备管理 → 添加设备」选择网关，点击「生成并复制邀请」，私下发给计算端。
 2. **计算端**　复制邀请，在同一页面点击「粘贴并授权连接」。
 3. **两端分别核对权限**　新配对默认全开，包含 Agent、远程更新及人工浏览、读取和新增磁盘文件。只与可信设备配对，在设备详情中关闭不需要的权限。已有配对沿用原授权。
+
+**已配对后从校外连接**　两端先接入允许互访的校园 VPN 或私有组网。在设备详情的「飞连 / 组网」下，计算端选择接收网卡并复制线路，控制端点「粘贴线路并连接」。详见[选网卡和排查线路](docs/API.md#校外连接)。
 
 点击侧栏下方的设备切换提交目标。拖动设备管理中的列表行即可调整顺序。两端更新至 v4.7.0 后，在「文件传输」一侧选择文件或文件夹，另一侧打开接收目录，点击中间的「传输」。也可以右键整理文件，或在两侧之间复制粘贴。
 

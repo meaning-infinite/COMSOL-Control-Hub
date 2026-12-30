@@ -14,7 +14,7 @@ namespace ComsolCli {
     using System.Threading;
     public sealed partial class TerminalLink {
         static volatile bool silence;
-        static string fixtureInvitation;
+        static string fixtureInvitation,fixtureRoute;
         static void Wait(TerminalLink link,string mode){
             for(int i=0;i<220;i++){
                 lock(link.gate){
@@ -441,7 +441,25 @@ namespace ComsolCli {
                 a.LoadRoute();
                 if(!IPAddress.Loopback.Equals(a.sourceAddress)||a.networkId!="adapter-for-fixture")
                     throw new Exception("lost source address");
-                a.SaveRoute(ep,"");b.SaveRoute(ep,"");
+                using(var paused=new TerminalLink(root,first,false)){
+                    if(!ep.Equals(paused.reverse)||paused.networkId!="adapter-for-fixture")
+                        throw new Exception("paused controller lost VPN route");
+                    paused.ConnectSaved();
+                    for(int i=0;i<100&&!paused.RouteStatus().Contains("指定的网卡或地址不可用");i++)Thread.Sleep(30);
+                    if(paused.Read(-1).Stage!="waiting"||!paused.RouteStatus().Contains("指定的网卡或地址不可用")||
+                       paused.Online||paused.networkId!="adapter-for-fixture")
+                        throw new Exception("offline VPN adapter silently switched or stopped retrying");
+                    paused.Dispose();paused.WaitForClose();
+                }
+                if(ParseRoute(RoutePrefix+"100.64.0.1:53000")==null||ParseRoute(RoutePrefix+"100.127.255.254:53000")==null||
+                    ParseRoute(RoutePrefix+"100.63.255.254:53000")!=null||ParseRoute(RoutePrefix+"100.128.0.1:53000")!=null)
+                    throw new Exception("shared address range for private overlays");
+                if(!OnSubnet(IPAddress.Parse("192.168.42.77"),IPAddress.Parse("192.168.42.5"),IPAddress.Parse("255.255.255.0"))||
+                    OnSubnet(IPAddress.Parse("192.168.42.77"),IPAddress.Parse("192.168.41.5"),IPAddress.Parse("255.255.255.0")))
+                    throw new Exception("wireless subnet overlap");
+                if(!ConnectFailure(System.Net.Sockets.SocketError.NetworkUnreachable).Contains("网络不可达"))
+                    throw new Exception("missing route diagnosis");
+                b.SaveRoute(ep,"");
                 b.ConfigurePaths(root);
                 CheckResultScopes(b);
                 b.Permissions();
@@ -486,8 +504,14 @@ namespace ComsolCli {
                 b.Navigate(b.revision,0,4);Wait(b,"routes");
                 if(b.Stopped||b.listener==null)throw new Exception("F4 stopped listener");
                 b.Navigate(b.revision,0,1);Wait(b,"vpnListen");
-                a.ConnectSaved();
+                a.Navigate(a.revision,0,4);
+                fixtureRoute="CTUI-NET.127.0.0.1:80";
+                a.Navigate(a.revision,a.routeActions.IndexOf("vpn"),0);
+                if(a.stage!="routes"||!ep.Equals(a.reverse)||a.networkId!="adapter-for-fixture"||a.Stopped)throw new Exception("invalid paste changed route");
+                fixtureRoute=RoutePrefix+ep;
+                a.Navigate(a.revision,a.routeActions.IndexOf("vpn"),0);
                 Wait(a,"ready");Wait(b,"ready");
+                if(!a.RouteStatus().Contains(ep.ToString())||a.networkId!=""||a.sourceAddress!=null||!ep.Equals(a.reverse))throw new Exception("paste must use OS routing");
                 if(!a.HasAgent||b.HasAgent||!b.Allows(2,true))throw new Exception("policy restore");
                 a.Navigate(a.revision,3,0);
                 if(a.stage!="routes"||a.Stopped||!a.Online)throw new Exception("opening routes disconnected");
@@ -547,6 +571,7 @@ namespace ComsolCli {
 $source=$source.Replace('if(personal)ClientExchange(r,w);else ServerExchange(r,w);','if(personal){while(silence&&!stopped)Thread.Sleep(50);ClientExchange(r,w);}else ServerExchange(r,w);')
 # Inject only fixture invitations, without reading or writing the Windows clipboard.
 $source=$source.Replace('string code=Clipboard.GetText().Trim();','string code=fixtureInvitation;')
+$source=$source.Replace('ParseRoute(System.Windows.Forms.Clipboard.GetText().Trim())','ParseRoute(fixtureRoute)')
 # Only the local fixture accepts a loopback invitation.
 $source=$source.Replace('return a.Length==4&&','return IPAddress.IsLoopback(ip)||a.Length==4&&')
 $source=$source.Replace('if(!ValidAddress(ip)||port<1024)','if(!IPAddress.IsLoopback(ip)||port<1024)')
@@ -570,6 +595,7 @@ try {
     foreach ($kind in 'link.connected','link.rtt','link.interrupted','transfer.payload','workspace.request','process.stop'){
         if ($kind -notin $events.event) {throw "missing event $kind"}
     }
+    if (!@($events | Where-Object { $_.event -eq 'link.retry' -and $_.route -eq 'vpn' -and $_.step -eq 'adapter' }).Count) {throw 'VPN failure stage missing'}
     $samples=@($events | Where-Object event -eq 'link.rtt')
     if (@($samples|Where-Object {$_.samples -lt 1 -or $_.p95_ms -lt $_.p50_ms -or $_.max_ms -lt $_.p95_ms}).Count){throw 'invalid RTT'}
     $payload=@($events|Where-Object {$_.event -eq 'transfer.payload' -and $_.outcome -eq 'ok'})

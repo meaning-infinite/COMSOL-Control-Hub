@@ -66,7 +66,7 @@ namespace ComsolCli {
             }else ConnectSaved();
         }
         readonly List<string> routeActions=new List<string>();
-        string RouteName {get{return reverse==null?"校园直连":"飞连 / VPN";}}
+        string RouteName {get{return reverse==null?"校园直连":"飞连 / 组网";}}
         static void AddRoute(List<string> labels,List<string> actions,string id,string title){
             actions.Add(id);labels.Add(title);
         }
@@ -90,6 +90,13 @@ namespace ComsolCli {
         [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
         [System.Runtime.InteropServices.DllImport("iphlpapi.dll",ExactSpelling=true)]
         static extern uint GetBestInterface(uint destination,out uint index);
+        static bool OnSubnet(IPAddress target,IPAddress local,IPAddress mask){
+            if(mask==null||mask.Equals(IPAddress.Any))return false;
+            byte[] a=target.GetAddressBytes(),b=local.GetAddressBytes(),m=mask.GetAddressBytes();
+            if(a.Length!=4||b.Length!=4||m.Length!=4)return false;
+            for(int i=0;i<4;i++)if((a[i]&m[i])!=(b[i]&m[i]))return false;
+            return true;
+        }
         // OS routing-table lookup only. This is not proof the peer is reachable.
         string RouteHint(){
             string intro="两端选同一线路。恢复校园直连无需重新配对。";
@@ -97,14 +104,23 @@ namespace ComsolCli {
             try{
                 uint index;
                 if(GetBestInterface(BitConverter.ToUInt32(reverse.Address.GetAddressBytes(),0),out index)!=0)
-                    return "Windows 未找到到计算端的路由。请检查飞连是否已连接。";
+                    return "Windows 未找到到计算端的路由。请检查 VPN 或组网是否已连接。";
                 string best="",selected=networkId==""?"自动":"指定网卡已离线";
+                bool localSubnet=false;
                 foreach(var n in NetworkInterface.GetAllNetworkInterfaces()){
                     if(n.OperationalStatus!=OperationalStatus.Up||!n.Supports(NetworkInterfaceComponent.IPv4))continue;
-                    if(n.GetIPProperties().GetIPv4Properties().Index==index)best=Clean(n.Name);
+                    var props=n.GetIPProperties();
+                    if(props.GetIPv4Properties().Index==index){
+                        best=Clean(n.Name);
+                        if(networkId==""&&n.NetworkInterfaceType==NetworkInterfaceType.Wireless80211)
+                            foreach(var a in props.UnicastAddresses)
+                                if(a.Address.AddressFamily==AddressFamily.InterNetwork&&OnSubnet(reverse.Address,a.Address,a.IPv4Mask))
+                                    localSubnet=true;
+                    }
                     if(n.Id==networkId)selected=Clean(n.Name);
                 }
-                if(best!="")return "Windows 首选  "+best+"     /     程序选用  "+selected;
+                if(best!="")return "Windows 首选 "+best+" · Hub "+selected+
+                    (localSubnet&&!online?"。目标与本机 Wi-Fi 同网段，校外请核对路由和计算端地址。":"");
             }catch(Exception){}
             return intro;
         }
@@ -119,9 +135,24 @@ namespace ComsolCli {
             System.Windows.Forms.Clipboard.SetDataObject(data,true,3,60);
             note=tip;revision++;
         }
+        // Only the selected device's inspector sees the endpoint. Never log this text.
+        public string RouteStatus(){
+            lock(gate){
+                if(!paired||stage!="waiting"&&stage!="vpnListen"&&stage!="saved"&&stage!="ready")return "";
+                string detail=online?"":note;
+                if(reverse==null){
+                    if(online)return "校园直连";
+                    return "校园直连 · "+detail+"\n"+(personal?
+                        "校外连接需在计算端选接收网卡，复制线路到这里。":
+                        "校外连接需选择本机接收网卡，再复制线路给控制端。");
+                }
+                string summary=RouteName+" · "+(reverse.Port==0?"正在分配端口":reverse.ToString());
+                if(personal)summary+="\n"+RouteHint();
+                return detail==""?summary:summary+"\n"+detail;
+            }
+        }
         public void RoutePage(){
             if(!paired)return;
-            if(!online&&backgroundWait==null)try{LoadRoute();}catch(Exception){reverse=null;}
             routeActions.Clear();
             var options=RouteLabels(routeActions);
             Display("routes",Role+"    "+(online?"已连接":"已选")+" · "+RouteName,
@@ -136,13 +167,13 @@ namespace ComsolCli {
             AddRoute(options,actions,"campus","校园  ·  "+(online&&reverse==null?"已连接 · 返回概览":"恢复校园直连"));
             AddRoute(options,actions,"address","校园  ·  "+(personal?"更换本机接收地址":"粘贴控制端新地址"));
             if(personal)AddRoute(options,actions,"copyCampus","校园  ·  复制接收地址");
-            AddRoute(options,actions,"vpn","飞连  ·  "+(personal?"粘贴计算端线路":"选择本机接收网卡"));
+            AddRoute(options,actions,"vpn","飞连 / 组网  ·  "+(personal?"粘贴线路并连接":"选择本机接收网卡"));
             if(reverse!=null){
                 if(personal){
-                    AddRoute(options,actions,"adapter","飞连  ·  更换出站网卡");
-                    AddRoute(options,actions,"exclude","飞连  ·  复制 TUN 排除地址");
-                    AddRoute(options,actions,"rule","飞连  ·  复制规则模式直连条目");
-                }else if(reverse.Port!=0)AddRoute(options,actions,"copyVpn","飞连  ·  复制线路给控制端");
+                    AddRoute(options,actions,"adapter","飞连 / 组网  ·  更换出站网卡");
+                    AddRoute(options,actions,"exclude","飞连 / 组网  ·  复制 TUN 排除地址");
+                    AddRoute(options,actions,"rule","飞连 / 组网  ·  复制规则模式直连条目");
+                }else if(reverse.Port!=0)AddRoute(options,actions,"copyVpn","飞连 / 组网  ·  复制线路给控制端");
             }
             return options.ToArray();
         }
@@ -189,10 +220,16 @@ namespace ComsolCli {
                         "已复制。仅规则模式有效，放在其他匹配规则前。");return;
                 }
                 if(personal){
-                    proposed=action=="adapter"?reverse:ParseRoute(System.Windows.Forms.Clipboard.GetText().Trim());
-                    if(proposed==null){
-                        note="请先在计算端选择接收网卡，复制线路。";revision++;return;
+                    if(action=="vpn"){
+                        var target=ParseRoute(System.Windows.Forms.Clipboard.GetText().Trim());
+                        if(target==null){
+                            note="需要计算端复制的 CTUI-NET. 内网线路，请核对地址和端口。";revision++;return;
+                        }
+                        // A fresh paste uses Windows routing, never a stale VPN source IP.
+                        if(online&&target.Equals(reverse)&&networkId==""){Home();return;}
+                        UseRoute(target,"",null);return;
                     }
+                    proposed=reverse;
                 }
                 addresses.Clear();networkIds.Clear();
                 var labels=new List<string>();
@@ -213,7 +250,7 @@ namespace ComsolCli {
                 }
                 if(labels.Count==0){note="未发现可用的内网地址。";revision++;return;}
                 Display("routeAddress",personal?"控制端 · 出站网卡":"计算端 · 接收网卡",personal?
-                    "选择后连接。VPN 未提供独立网卡时，选系统自动选择。":"选定后等待控制端连接。只接受已配对设备。",labels.ToArray());return;
+                    "选择后连接。VPN 未提供独立网卡时，选系统自动选择。":"校园 VPN 选校内可达地址，私有组网选虚拟网卡。只接受已配对设备。",labels.ToArray());return;
             }
             if(personal){
                 if(online&&proposed.Equals(reverse)&&networkIds[index]==networkId&&Object.Equals(addresses[index],sourceAddress)){Home();return;}
@@ -231,7 +268,7 @@ namespace ComsolCli {
         }
         void CopyRoute(){
             if(reverse==null||reverse.Port==0)return;
-            CopySetting(RoutePrefix+reverse,"线路已复制。在控制端按 F4，点「粘贴计算端线路」。");
+            CopySetting(RoutePrefix+reverse,"线路已复制。在控制端选对应设备，点「飞连 / 组网 · 粘贴线路并连接」。");
         }
         void BindAdapter(TcpClient client){
             if(networkId=="")return;
@@ -248,41 +285,66 @@ namespace ComsolCli {
             }
             throw new InvalidOperationException("Adapter unavailable");
         }
+        static string ConnectFailure(SocketError code){
+            switch(code){
+                case SocketError.NetworkUnreachable:case SocketError.HostUnreachable:
+                    return "网络不可达，请核对出站网卡及到计算端的路由。";
+                case SocketError.ConnectionRefused:
+                    return "TCP 连接被拒绝，请核对计算端监听地址和端口。";
+                case SocketError.TimedOut:
+                    return "TCP 超时，请核对网络访问范围、计算端监听和防火墙。";
+                default:return "TCP 连接失败，请核对线路和出站网卡。";
+            }
+        }
+        void RetryVpn(string step,Exception error,string message){
+            if(stopped)return;
+            var socket=error as SocketException;
+            LogLink("link.retry","failed",error,"step",step,"socket_code",socket==null?0:socket.ErrorCode);
+            if(socket!=null)message+=" ("+socket.ErrorCode+")";
+            Display("waiting","控制端 · 正在重试",message+" 正在重试。","停止连接","网络线路");
+        }
         void ReverseConnect(X509Certificate2 cert,byte[] secret){
             int fail=0;
             while(!stopped){
-                if(fail==0)Display("waiting","控制端 · 正在连接计算端",networkId==""?"由系统选择出站网卡。":"使用指定的出站地址。","停止连接","网络线路");
+                if(fail==0)Display("waiting","控制端 · 正在连接计算端","正在连接计算端 TCP 端口。","停止连接","网络线路");
+                string step="adapter";
                 try{
                     using(peer=new TcpClient(AddressFamily.InterNetwork)){
                         if(stopped)return;
                         BindAdapter(peer);
+                        step="tcp";
                         var ar=peer.BeginConnect(reverse.Address,reverse.Port,null,null);
                         using(var done=ar.AsyncWaitHandle){
                             if(!done.WaitOne(30000))throw new TimeoutException();
                             peer.EndConnect(ar);
                         }
+                        step="tls";
                         Configure(peer);
                         using(var tls=new SslStream(peer.GetStream(),false)){
                             tls.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);
+                            step="pair";
                             if(!Same(ReadBytes(new BinaryReader(tls),32),secret))throw new AuthenticationException();
                             tls.WriteByte(1);tls.Write(secret,0,secret.Length);
                             if(!RunSession(tls))return;
                         }
                     }
                     fail=0;
-                }catch(InvalidOperationException){
-                    if(!stopped)Saved("指定的网卡或地址已不可用。进入网络线路，更换出站网卡。");
-                    return;
+                }catch(InvalidOperationException ex){
+                    if(step!="adapter")throw;
+                    RetryVpn(step,ex,"指定的网卡或地址不可用，请连接 VPN 或更换出站网卡。");
                 }catch(SocketException ex){
-                    if(stopped)return;
-                    string message=ex.SocketErrorCode==SocketError.ConnectionRefused?"计算端未接听，请确认已选择接收网卡。":
-                        ex.SocketErrorCode==SocketError.TimedOut?"连接超时，检查 VPN 是否允许访问计算端。":"未接通，可在网络线路更换出站网卡。";
-                    Display("waiting","控制端 · 正在重试",message+"  ("+ex.ErrorCode+")","停止连接","网络线路");
-                }catch(TimeoutException){
-                    Display("waiting","控制端 · 正在重试","等待 30 秒未接通，请检查 VPN 的访问范围。","停止连接","网络线路");
-                }catch(IOException){
-                    if(stopped)return;
-                    Display("waiting","控制端 · 正在重试","计算端在连接过程中中断，正在重新连接。","停止连接","网络线路");
+                    RetryVpn(step,ex,step=="adapter"?"无法绑定出站网卡。":ConnectFailure(ex.SocketErrorCode));
+                }catch(TimeoutException ex){
+                    RetryVpn(step,ex,ConnectFailure(SocketError.TimedOut));
+                }catch(AuthenticationException ex){
+                    if(!stopped){
+                        LogLink("link.error","failed",ex,"step",step);
+                        Saved(step=="pair"?"TCP 已接通，配对验证失败。请核对是否复制了对应设备的线路。":
+                            "TCP 已接通，TLS 验证失败。请核对计算端和端口。");
+                    }
+                    return;
+                }catch(IOException ex){
+                    RetryVpn(step,ex,step=="pair"?"TCP 已接通，配对验证中断，请核对设备。":"TCP 已接通，TLS 握手中断，请核对端口。");
                 }
                 WaitBeforeRetry(fail++);
             }

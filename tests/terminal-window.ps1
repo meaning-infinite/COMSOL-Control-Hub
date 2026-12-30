@@ -441,6 +441,19 @@ try {
         $form.Render()
         (Field targets).Choose.Invoke('offline')
         if ($ui.InspectorId -ne 'offline' -or $ui.ManagedDeviceId -or !(Field trash).Visible) {throw 'offline inspector'}
+        $diagnosis="飞连 / 组网 · 192.168.42.77:55555`nWindows 首选 WLAN · Hub 自动。目标与本机 Wi-Fi 同网段，校外请核对飞连路由和计算端校园网地址。`nTCP 超时 (10060)"
+        $ui.SetInspector('offline','waiting',@('停止连接'),@(),@('飞连 / 组网  ·  粘贴线路并连接'),$diagnosis)
+        foreach ($layout in @(@(1024,650,96),@(1920,1040,144),@(3840,2080,192))) {
+            $type.GetMethod('ScaleFor',$flags).Invoke($form,@($layout[2]))
+            $form.ClientSize=[Drawing.Size]::new($layout[0],$layout[1])
+            $form.Render()
+            $rows=(Field options).Controls
+            $info=$rows | Where-Object Text -eq $diagnosis
+            if (!$info.Visible -or $info.Bottom -gt $rows[2].Top -or $info.Height -lt 3*$info.Font.Height) {
+                throw "Missing or overlapping VPN status at $layout"
+            }
+        }
+        Write-Output 'PASS VPN status and controls at 100%, 150%, 200%'
         Press F4
         Press F6
         if ($ui.ManagedDeviceId -or $ui.Next(0)) {throw 'unexpected legacy navigation'}

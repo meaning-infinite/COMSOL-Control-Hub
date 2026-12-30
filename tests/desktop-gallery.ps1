@@ -235,7 +235,7 @@ try {
     Send-DesktopKey DownArrow
     $ui.SetInspector('lab2','ready',@('进入远程工作区','单独发送模型','Agent 权限','网络线路','断开连接'),
         @('Agent    查看模型、配方与进度    开','Agent    提交计算    关','Agent    取回结果    开','Agent    读取结果表格    开','Agent    更新此计算端中台    关','返回'),
-        @('校园  ·  已连接 · 返回概览','校园  ·  更换本机接收地址','校园  ·  复制接收地址','飞连  ·  粘贴计算端线路'))
+        @('校园  ·  已连接 · 返回概览','校园  ·  更换本机接收地址','校园  ·  复制接收地址','飞连 / 组网  ·  粘贴线路并连接'))
     Save-DesktopFrame devices
     Send-DesktopKey R
     Save-DesktopFrame rename
@@ -244,7 +244,7 @@ try {
     $null = $ui.Next(0)
     $ui.Notify('')
     $ui.SetLink(1,'校园直连','选择当前设备使用的网络线路',@('校园  ·  已连接 · 返回概览',
-        '校园  ·  更换本机接收地址','校园  ·  复制接收地址','飞连  ·  粘贴计算端线路'),@(),-1,$true,'routes')
+        '校园  ·  更换本机接收地址','校园  ·  复制接收地址','飞连 / 组网  ·  粘贴线路并连接'),@(),-1,$true,'routes')
     Save-DesktopFrame routes
     $ui.SetLink(2,'Agent 权限','仅开放已开启的操作。远程操作还需计算端授权。',@(
         'Agent    查看模型、配方与进度    开','Agent    提交计算    关','Agent    取回结果    开',
@@ -255,6 +255,28 @@ try {
     $ui.SetManagedDevice('draft')
     $ui.SetLink(4,'选择网卡','邀请有效期为 3 分钟。',@('192.168.1.2   以太网'),@(),-1,$false,'address')
     Save-DesktopFrame pairing
+    if ($AppearanceMatrix) {
+        $ui.GetType().GetMethod('OpenDevices',$flags).Invoke($ui,@('lab3'))
+        $message="飞连 / 组网 · 192.168.42.77:55555`nWindows 首选 WLAN · Hub 自动。目标与本机 Wi-Fi 同网段，校外请核对路由和计算端地址。`nTCP 超时，请核对网络访问范围、计算端监听和防火墙。 (10060) 正在重试。"
+        $ui.SetInspector('lab3','waiting',@('停止连接','网络线路'),@(),
+            @('校园  ·  恢复校园直连','飞连 / 组网  ·  粘贴线路并连接','飞连 / 组网  ·  更换出站网卡'),$message)
+        $form.Render()
+        $options=$type.GetField('options',$flags).GetValue($form)
+        foreach ($i in 0,1,2) {
+            $style.SelectedIndex=$i
+            foreach ($j in 1,2) {
+                $mode.SelectedIndex=$j
+                $theme=$style.Text+'-'+@('system','light','dark')[$j]
+                Save-DesktopFrame "vpn-$theme"
+                $info=$options.Controls | Where-Object Text -eq $message
+                if (!$info.Visible -or $info.Bottom -gt $options.Controls[2].Top -or
+                    ($info.ForeColor.GetBrightness() -gt $options.BackColor.GetBrightness()) -ne ($j -eq 2)) {
+                    throw "VPN status layout or color $theme"
+                }
+            }
+        }
+        Write-Output 'PASS VPN desktop appearance matrix'
+    }
 } finally {
     if($form){$form.Dispose()}
     if ($ui) { $ui.Dispose() }

@@ -32,7 +32,8 @@ namespace ComsolCli {
                     }
                 }finally{Array.Clear(data,0,data.Length);}
                 LoadPermissions();
-                if(resume)ConnectSaved();else Saved("配对已保留");
+                if(resume)ConnectSaved();
+                else if(RestoreRoute())Saved("配对已保留");
             }catch(Exception){Saved("配对信息无法读取，请取消配对并重新连接。");}
         }
         byte[] ReadProfile(){
@@ -91,8 +92,12 @@ namespace ComsolCli {
                 workspace=id.ToString("N");paired=true;InitializePairAccess();
             }
         }
+        bool RestoreRoute(){
+            try{LoadRoute();return true;}
+            catch(Exception){Saved("线路设置无法读取，请重新选择线路。配对已保留。");return false;}
+        }
         void ConnectSaved(){
-            if(thread!=null && thread.IsAlive)return;
+            if(thread!=null && thread.IsAlive||!RestoreRoute())return;
             leaving=false;reconnects=0;Latency="";
             Display("waiting","连接中","正在恢复已配对的设备","停止连接");
             Start(delegate{
@@ -113,7 +118,7 @@ namespace ComsolCli {
                 try {
                     lock(gate){
                         if(stopped)return;
-                        LoadPermissions();LoadRoute();
+                        LoadPermissions();
                     }
                     if(personal){
                         using(var cert=new X509Certificate2(pfx,(string)null,X509KeyStorageFlags.UserKeySet)){
