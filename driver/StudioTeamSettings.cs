@@ -10,6 +10,7 @@ namespace ComsolCli {
             readonly TeamButton connectNode=new TeamButton{Text="接入计算端",Symbol="\uE710",Selected=true};
             readonly TeamButton updateNodes=new TeamButton{Text="更新全部",Symbol="\uE895"};
             readonly TeamButton teamGuide=new TeamButton{Text="连接指南",Symbol="\uE82D",AccessibleName="打开连接指南"};
+            const string TailscaleUp=@".\tailscale.exe up";
             sealed class GuidePage {
                 public readonly string Name,Icon,Title,Hint,Key,Value;
                 public readonly string[,] Rows;
@@ -70,7 +71,7 @@ namespace ComsolCli {
                         {"成员控制端","在「成员邀请」中粘贴邀请"},
                         {"成员控制端","点击弹窗底部的「加入团队」"}
                     }),
-                    new GuidePage("校外组网","\uE774","启用 Tailscale","仅在单位允许时使用。控制端指提交作业的电脑，也可以是管理中控。",new[,]{
+                    new GuidePage("校外组网","\uE774","启用 Tailscale","仅在单位允许时使用。计算端可用「登录链接」代替第 3、4 步。",new[,]{
                         {"两端分别操作","安装 Tailscale"},
                         {"两端分别操作","打开 Tailscale"},
                         {"两端分别操作","点击 Log in（登录）"},
@@ -80,12 +81,26 @@ namespace ComsolCli {
                         {"计算端","按需开启 Run unattended（无人值守）"},
                         {"控制端","确认 Tailscale 中的目标计算端在线"}
                     }),
+                    new GuidePage("登录链接","\uE8C8","一次性登录链接 · 授权计算端","仅限未登录的计算端。链接只发给自己，授权后设备会保持登录。",new[,]{
+                        {"计算端","在文件资源管理器打开 Tailscale 安装目录"},
+                        {"计算端","按 Ctrl + L 选中地址栏"},
+                        {"计算端","输入 cmd 或 powershell"},
+                        {"计算端","按 Enter 打开命令行窗口"},
+                        {"计算端","运行 "+TailscaleUp},
+                        {"计算端","复制 To authenticate, visit 下方的完整网址"},
+                        {"计算端","把网址私发给自己（保持窗口打开）"},
+                        {"自己的电脑","在浏览器打开自己刚生成的登录链接"},
+                        {"自己的电脑","使用获准的 Tailscale 账号登录"},
+                        {"自己的电脑","核对计算端名称和目标网络"},
+                        {"自己的电脑","点击 Connect（连接）授权这台计算端"},
+                        {"计算端","确认命令行显示 Success（成功）"},
+                        {"计算端","回到「校外组网」第 5 步"}
+                    }),
                     new GuidePage("添加线路","\uE71B","为已有配对添加校外线路","每对设备只需设置一次。请等文件传输结束后再修改线路。",new[,]{
                         {"计算端","打开「设备管理」"},
                         {"计算端","选中要接入的控制端"},
                         {"计算端","在「飞连 / 组网」点击「选择本机接收网卡」"},
-                        {"计算端","选择「Tailscale 组网」网卡（通常为 100.x）"},
-                        {"计算端","点击「执行所选操作」"},
+                        {"计算端","单击「Tailscale 组网」网卡（100.x），立即应用"},
                         {"计算端","点击「复制线路」或「复制线路给控制端」"},
                         {"计算端","将线路私发给对应控制端"},
                         {"控制端","复制收到的整条线路（以 CTUI-NET. 开头）"},
@@ -112,6 +127,7 @@ namespace ComsolCli {
                         {"选择新地址后","计算端点「粘贴控制端新地址」。"},
                         {"组网不通","控制端核对线路是否来自对应的计算端。"},
                         {"端口超时","在接收端核对该端口的防火墙授权。"},
+                        {"没有登录链接","已登录时通常不显示链接，无需退出重登。"},
                         {"系统代理","Hub 使用 TCP 直连，一般不受系统代理影响。"},
                         {"开启 TUN","在控制端核对 Windows 首选网卡。"},
                         {"提交时断线","重提之前先查作业队列。"}
@@ -159,6 +175,17 @@ namespace ComsolCli {
                     Color ink=role=="计算端"?Jade:Ocean;
                     cell("guideRole",role,font,header?Slate:page.Steps?ink:Navy,x+step,key,h);
                     cell(header?"guideHeader":"guideAction",text,font,header?Slate:Navy,x+step+key,header?width-step-key:textWidth,h);
+                    if(text=="运行 "+TailscaleUp){
+                        var copy=new TeamButton{Text="复制命令",AccessibleName="复制命令",Symbol="\uE8C8",Font=metaFont};
+                        copy.SetBounds(x+width-U(112),y+U(1),U(110),h-U(2));
+                        var command=body.Controls[body.Controls.Count-1];
+                        command.Width=copy.Left-command.Left-U(4);
+                        copy.Click+=delegate{
+                            try{Clipboard.SetText(TailscaleUp);copy.Text="已复制";}
+                            catch(System.Runtime.InteropServices.ExternalException){copy.Text="重试复制";}
+                        };
+                        body.Controls.Add(copy);
+                    }
                     if(header){
                         foreach(Control c in body.Controls)if(c.Top==y)c.BackColor=Paper;
                     }

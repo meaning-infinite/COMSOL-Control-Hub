@@ -302,8 +302,21 @@ try {
         @('Agent    查看模型、配方与进度    开','Agent    提交计算    关','Agent    取回结果    开','Agent    读取结果表格    开','Agent    更新此计算端中台    关','返回'),
         @('校园  ·  已连接 · 返回概览','校园  ·  更换本机接收地址','校园  ·  复制接收地址','飞连 / 组网  ·  粘贴线路并连接'))
     Save-DesktopFrame devices
+    $saveName=$type.GetField('saveDeviceName',$flags).GetValue($form)
+    if ($saveName.Visible) {throw 'Unexpected rename action in device inspector'}
+    $adapters=@('无线 Wi-Fi · WLAN    192.168.1.2','Tailscale 组网    100.64.0.1')
+    $ui.SetInspector('lab2','routeAddress',$adapters,@(),@())
+    Save-DesktopFrame adapters
+    $adapter=$type.GetField('options',$flags).GetValue($form).Controls | Where-Object Text -EQ $adapters[1]
+    $adapter.PerformClick()
+    $apply=$ui.Next(0)
+    if ($apply.Kind -ne 'Manage' -or $apply.Policy -ne 'inline' -or $apply.DeviceId -ne 'lab2' -or
+        $apply.JobDir -ne 'routeAddress' -or $apply.Groups[0] -ne 1 -or $apply.Name -cne $adapters[1]) {throw 'Single click must apply only the selected adapter'}
+    $ui.Notify('')
+    $ui.SetInspector('lab2','ready',@('进入远程工作区'),@(),@())
     Send-DesktopKey R
     Save-DesktopFrame rename
+    if (!$saveName.Visible -or $saveName.Text -ne '保存名称') {throw 'Missing rename action'}
     Send-DesktopKey Escape
     Send-DesktopKey F4
     $null = $ui.Next(0)
@@ -386,7 +399,7 @@ try {
                         $item.PerformClick()
                         $dialog.Refresh()
                         $body=$dialog.Controls[1]
-                        $guideCheck.Ok=$item.Selected -and @($body.Controls | Where-Object Name -EQ "guideAction").Count -eq 13 -and
+                        $guideCheck.Ok=$item.Selected -and @($body.Controls | Where-Object Name -EQ "guideAction").Count -eq 12 -and
                             (($body.Controls[0].ForeColor.GetBrightness() -gt $body.BackColor.GetBrightness()) -eq ($j -eq 2))
                         $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
                         try {

@@ -37,7 +37,7 @@ namespace ComsolCli
             readonly Label heading=Caption("",Navy), countLine=Caption("",Slate), subtitle=Caption("",Slate),
                 identity=Caption("",Ocean);
             readonly StudioPanel options=new StudioPanel { AutoScroll=true,BackColor=Snow };
-            Button addDevice,confirmDevice,backDevice,pencil,trash;
+            Button addDevice,saveDeviceName,backDevice,pencil,trash;
             string optionsKey="";
             bool bindingDevices;
             int displayedRevision;
@@ -169,12 +169,22 @@ namespace ComsolCli
                     lock(ui.sync) if(ui.linkRevision==displayedRevision && actions.SelectedIndex<ui.linkActions.Length)
                         ui.linkChoice=actions.SelectedIndex;
                 };
-                actions.DoubleClick+=delegate { if(actions.SelectedIndex>=0) DeviceCommand(ConsoleKey.Enter); };
+                // Inline network options apply on click. Keep the same gesture in the
+                // full-page adapter picker, without single-clicking file approvals.
+                actions.MouseClick+=delegate(object sender,MouseEventArgs e) {
+                    if(e.Button!=MouseButtons.Left || e.Clicks!=1 || actions.SelectedIndex<0 ||
+                       actions.IndexFromPoint(e.Location)!=actions.SelectedIndex) return;
+                    if(ui.linkStage=="routeAddress" || ui.linkStage=="address") DeviceCommand(ConsoleKey.Enter);
+                };
+                actions.DoubleClick+=delegate {
+                    if(actions.SelectedIndex>=0 && ui.linkStage!="routeAddress" && ui.linkStage!="address")
+                        DeviceCommand(ConsoleKey.Enter);
+                };
                 rename.TextChanged+=delegate {
                     lock(ui.sync) if(!bindingDevices && ui.renaming) ui.ReplaceName(rename.Text);
                 };
                 addDevice=Tool("＋  添加设备",delegate {DeviceCommand(ConsoleKey.F3);},true);
-                confirmDevice=Tool("确定",delegate {DeviceCommand(ConsoleKey.Enter);},true);
+                saveDeviceName=Tool("保存名称",delegate {if(ui.renaming)DeviceCommand(ConsoleKey.Enter);},true);
                 backDevice=Tool("返回",delegate {DeviceCommand(ConsoleKey.Escape);});
                 pencil=Tool("",delegate {DeviceCommand(ConsoleKey.R);});
                 pencil.AccessibleName="重命名设备"; pencil.FlatAppearance.BorderSize=0;
@@ -204,7 +214,7 @@ namespace ComsolCli
                     }
                 };
                 inspector.Controls.Add(trash);
-                inspector.Controls.AddRange(new Control[]{heading,subtitle,identity,options,pencil,note,actions,rename,confirmDevice,backDevice});
+                inspector.Controls.AddRange(new Control[]{heading,subtitle,identity,options,pencil,note,actions,rename,saveDeviceName,backDevice});
             }
             void DirectAction(string id,string stage,int mode,int index,string label) {
                 if(label.StartsWith("人工文件整理") && label.EndsWith("关") &&
@@ -346,7 +356,7 @@ namespace ComsolCli
                 options.SetBounds(p,top-U(8),wide,h-top-p+U(8));
                 if(!link && !edit && options.Visible) FillOptions(ui.Focused);
                 int y=h-line-p;
-                confirmDevice.SetBounds(p+wide-U(156),y,U(156),line);
+                saveDeviceName.SetBounds(p+wide-U(156),y,U(156),line);
                 backDevice.SetBounds(p,y,U(94),line);
             }
             void BindDevices() {
@@ -385,9 +395,8 @@ namespace ComsolCli
                     identity.Text="●  "+d.Status+(d.Local?"": "   "+d.Latency);
                     if(!edit && !link && !String.IsNullOrWhiteSpace(d.Detail)) subtitle.Text+="    ·    "+d.Detail;
                     rename.Visible=edit;
-                    confirmDevice.Visible=backDevice.Visible=edit || link;
-                    confirmDevice.Text=edit?"保存名称":"执行所选操作";
-                    confirmDevice.Enabled=edit || ui.linkActions.Length>0;
+                    saveDeviceName.Visible=edit;
+                    backDevice.Visible=edit || link;
                     backDevice.Text=edit?"取消":"返回";
                     if(link) {
                         displayedRevision=ui.linkRevision;

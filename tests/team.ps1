@@ -596,6 +596,11 @@ try {
                             if (!$header.Visible -or $body.GetChildAtPoint($header.Location) -ne $header) {return}
                             $lines=@($body.Controls | Where-Object Name -EQ 'guideAction')
                             $steps=@($body.Controls | Where-Object Name -EQ 'guideStep' | Select-Object -Skip 1)
+                            if ($button.Text -eq '登录链接'){
+                                $copy=$body.Controls | Where-Object AccessibleName -EQ '复制命令'
+                                if (!$copy.Visible -or $lines[4].Text -cne '运行 .\tailscale.exe up' -or
+                                    $lines[4].Right -gt $copy.Left -or $copy.Bottom -gt $lines[4].Bottom) {return}
+                            }
                             if (!$button.Selected -or !$lines.Count -or ($steps.Count -and $steps.Count -ne $lines.Count)) {break}
                             for($row=0;$row -lt $lines.Count;$row++){
                                 $line=$lines[$row]
@@ -614,7 +619,7 @@ try {
                     } finally {$dialog.DialogResult='Cancel'}
                 })
                 $capture.Start();$guide.PerformClick();$capture.Dispose()
-                Assert-Team ($check.Pages -eq 9 -and $check.Closed -and !$ui.TakeTeam()) 'all guide pages navigate locally'
+                Assert-Team ($check.Pages -eq 10 -and $check.Closed -and !$ui.TakeTeam()) 'all guide pages navigate locally'
             }
             if ($i -eq 5 -or $i -eq 0) {
                 $rename=Get-BoardControl 'teamRename'
