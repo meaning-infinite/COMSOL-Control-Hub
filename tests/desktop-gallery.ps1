@@ -21,7 +21,7 @@ function Save-DesktopFrame([string]$Page) {
     [Windows.Forms.Application]::DoEvents()
     for($t=0;$t -lt 20;$t++){ $type.GetMethod('MoveIndicator',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@()) }
     $path = Join-Path $destination "studio-$Page.png"
-    $surface = if($Page -like 'appearance-*' -or $Page -in 'settings','thanks','keys','folders','updates','changes','phases' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback'){$dialog}else{$form}
+    $surface = if($Page -like 'appearance-*' -or $Page -in 'settings','thanks','keys','folders','updates','changes','phases' -or $Page -like 'donation-*'){$popup}elseif($Page -eq 'feedback' -or $Page -like 'prompt-*'){$dialog}else{$form}
     $image = [Drawing.Bitmap]::new($surface.ClientSize.Width,$surface.ClientSize.Height)
     $origin=[Drawing.Point]::Empty
     $surface.DrawToBitmap($image,[Drawing.Rectangle]::new($origin,$surface.Size))
@@ -31,6 +31,16 @@ function Save-DesktopFrame([string]$Page) {
         finally { $stream.Dispose() }
     } finally { $image.Dispose() }
     Write-Output $path
+}
+
+function Assert-CenteredActions($Dialog,$Buttons) {
+    $row=@($Buttons | Sort-Object Left)
+    $gap=$row[1].Left-$row[0].Right
+    if ($gap -le 0 -or $row[0].Left -lt 0 -or $row[0].Bottom -gt $Dialog.ClientSize.Height -or
+        [Math]::Abs($row[0].Left+$row[-1].Right-$Dialog.ClientSize.Width) -gt 1) {throw 'Dialog action bounds'}
+    for ($k=1;$k -lt $row.Count;$k++) {
+        if ($row[$k].Left-$row[$k-1].Right -ne $gap -or $row[$k].Top -ne $row[0].Top) {throw 'Dialog spacing'}
+    }
 }
 
 function Send-DesktopKey([ConsoleKey]$Key,[switch]$Ctrl) {
@@ -135,8 +145,32 @@ try {
                 $colors.Add($form.BackColor.ToArgb(),$theme)
                 Save-DesktopFrame "appearance-$theme"
                 Save-DesktopFrame "home-$theme"
+                $factory=$ui.GetType().GetMethod('CreatePrompt',[Reflection.BindingFlags]'Static,NonPublic')
+                $dialog=$factory.Invoke($null,@($form,'解除该设备的团队授权？已有文件将保留。','解除绑定',
+                    [Windows.Forms.MessageBoxButtons]::OKCancel,[Windows.Forms.MessageBoxIcon]::Warning,
+                    [Windows.Forms.MessageBoxDefaultButton]::Button2))
+                try {
+                    $dialog.Opacity=0
+                    $dialog.FormBorderStyle='None'
+                    $dialog.Show()
+                    Assert-CenteredActions $dialog ($dialog.Controls | Where-Object {$_ -is [Windows.Forms.Button]})
+                    if ($dialog.ActiveControl -ne $dialog.CancelButton -or $dialog.AcceptButton -ne $dialog.CancelButton -or
+                        $dialog.CancelButton.DialogResult -ne 'Cancel') {throw "Unsafe default $theme"}
+                    Save-DesktopFrame "prompt-$theme"
+                } finally { $dialog.Dispose() }
             }
         }
+        $long=$factory.Invoke($null,@($form,("长提示测试。`n"*300),'长提示',
+            [Windows.Forms.MessageBoxButtons]::YesNo,[Windows.Forms.MessageBoxIcon]::Question,
+            [Windows.Forms.MessageBoxDefaultButton]::Button2))
+        try {
+            $long.Opacity=0
+            $long.Show()
+            $body=$long.Controls[0]
+            if (!$body.VerticalScroll.Visible -or $body.Bottom -gt $long.CancelButton.Top -or
+                $long.ActiveControl.DialogResult -ne 'No') {throw 'Long prompt overflow or unsafe default'}
+            Assert-CenteredActions $long ($long.Controls | Where-Object {$_ -is [Windows.Forms.Button]})
+        } finally { $long.Dispose() }
         $popup.Hide()
         Write-Output 'PASS live appearance matrix, focus, selection and saved preference'
     }
@@ -187,6 +221,9 @@ try {
     $dialog.FormBorderStyle='None'
     $dialog.Show()
     $feedback.GetField('tags','Instance,NonPublic').GetValue($dialog)[2].PerformClick()
+    Assert-CenteredActions $dialog @('copyText','launch','submit' | ForEach-Object {
+        $feedback.GetField($_,'Instance,NonPublic').GetValue($dialog)
+    })
     Save-DesktopFrame feedback
     $dialog.Dispose()
 

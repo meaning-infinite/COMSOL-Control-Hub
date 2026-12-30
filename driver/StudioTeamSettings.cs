@@ -150,8 +150,8 @@ namespace ComsolCli {
                             if(d.Visible&&d.Bottom>area.Bottom)d.Top=Math.Max(area.Top,area.Bottom-d.Height-U(8));
                             int row=y+U(50)+extra;
                             detail.SetBounds(U(21),y+U(38),U(461),U(147));
-                            copy.SetBounds(U(15),row,U(155),U(37));
-                            cancel.SetBounds(U(263),row,U(100),U(37));connect.SetBounds(U(376),row,U(106),U(37));
+                            if(show) CenterActions(d.ClientSize.Width,row,U(37),U(12),copy,U(155),cancel,U(112),connect,U(112));
+                            else CenterActions(d.ClientSize.Width,row,U(37),U(12),cancel,U(112),connect,U(112));
                             detail.Text=log;copy.Text="复制诊断";copy.Visible=detail.Visible=show;
                             body.ResumeLayout(true);
                         };
@@ -252,7 +252,7 @@ namespace ComsolCli {
                             }
                             d.DialogResult=DialogResult.OK;
                         },true);
-                        save.SetBounds(U(24),U(y+12),U(458),U(38));body.Controls.Add(save);d.AcceptButton=save;
+                        CenterActions(d.ClientSize.Width,U(y+12),U(38),0,save,U(458));body.Controls.Add(save);d.AcceptButton=save;
                         if(d.ShowDialog(this)==DialogResult.OK)
                             SendTeam("设置",new Map{{"Version",revision},{"Hours",current},{"ShareActivity",share.Checked},{"AutoStart",start.Checked},{"ChangeStartup",start.Checked!=Yes(v,"AutoStart")}});
                     }
@@ -261,7 +261,7 @@ namespace ComsolCli {
             void OfferDialog(bool member,Map person){
                 if(teamDialog||!Yes(TV,"Center"))return;
                 string request="",prior=ui.teamOffer.Split('|')[0];
-                if(prior!=""&&MessageBox.Show(this,"上一份邀请仍在等待使用。撤销它并生成新邀请？","生成邀请",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
+                if(prior!=""&&Prompt(this,"上一份邀请仍在等待使用。撤销它并生成新邀请？","生成邀请",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
                 teamDialog=true;
                 try{
                     string op=member?"邀请成员":"接入计算端";
@@ -278,7 +278,7 @@ namespace ComsolCli {
                         var note=Caption(ips.Items.Count==0?"未找到可用网卡，请检查网络。":member?"请选择对方可访问的地址。邀请仅限一次使用，3 分钟内有效。":"邀请限用一次，3 分钟内有效。",Slate);
                         note.Font=metaFont;note.SetBounds(U(22),U(144),U(466),U(32));
                         var make=Tool("生成邀请",delegate{},true);
-                        make.SetBounds(U(22),U(196),U(462),U(40));make.Enabled=ips.Items.Count>0;
+                        CenterActions(d.ClientSize.Width,U(196),U(40),0,make,U(462));make.Enabled=ips.Items.Count>0;
                         d.Controls.AddRange(new Control[]{title,hint,label,ips,note,make});
                         bool sent=false,copied=false;
                         using(var timer=new Timer{Interval=250}){

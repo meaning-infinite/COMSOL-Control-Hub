@@ -190,7 +190,7 @@ namespace ComsolCli
                 devicesPage.Controls.AddRange(new Control[]{directory,inspector,countLine,addDevice});
                 trash=Tool("",delegate {
                     string id=displayedId;
-                    if(MessageBox.Show(this,"删除「"+heading.Text+"」的本机配对和访问授权？模型、作业和结果将保留。","删除设备",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
+                    if(Prompt(this,"删除「"+heading.Text+"」的本机配对和访问授权？模型、作业和结果将保留。","删除设备",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                     Modify(delegate { if(ui.InspectorId==id && id!="local") ui.Send(new UiCommand{Kind="DeleteDevice",DeviceId=id}); });
                 });
                 trash.AccessibleName="删除设备"; trash.FlatAppearance.BorderSize=0;
@@ -208,9 +208,9 @@ namespace ComsolCli
             }
             void DirectAction(string id,string stage,int mode,int index,string label) {
                 if(label.StartsWith("人工文件整理") && label.EndsWith("关") &&
-                    MessageBox.Show(this,"允许配对控制端在可访问的本地磁盘上重命名或移动文件和文件夹？仅对可信控制端开放。","允许人工整理文件",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
+                    Prompt(this,"允许配对控制端在可访问的本地磁盘上重命名或移动文件和文件夹？仅对可信控制端开放。","允许人工整理文件",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                 if(label.StartsWith("人工文件访问") && label.EndsWith("关") &&
-                    MessageBox.Show(this,"允许此配对控制端的人工操作浏览本机各磁盘？启用后，可按查看、提交和下载权限浏览、新增和读取文件。此权限独立于作业目录限制，不授予 Agent。","确认开放人工文件访问",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
+                    Prompt(this,"允许此配对控制端的人工操作浏览本机各磁盘？启用后，可按查看、提交和下载权限浏览、新增和读取文件。此权限独立于作业目录限制，不授予 Agent。","确认开放人工文件访问",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                 Modify(delegate {
                     if(ui.InspectorId!=id || ui.inspectorStage!=stage) return;
                     ui.returnToDevices=true;

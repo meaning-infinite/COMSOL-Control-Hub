@@ -385,6 +385,81 @@ namespace ComsolCli
             }
         }
 
+        // All dimensions are in the owning dialog's scaled pixels.
+        static void CenterActions(int width,int y,int height,int gap,Control a,int wa,
+                                  Control b=null,int wb=0,Control c=null,int wc=0) {
+            int total=wa+(b==null?0:gap+wb)+(c==null?0:gap+wc);
+            a.SetBounds(Math.Max(0,(width-total)/2),y,wa,height);
+            if(b!=null) b.SetBounds(a.Right+gap,y,wb,height);
+            if(c!=null) c.SetBounds(b.Right+gap,y,wc,height);
+        }
+
+        static DialogResult Prompt(Control owner,string message,string caption="COMSOL Hub",
+                MessageBoxButtons buttons=MessageBoxButtons.OK,MessageBoxIcon icon=MessageBoxIcon.None,
+                MessageBoxDefaultButton focus=MessageBoxDefaultButton.Button1) {
+            Control parent=owner.FindForm()??owner;
+            using(var d=CreatePrompt(parent,message,caption,buttons,icon,focus)) return d.ShowDialog(parent);
+        }
+
+        static Form CreatePrompt(Control parent,string message,string caption,MessageBoxButtons buttons,
+                                 MessageBoxIcon icon,MessageBoxDefaultButton focus) {
+            float scale=parent.Font.Unit==GraphicsUnit.Pixel?parent.Font.Size/15f:1f;
+            Func<int,int> px=n=>(int)Math.Round(n*scale);
+            var area=Screen.FromControl(parent).WorkingArea;
+            int width=Math.Min(px(460),area.Width-px(40)),pad=px(24);
+            bool pair=buttons!=MessageBoxButtons.OK,yesNo=buttons==MessageBoxButtons.YesNo;
+            bool safe=pair&&focus==MessageBoxDefaultButton.Button2;
+            var d=new Form{Text=caption,Font=parent.Font,BackColor=Snow,ForeColor=Navy,ShowInTaskbar=false,
+                    AutoScaleMode=AutoScaleMode.None,FormBorderStyle=FormBorderStyle.FixedDialog,
+                    StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false};
+            var body=new Panel{AutoScroll=true};
+            int inset=icon==MessageBoxIcon.None?0:px(46);
+            if(inset>0) {
+                var symbol=icon==MessageBoxIcon.Warning?SystemIcons.Warning:
+                    icon==MessageBoxIcon.Question?SystemIcons.Question:SystemIcons.Information;
+                body.Paint+=delegate(object sender,PaintEventArgs e){
+                    e.Graphics.DrawIcon(symbol,new Rectangle(0,0,px(32),px(32)));
+                };
+            }
+            var text=new Label{Text=message,UseMnemonic=false,AutoSize=true,Left=inset,
+                MaximumSize=new Size(width-pad*2-inset-SystemInformation.VerticalScrollBarWidth,0)};
+            body.Controls.Add(text);
+            d.Controls.Add(body);
+            int height=Math.Min(Math.Max(px(36),text.PreferredSize.Height),area.Height-px(180));
+            body.SetBounds(pad,pad,width-pad*2,height);
+            text.Top=Math.Max(0,(px(32)-text.PreferredSize.Height)/2);
+            int row=body.Bottom+px(20);
+            d.ClientSize=new Size(width,row+px(58));
+            var ok=Tool(yesNo?"是":"确定",delegate{},!safe);
+            ok.DialogResult=yesNo?DialogResult.Yes:DialogResult.OK;
+            ok.TabStop=true;
+            d.Controls.Add(ok);
+            Button cancel=null;
+            if(pair) {
+                cancel=Tool(yesNo?"否":"取消",delegate{},safe);
+                cancel.DialogResult=yesNo?DialogResult.No:DialogResult.Cancel;
+                cancel.TabStop=true;
+                d.Controls.Add(cancel);
+            }
+            CenterActions(width,row,px(38),px(12),ok,px(112),cancel,px(112));
+            d.AcceptButton=safe?cancel:ok;
+            d.ActiveControl=safe?cancel:ok;
+            d.CancelButton=cancel??ok;
+            d.KeyPreview=true;
+            d.KeyDown+=delegate(object sender,KeyEventArgs e){
+                if(e.KeyData==(Keys.Control|Keys.C)) {
+                    try { Clipboard.SetText(caption+Environment.NewLine+message); }
+                    catch(System.Runtime.InteropServices.ExternalException) {}
+                    e.SuppressKeyPress=true;
+                } else if(yesNo&&(e.KeyData==Keys.Y||e.KeyData==Keys.N)) {
+                    d.DialogResult=e.KeyData==Keys.Y?DialogResult.Yes:DialogResult.No;
+                    e.SuppressKeyPress=true;
+                }
+            };
+            Appearance.Attach(d);
+            return d;
+        }
+
         static Button Tool(string name,Action action,bool primary=false) {
             var b=new SoftButton { Text=name, FlatStyle=FlatStyle.Flat, Cursor=Cursors.Hand,
                 ForeColor=primary?OnAccent:Navy, BackColor=primary?Ocean:Snow, TabStop=false,

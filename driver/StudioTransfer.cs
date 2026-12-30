@@ -878,7 +878,7 @@ namespace ComsolCli {
                         back.SetBounds(U(13),U(60),U(40),U(34));address.SetBounds(U(60),U(60),w-U(158),U(34));
                         reloadTarget.SetBounds(w-U(83),U(60),U(68),U(34));dirs.SetBounds(U(21),U(101),w-U(42),h-U(207));
                         hint.SetBounds(U(21),h-U(101),w-U(42),U(39));
-                        cancel.SetBounds(w-U(247),h-U(55),U(94),U(36));ok.SetBounds(w-U(142),h-U(55),U(121),U(36));
+                        CenterActions(w,h-U(55),U(36),U(12),cancel,U(121),ok,U(121));
                         dialog.Controls.AddRange(new Control[]{title,combo,back,address,reloadTarget,dirs,hint,cancel,ok});
                         dialog.CancelButton=cancel;dialog.AcceptButton=ok;
                         string path="",token=null;bool waiting=false,loaded=false;
@@ -1049,7 +1049,7 @@ namespace ComsolCli {
                     var cancel=Terminal.Tool("取消",delegate{});
                     ok.TabStop=cancel.TabStop=true;
                     ok.DialogResult=DialogResult.OK; cancel.DialogResult=DialogResult.Cancel;
-                    ok.SetBounds(U(176),U(70),U(90),U(34));cancel.SetBounds(U(276),U(70),U(90),U(34));
+                    CenterActions(dialog.ClientSize.Width,U(70),U(34),U(12),ok,U(112),cancel,U(112));
                     dialog.Controls.AddRange(new Control[]{field,ok,cancel});
                     dialog.AcceptButton=ok; dialog.CancelButton=cancel;
                     dialog.Shown+=delegate{field.Select(0,create||((Entry)row.Tag).Folder||initial.LastIndexOf('.')<=0?initial.Length:initial.LastIndexOf('.'));};

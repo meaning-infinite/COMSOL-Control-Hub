@@ -224,7 +224,7 @@ namespace ComsolCli
                         style.SelectedIndex=Appearance.StyleIndex;
                         mode.SelectedIndex=Appearance.ModeIndex;
                     } finally {restoring=false;}
-                    MessageBox.Show(card,"无法保存外观偏好，请检查本机状态目录的写入权限。","COMSOL Hub");
+                    Prompt(card,"无法保存外观偏好，请检查本机状态目录的写入权限。","COMSOL Hub");
                 };
                 style.SelectedIndexChanged+=apply;
                 mode.SelectedIndexChanged+=apply;
@@ -249,7 +249,7 @@ namespace ComsolCli
                     int index=i, width=i==2?164:94;
                     var button=MakeButton(closing,labels[i],closing.Width-right-width,13,width,delegate {
                         if(!ui.SaveCloseMode((CloseMode)index))
-                            MessageBox.Show(this,"无法保存关闭偏好，请检查本机状态目录的写入权限。","COMSOL Hub");
+                            Prompt(this,"无法保存关闭偏好，请检查本机状态目录的写入权限。","COMSOL Hub");
                         showMode();
                     });
                     button.Name="closeMode"+i;

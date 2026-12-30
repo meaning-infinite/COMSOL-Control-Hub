@@ -286,7 +286,7 @@ namespace ComsolCli {
             void MoveTeam(Map before){
                 var keys=SelectedKeys();
                 if(keys.Length==0||keys.Contains(before.Text("Key")))return;
-                if(MessageBox.Show(this,"移动 "+keys.Length+" 个待办至 "+(before==null?"队尾":"“"+before.Text("Name")+"”之前")+"？\r\n队列将重新估算开始时间。","人工调度",MessageBoxButtons.OKCancel)==DialogResult.OK)
+                if(Prompt(this,"移动 "+keys.Length+" 个待办至 "+(before==null?"队尾":"“"+before.Text("Name")+"”之前")+"？\r\n队列将重新估算开始时间。","人工调度",MessageBoxButtons.OKCancel)==DialogResult.OK)
                     SendTeam("排序",new Map{{"Keys",keys},{"Before",before.Text("Key")}});
             }
             void TeamDetail(){
@@ -514,12 +514,12 @@ namespace ComsolCli {
                     ConnectWorker();return;
                 }
                 if(op=="退出团队"){
-                    if(MessageBox.Show(this,"清除本机已失效的团队配置？历史文件保留。","退出团队",MessageBoxButtons.OKCancel)==DialogResult.OK)SendTeam(op);
+                    if(Prompt(this,"清除本机已失效的团队配置？历史文件保留。","退出团队",MessageBoxButtons.OKCancel)==DialogResult.OK)SendTeam(op);
                     return;
                 }
                 if(op=="接入计算端"){OfferDialog(false,null);return;}
                 if(op=="更新全部"){
-                    if(MessageBox.Show(this,"向本团队所有在线计算端发送更新请求？各设备将自行检查版本，获授权且空闲后安装并重启。","更新全部计算端",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)==DialogResult.OK)SendTeam(op);
+                    if(Prompt(this,"向本团队所有在线计算端发送更新请求？各设备将自行检查版本，获授权且空闲后安装并重启。","更新全部计算端",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)==DialogResult.OK)SendTeam(op);
                     return;
                 }
                 if(op=="权限管理"){GoToAccess();return;}
@@ -529,7 +529,7 @@ namespace ComsolCli {
                 }
                 if(op=="处理器组"&&r==null)return;
                 if(op=="定位"){SendTeam(op,new Map{{"Name",r.Text("Name")}});return;}
-                if(op=="删除原件"&&MessageBox.Show(this,"仅删除复制后再次校验一致的原文件。继续删除？","保留原文件为默认选择",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                if(op=="删除原件"&&Prompt(this,"仅删除复制后再次校验一致的原文件。继续删除？","保留原文件为默认选择",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                 if(op=="删除原件"||op=="保留"||op=="暂停复制"){SendTeam(op);return;}
                 if(op=="备份"){
                     using(var d=new SaveFileDialog{Filter="团队数据库|*.db",FileName="Team-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".db"})
@@ -541,7 +541,7 @@ namespace ComsolCli {
                     if(op=="隐藏"){foreach(var k in SelectedKeys())if(k.Length==32)teamHidden.Add(k);SaveTeamHidden();RefreshPage();return;}
                     if(op=="置顶"||op=="置底"){MoveTeam(op=="置顶"?TV.Rows("Jobs").FirstOrDefault(t=>t.Text("Status")=="pending"&&!SelectedKeys().Contains(t.Text("Key"))):null);return;}
                     if(op=="下载"){if(Yes(r,"Mine"))SendTeam(op,new Map{{"Id",r.Text("Dir")}});return;}
-                    if(op=="取消"&&MessageBox.Show(this,"确认取消所选作业？运行中的计算将终止。","取消作业",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                    if(op=="取消"&&Prompt(this,"确认取消所选作业？运行中的计算将终止。","取消作业",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                     SendTeam(op,new Map{{"Keys",SelectedKeys()}});return;
                 }
                 EditTeam(op);
@@ -606,14 +606,14 @@ namespace ComsolCli {
                             DialogNote(body,ref y,"不限时授权需等计算端联网撤销。保留配对、文件和历史。");
                             field("Name","输入完整团队名确认","");break;
                         case "更换中心":
-                            if(peers.Count==0){MessageBox.Show(this,"请先配对新的管理电脑");return;}
+                            if(peers.Count==0){Prompt(this,"请先配对新的管理电脑");return;}
                             choice("Pair","新的管理中心",peers.Select(p=>p.Text("Name")+" · "+p.Text("Id").Substring(0,6)).ToArray(),peers.Select(p=>p.Text("Id")).ToArray(),"");break;
                         case "换组":
                             m["Keys"]=SelectedKeys();choice("Group","处理器组",new[]{"自动"}.Concat(v.Rows("Groups").Select(g=>"G"+g.Text("Id"))).ToArray(),new[]{"-1"}.Concat(v.Rows("Groups").Select(g=>g.Text("Id"))).ToArray(),row.Text("Group"));break;
                         case "处理器组":
                             m["Group"]=row.Text("Id");field("Limit","G"+row.Text("Id")+" 常规并行数",row.Text("Slots"));field("Extra","额外加急位置",row.Text("Extra"));break;
                         case "配额":
-                            if(row.Text("Id")==""){MessageBox.Show(this,"请先选择成员用量行");return;}
+                            if(row.Text("Id")==""){Prompt(this,"请先选择成员用量行");return;}
                             m["Id"]=row.Text("Id");
                             var quota=v.Rows("Quotas").FirstOrDefault(q=>q.Text("Id")==row.Text("Id"));
                             field("GB","提醒配额 GB，0 关闭",quota==null?"0":quota.Text("GB"));
@@ -662,15 +662,16 @@ namespace ComsolCli {
                             ok.BackColor=ok.FlatAppearance.BorderColor=Danger;ok.FlatAppearance.MouseOverBackColor=Danger;
                         }
                         var no=Tool("取消",delegate{d.DialogResult=DialogResult.Cancel;});
-                        ok.SetBounds(U(387),U(12),U(100),U(34));no.SetBounds(U(274),U(12),U(100),U(34));footer.Controls.AddRange(new Control[]{ok,no});
+                        CenterActions(d.ClientSize.Width,U(12),U(34),U(12),no,U(112),ok,U(112));
+                        footer.Controls.AddRange(new Control[]{no,ok});
                         d.AcceptButton=op=="解散"?no:ok;d.CancelButton=no;
                         Appearance.Attach(d);
                         if(d.ShowDialog(this)!=DialogResult.OK)return;
                         foreach(var readValue in read)readValue();
-                        if(op=="解散"&&m.Text("Name")!=v.Text("Name")){MessageBox.Show(this,"团队名不匹配，未解散。");return;}
-                        if(op=="更换中心"&&MessageBox.Show(this,"将撤销原中心的管理权限。请确认新电脑已恢复原团队备份并核对配对身份。继续？","更换管理中心",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                        if(op=="解散"&&m.Text("Name")!=v.Text("Name")){Prompt(this,"团队名不匹配，未解散。");return;}
+                        if(op=="更换中心"&&Prompt(this,"将撤销原中心的管理权限。请确认新电脑已恢复原团队备份并核对配对身份。继续？","更换管理中心",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                         if(op=="计算选项"){
-                            int n;if(!Int32.TryParse(m.Text("Cores"),out n)||n<0||n>64){MessageBox.Show(this,"请输入 0–64 的整数");return;}
+                            int n;if(!Int32.TryParse(m.Text("Cores"),out n)||n<0||n>64){Prompt(this,"请输入 0–64 的整数");return;}
                             ui.TeamCores=n;ui.TeamMode=m.Text("Mode");teamMode.Text=ui.TeamMode;return;
                         }
                         SendTeam(op,m);

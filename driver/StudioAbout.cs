@@ -53,7 +53,7 @@ namespace ComsolCli {
                 } catch(IOException) { Add("无法读取安装目录中的 README.md。",false); }
                 var open=Tool("在 GitHub 阅读完整文档",delegate {
                     try {System.Diagnostics.Process.Start("https://github.com/meaning-infinite/COMSOL-Hub#readme");}
-                    catch(Exception ex) {MessageBox.Show(ex.Message);}
+                    catch(Exception ex) {Prompt(this,ex.Message);}
                 });
                 Controls.Add(open); blocks.Add(open);
                 Resize+=delegate {Arrange();}; VisibleChanged+=delegate {if(Visible) Arrange();};

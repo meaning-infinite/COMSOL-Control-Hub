@@ -125,9 +125,7 @@ namespace ComsolCli {
                 hint.SetBounds(x,y+U(111),w,U(46));
                 hint.Text=files.Items.Count==0?"GitHub 议题将公开，免登录仅提交文字。私下反馈请点击上方邮箱。":
                     "请在 GitHub 编辑器或邮件中手动添加附件。免登录仅支持文字。";
-                copyText.SetBounds(x,bottom-U(39),U(110),U(39));
-                launch.SetBounds(x+w-U(336),bottom-U(39),U(176),U(39));
-                submit.SetBounds(x+w-U(148),bottom-U(39),U(148),U(39));
+                CenterActions(ClientSize.Width,bottom-U(39),U(39),U(12),copyText,U(110),launch,U(176),submit,U(148));
                 CheckInput();
             }
             void Pick() {
@@ -219,7 +217,7 @@ namespace ComsolCli {
                     catch(Exception) {hint.Text=SetupGuide;}
                     return;
                 }
-                if(MessageBox.Show(this,"将反馈发送至 "+uri.Host+"，由维护者账号公开发布到 GitHub。确定提交？",
+                if(Prompt(this,"将反馈发送至 "+uri.Host+"，由维护者账号公开发布到 GitHub。确定提交？",
                     Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return;
                 string body=Body();
                 posting=true; submit.Text="提交中…"; CheckInput();
@@ -265,7 +263,7 @@ namespace ComsolCli {
                     if(url.Length>1900) {
                         if(!CopyBody()) return;
                         url=url.Substring(0,url.IndexOf("&body=",StringComparison.Ordinal));
-                        MessageBox.Show(this,"正文较长，已复制到剪贴板。请在 GitHub 正文框中粘贴。",Text);
+                        Prompt(this,"正文较长，已复制到剪贴板。请在 GitHub 正文框中粘贴。",Text);
                     } else if(files.Items.Count>0) CopyFiles();
                     using(Process.Start(new ProcessStartInfo(url){UseShellExecute=true})) {}
                 } catch(Exception ex) {hint.Text="无法打开浏览器，可复制正文。"+ex.Message;}

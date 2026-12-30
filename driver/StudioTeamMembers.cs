@@ -272,7 +272,7 @@ namespace ComsolCli {
                 if(access){
                     if(!Yes(TV,"CanBind"))return;
                     if(!remove&&editChoice.SelectedIndex<0){teamInfo.Text="请选择绑定成员";return;}
-                    if(remove&&(!unbind.Enabled||MessageBox.Show(this,"解除该设备的团队授权？已有文件将保留。","解除绑定",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK))return;
+                    if(remove&&(!unbind.Enabled||Prompt(this,"解除该设备的团队授权？已有文件将保留。","解除绑定",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK))return;
                     int mask=0,agent=0;
                     for(int i=0;i<8;i++)if(accessRights[i].Selected){if(i<3)mask|=rightBits[i];else agent|=rightBits[i];}
                     args["Mask"]=mask;args["Agent"]=agent;args["Pair"]=r.Text("Pair");args["Target"]=r.Text("Target");

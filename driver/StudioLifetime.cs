@@ -50,8 +50,7 @@ namespace ComsolCli {
                         Bounds=new Rectangle(U(24),U(121),U(240),U(28)),AutoSize=false};
                     var exit=Tool("直接关闭",delegate {dialog.DialogResult=DialogResult.No;});
                     var hide=Tool("自动关闭到系统托盘",delegate {dialog.DialogResult=DialogResult.Yes;},true);
-                    exit.SetBounds(U(118),U(166),U(108),U(40));
-                    hide.SetBounds(U(238),U(166),U(196),U(40));
+                    CenterActions(dialog.ClientSize.Width,U(166),U(40),U(12),exit,U(108),hide,U(196));
                     dialog.Controls.AddRange(new Control[]{title,hint,save,hide,exit});
                     dialog.KeyPreview=true;
                     dialog.KeyDown+=delegate(object sender,KeyEventArgs e){
@@ -106,7 +105,7 @@ namespace ComsolCli {
                     finally {choosingClose=false;}
                     if(mode==CloseMode.Ask || quitting || IsDisposed)return;
                     if(remember && !ui.SaveCloseMode(mode))
-                        MessageBox.Show(this,"未能保存关闭偏好，本次选择仅对当前操作生效。","COMSOL Hub");
+                        Prompt(this,"未能保存关闭偏好，本次选择仅对当前操作生效。","COMSOL Hub");
                 }
                 if(mode==CloseMode.Tray)HideToTray();
                 else RequestExit();

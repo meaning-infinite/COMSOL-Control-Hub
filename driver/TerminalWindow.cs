@@ -152,7 +152,7 @@ namespace ComsolCli
                 quickUpdate.Click+=delegate{
                     if(ui.installing||ui.checking)return;
                     if(ui.updateVersion.Length==0){ui.Send(new UiCommand{Kind="Check"});OpenSettings(preferences.OpenUpdates);return;}
-                    if(MessageBox.Show(this,"安装 v"+ui.updateVersion+" 并重启 Hub？","更新",MessageBoxButtons.OKCancel)==DialogResult.OK)
+                    if(Prompt(this,"安装 v"+ui.updateVersion+" 并重启 Hub？","更新",MessageBoxButtons.OKCancel)==DialogResult.OK)
                         ui.Send(new UiCommand{Kind="Install"});
                 };
                 preferences=new SettingsPage(ui,RefreshPage);

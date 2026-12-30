@@ -58,13 +58,13 @@ namespace ComsolCli {
                 if(flowOpen && Visible && refreshFlow!=null)GuardFlow(refreshFlow);
             }
             void GuardFlow(Action action){
-                try{action();}catch(Exception e){MessageBox.Show(this,e.Message,"工作流",MessageBoxButtons.OK,MessageBoxIcon.Information);}
+                try{action();}catch(Exception e){Prompt(this,e.Message,"工作流",MessageBoxButtons.OK,MessageBoxIcon.Information);}
             }
             void Later(Func<Action> task){
                 int v=flowVersion;
                 ThreadPool.QueueUserWorkItem(delegate{
                     Action result;
-                    try{result=task();}catch(Exception e){string msg=e.Message;result=()=>MessageBox.Show(this,msg,"工作流");}
+                    try{result=task();}catch(Exception e){string msg=e.Message;result=()=>Prompt(this,msg,"工作流");}
                     try{BeginInvoke(new Action(delegate{if(!IsDisposed && v==flowVersion)GuardFlow(result);}));}
                     catch(InvalidOperationException){}
                 });
@@ -171,7 +171,7 @@ namespace ComsolCli {
                     b.provider+" · "+b.inputs.Length+" 份资料 · "+b.devices.Length+" 台设备\n"+
                     b.rounds+" 轮 / "+b.jobs+" 份作业 / 并发 "+b.parallel+" / "+b.minutes+" 分钟\n"+
                     (b.automatic?"授权在上述限额内自动提交求解并导出。":"每轮确认后才提交求解。")+"\n停止研究不会终止已提交的计算。";
-                if(MessageBox.Show(this,message,"启动研究 · "+b.flow.name,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+                if(Prompt(this,message,"启动研究 · "+b.flow.name,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
                 AttachFlow(new Research{binding=Data.Decode<Binding>(Data.Encode(b))});
                 MonitorFlow(engines.Last());
             }
@@ -358,7 +358,7 @@ namespace ComsolCli {
                 var initial=engine.View;
                 var area=BeginFlow("研究进度",Act("返回",()=>FlowHome(2)),Act("本轮后暂停",()=>engine.Command("after")),
                     Act("暂停",()=>engine.Command("pause")),Act("停止研究",delegate{
-                        if(MessageBox.Show(this,"停止后将不再调度。已提交作业仍继续运行。","停止研究",MessageBoxButtons.OKCancel)==DialogResult.OK)engine.Command("stop");
+                        if(Prompt(this,"停止后将不再调度。已提交作业仍继续运行。","停止研究",MessageBoxButtons.OKCancel)==DialogResult.OK)engine.Command("stop");
                     }));
                 var left=Card();var right=Card();Columns(area,left,right,43);
                 var title=Line(initial.binding.flow.name,Ocean);title.Font=sectionFont;AddRow(left,title,42);
@@ -400,7 +400,7 @@ namespace ComsolCli {
                 Action add=delegate{if(note.Text.Trim()!=""){engine.Command("note:"+note.Text.Trim());note.Clear();}};
                 var resume=Act("继续",delegate{
                     var s=engine.View;
-                    if(s.request!="" && MessageBox.Show(this,"此前的助手请求未确认完成。核实后重新发送？","重试助手",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+                    if(s.request!="" && Prompt(this,"此前的助手请求未确认完成。核实后重新发送？","重试助手",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
                     add();engine.Command("resume");
                 },true);
                 var replan=Act("重新规划",delegate{add();engine.Command("replan");});
