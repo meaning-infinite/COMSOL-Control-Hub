@@ -9,7 +9,111 @@ namespace ComsolCli {
         sealed partial class Window {
             readonly TeamButton connectNode=new TeamButton{Text="接入计算端",Symbol="\uE710",Selected=true};
             readonly TeamButton updateNodes=new TeamButton{Text="更新全部",Symbol="\uE895"};
+            readonly TeamButton teamGuide=new TeamButton{Text="连接指南",Symbol="\uE82D",AccessibleName="打开连接指南"};
+            // Each row names the computer to operate, independently of the current workspace.
+            static readonly string[][] guidePages={
+                new[]{"三端分工","选择你正在操作的电脑","在左侧「本机工作站」打开团队模式。标题里的“本机”和“远端”表示当前查看的位置。",
+                    "管理中控","管理员的电脑。创建团队、邀请成员、分配权限，也可以作为控制端提交作业。",
+                    "计算端","装有 COMSOL 的工作站。接收作业、运行计算、保存文件。每台分别接入。",
+                    "成员控制端","成员自己的电脑。加入团队后提交作业、看进度、取结果。",
+                    "先选线路","只在校内使用，完成校园网接入即可。需要校外访问，再看「校外组网」和「添加线路」。"},
+                new[]{"校园网接入","把计算端加入团队","先确认两台电脑在校内可以互访。只用校园网无需安装 Tailscale。",
+                    "1   管理中控","点「创建团队」，填写团队名和管理员姓名。已有团队可跳过。",
+                    "2   管理中控","在团队概览点「接入计算端」。选计算端可访问的以太网或 Wi-Fi，点「生成邀请」再「复制邀请」。",
+                    "3   计算端","点「接入管理中控」，选专用空目录，粘贴邀请，点「接入」。已配对可直接在「已有配对」选中控。",
+                    "4   管理中控","回到团队概览，确认计算端在线。仅在设备管理里看到配对时，检查计算端是否已接入并同步授权。"},
+                new[]{"邀请成员","让成员用自己的电脑提交","首次加入时保持中控、成员电脑和目标计算端在线。计算端需要能连到成员电脑。",
+                    "1   管理中控","进入「成员与用量」，点「新增成员」。填姓名、选角色，点对勾保存。",
+                    "2   管理中控","点成员行的信封，选成员可访问的中控网卡，生成邀请并私发给本人。",
+                    "3   成员控制端","点「加入团队」，粘贴成员邀请，确认加入。在设备管理核对在线计算端。",
+                    "邀请安全","计算端邀请和成员邀请用途不同。每份限用一次，3 分钟有效。不要发到群聊或截图中。"},
+                new[]{"校外组网","在两台电脑上启用 Tailscale","仅在单位允许时使用。只给需要校外访问的控制端和目标计算端配置。",
+                    "1   两端","安装并打开 Tailscale，点 Log in（登录）。各自用获准账号加入同一专用网络，确认设备在线。",
+                    "2   计算端","打开 Settings（设置），开启 Allow incoming connections（允许传入连接）。按需开启 Run unattended（无人登录时运行）。",
+                    "3   控制端","确认能访问目标计算端。无需开启 Run as exit node（作为出口节点），也无需在路由器映射公网端口。",
+                    "网络权限","只授权必要的用户、设备和端口。校园 VPN 只能访问学校开放的资源，能访问教务系统不代表能访问工作站。"},
+                new[]{"添加线路","为已有配对添加校外线路","先完成校园网配对。等传输结束再修改线路。每个控制端和计算端的组合单独设置。",
+                    "1   计算端","打开「设备管理」，选对应的控制端。在「网络连接」点「飞连 / 组网 · 选择本机接收网卡」。",
+                    "2   计算端","选 Tailscale 组网网卡（通常是 100.x 地址），点「执行所选操作」。点「复制线路」或「复制线路给控制端」。",
+                    "3   控制端","复制收到的「CTUI-NET.」开头的线路。设备管理选对应计算端，点「飞连 / 组网 · 粘贴线路并连接」。",
+                    "4   控制端","在「网络连接」核对实际线路和在线状态。校外打开远程工作区，确认进度可刷新。无需重新配对。"},
+                new[]{"自动选路","校园优先，组网备用","两端保存线路后，启动和掉线重连时自动选择。已连接时保持当前线路，避免中断文件传输。",
+                    "只用校园网","没有组网配置的配对仍走校园网。要停用备用线路，在两端分别选「仅用校园网」，会清除该配对的组网线路。",
+                    "校园地址变了","控制端点「更换本机接收地址」，选网卡。计算端点「粘贴控制端新地址」。原组网线路保留。",
+                    "代理与 VPN","Hub 直接使用 TCP。系统代理一般不介入，TUN 虚拟网卡可能改变路由。先检查 Windows 首选网卡和组网状态。",
+                    "连不上时","确认两端 Hub 已打开，线路属于同一配对。再查目标地址、网络授权和防火墙。不要关闭整机防火墙。"},
+                new[]{"重启与安全","分清组网、Hub 和调度器","Tailscale 负责网络，Hub 负责授权与作业。两者需要分别在线。",
+                    "连接方式","协调服务分发设备信息和访问规则。数据优先加密直连，无法直连时可经加密中继。无需某一台计算端充当总机。",
+                    "重启后","无人值守可让 Tailscale 在登录前运行。Hub 也要启动才能远程访问。「始终免密」调度依赖 Windows 登录，锁屏可继续。",
+                    "掉线后","单台掉线不影响其他在线计算端。全部掉线时无法远程提交，待设备、网络和 Hub 恢复后各自重连。提交中断先查队列。",
+                    "共享电脑","不要共用个人登录凭据。定期检查设备授权和密钥有效期，成员离开时撤销组网和 Hub 两处权限。"}
+            };
+            void ShowTeamGuide(){
+                if(teamDialog)return;
+                teamDialog=true;
+                try{
+                    using(var d=TeamSheet("团队模式 · 连接指南",U(526))){
+                        d.ClientSize=new Size(Math.Min(U(820),Screen.FromControl(this).WorkingArea.Width-U(40)),d.ClientSize.Height);
+                        int rail=U(172),pad=U(24);
+                        var nav=new TeamCanvas{BackColor=Paper,AutoScroll=true,AccessibleName="指南目录"};
+                        nav.SetBounds(0,0,rail,d.ClientSize.Height);
+                        var body=new TeamCanvas{BackColor=Snow,AutoScroll=true,AccessibleName="指南正文"};
+                        body.SetBounds(rail,0,d.ClientSize.Width-rail,d.ClientSize.Height);
+                        d.Controls.AddRange(new Control[]{nav,body});
+                        var heading=Caption("连接指南",Navy);heading.Font=sectionFont;
+                        heading.SetBounds(U(20),U(14),rail-U(32),U(40));nav.Controls.Add(heading);
+                        var buttons=new List<TeamButton>();
+                        string[] icons={"\uE716","\uE968","\uE8FA","\uE774","\uE71B","\uE8AB","\uEA18"};
+                        Action<int> show=delegate(int index){
+                            var page=guidePages[index];
+                            body.SuspendLayout();
+                            body.AutoScrollPosition=Point.Empty;
+                            while(body.Controls.Count>0)body.Controls[0].Dispose();
+                            int y=U(18),width=body.Width-pad*2-SystemInformation.VerticalScrollBarWidth;
+                            Action<string,Font,Color> line=delegate(string text,Font font,Color ink){
+                                var label=Caption(text,ink);
+                                label.Font=font;label.AutoEllipsis=false;label.TextAlign=ContentAlignment.TopLeft;
+                                int height=TextRenderer.MeasureText(text,font,new Size(width,0),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height+U(5);
+                                label.SetBounds(pad,y,width,height);
+                                body.Controls.Add(label);y+=height;
+                            };
+                            line(page[1],headingFont,Navy);y+=U(5);
+                            line(page[2],bodyFont,Slate);
+                            for(int i=3;i<page.Length;i+=2){
+                                y+=U(15);line(page[i],sectionFont,Ocean);
+                                line(page[i+1],bodyFont,Navy);
+                            }
+                            body.AutoScrollMinSize=new Size(0,y+pad);
+                            body.ResumeLayout(true);
+                            for(int i=0;i<buttons.Count;i++){
+                                buttons[i].Selected=i==index;
+                                buttons[i].Invalidate();
+                            }
+                        };
+                        for(int i=0;i<guidePages.Length;i++){
+                            int slot=i;
+                            var b=new TeamButton{GuideItem=true,Text=guidePages[i][0],Symbol=icons[i],Font=bodyFont,TabIndex=i};
+                            b.SetBounds(U(10),U(66+46*i),rail-U(20),U(42));
+                            b.Click+=delegate{show(slot);};
+                            buttons.Add(b);nav.Controls.Add(b);
+                        }
+                        d.KeyPreview=true;
+                        d.KeyDown+=delegate(object sender,KeyEventArgs e){
+                            if(e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;d.DialogResult=DialogResult.Cancel;return;}
+                            if(e.KeyCode!=Keys.Up&&e.KeyCode!=Keys.Down)return;
+                            int next=buttons.FindIndex(b=>b.Selected)+(e.KeyCode==Keys.Up?-1:1);
+                            if(next>=0&&next<buttons.Count){buttons[next].Focus();show(next);}
+                            e.SuppressKeyPress=true;
+                        };
+                        show(0);d.Shown+=delegate{buttons[0].Focus();};
+                        d.ShowDialog(this);
+                    }
+                }finally{teamDialog=false;}
+            }
             void LayoutTeamActions(){
+                int reserve=shownTab>0?236:shownTab==0&&Yes(TV,"Controller")?258:shownTab==0&&Yes(TV,"Center")?244:0;
+                teamGuide.Visible=true;teamGuide.Font=bodyFont;
+                teamGuide.SetBounds(teamPane.Width-U(reserve+112),U(3),U(112),U(34));
                 bool show=shownTab==0&&Yes(TV,"Center")&&Yes(TV,"Admin")&&Yes(ui.teamData,"Online")&&ui.activeId=="local";
                 connectNode.Visible=updateNodes.Visible=show;workerHelp.Visible=false;
                 if(!show){
@@ -269,12 +373,14 @@ namespace ComsolCli {
                         title.Font=headingFont;title.SetBounds(U(22),U(12),U(460),U(38));
                         var hint=Caption(member?"把邀请私发给本人。在成员电脑点「团队模式 → 加入团队」。":"计算端先选本机工作站 → 团队模式 → 接入管理中控。",Slate);
                         hint.Font=metaFont;hint.SetBounds(U(22),U(53),U(468),U(30));
-                        var label=Caption("中控网卡",Navy);label.SetBounds(U(22),U(96),U(115),U(32));
+                        var label=Caption("中控接收网卡",Navy);label.SetBounds(U(22),U(96),U(115),U(32));
                         var ips=new StudioChoice{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=Paper,AccessibleName="中控网卡"};
-                        ips.Items.AddRange(TV.Rows("Adapters").Select(a=>a.Text("Address")).ToArray());
+                        var adapters=TV.Rows("Adapters").ToArray();
+                        ips.Items.AddRange(adapters.Select(a=>a.Text("Label")==""?a.Text("Address"):a.Text("Label")).ToArray());
+                        ips.DropDownWidth=U(465);
                         if(ips.Items.Count>0)ips.SelectedIndex=0;
                         ips.SetBounds(U(142),U(99),U(342),U(32));
-                        var note=Caption(ips.Items.Count==0?"未找到可用网卡，请检查网络。":member?"请选择对方可访问的地址。邀请仅限一次使用，3 分钟内有效。":"邀请限用一次，3 分钟内有效。",Slate);
+                        var note=Caption(ips.Items.Count==0?"未找到可用网卡，请检查网络。":"校内选以太网或 Wi-Fi，对方须能访问。邀请限用一次，3 分钟有效。",Slate);
                         note.Font=metaFont;note.SetBounds(U(22),U(144),U(466),U(32));
                         var make=Tool("生成邀请",delegate{},true);
                         CenterActions(d.ClientSize.Width,U(196),U(40),0,make,U(462));make.Enabled=ips.Items.Count>0;
@@ -293,10 +399,11 @@ namespace ComsolCli {
                             };
                             make.Click+=delegate{
                                 if(!sent){
+                                    if(ips.SelectedIndex<0)return;
                                     request=Guid.NewGuid().ToString("N");
                                     ui.WatchOffer(request);
                                     copiedOffer="";
-                                    sent=SendTeam(op,new Map{{"Request",request},{"Replace",prior},{"Address",ips.Text},{"Id",person.Text("Id")}});
+                                    sent=SendTeam(op,new Map{{"Request",request},{"Replace",prior},{"Address",adapters[ips.SelectedIndex].Text("Address")},{"Id",person.Text("Id")}});
                                     if(!sent)note.Text="请等待上一项操作完成";
                                     if(sent){make.Enabled=ips.Enabled=false;until=DateTime.UtcNow.AddSeconds(10);make.Text="正在准备邀请…";timer.Start();}
                                     return;

@@ -624,7 +624,7 @@ function Step-TeamDesktop($hub,$ui) {
                 $v.Closing=[bool]$c.Closing
                 $v.CanLeave=$c.CenterPair -and ($c.Dissolved -or ($c.Expires -and [datetimeoffset]::Parse($c.Expires) -le [datetimeoffset]::UtcNow))
             }
-            if ($v.Center) {$v.Adapters=@(foreach($addr in [ComsolCli.TerminalLink]::TeamAddresses()) {@{Address=$addr}})}
+            if ($v.Center) {$v.Adapters=@(foreach($addr in [ComsolCli.TerminalLink]::TeamAdapters()) {@{Address=$addr.Address;Label=$addr.Label}})}
             $v.Migration=$script:MigrationPhase;$v.Note=$note
         }else{
             $v=$device.State.Frame.Team

@@ -318,13 +318,13 @@ try {
     $ui.SetLink(3,'接收文件','核对文件清单',@('拒绝接收','选择接收目录'),@('透射光谱.csv','谐振场分布.png'),-1,$true,'review')
     Save-DesktopFrame transfer
     $ui.SetManagedDevice('draft')
-    $ui.SetLink(4,'选择网卡','邀请有效期为 3 分钟。',@('192.168.1.2   以太网'),@(),-1,$false,'address')
+    $ui.SetLink(4,'选择网卡','邀请有效期为 3 分钟。',@('无线 Wi-Fi · WLAN    192.168.1.2','Tailscale 组网    100.64.0.1'),@(),-1,$false,'address')
     Save-DesktopFrame pairing
     if ($AppearanceMatrix) {
         $ui.GetType().GetMethod('OpenDevices',$flags).Invoke($ui,@('lab3'))
-        $message="飞连 / 组网 · 192.168.42.77:55555`nWindows 首选 WLAN · Hub 自动。目标与本机 Wi-Fi 同网段，校外请核对路由和计算端地址。`nTCP 超时，请核对网络访问范围、计算端监听和防火墙。 (10060) 正在重试。"
+        $message="本机控制端  /  远端计算端    /    自动选路`n组网目标 192.168.42.77:55555`nWindows 首选 WLAN · Hub 自动。目标与本机 Wi-Fi 同网段，校外请核对路由和计算端地址。`nTCP 超时，请核对网络访问范围、计算端监听和防火墙。 (10060) 正在重试。"
         $ui.SetInspector('lab3','waiting',@('停止连接','网络线路'),@(),
-            @('校园  ·  恢复校园直连','飞连 / 组网  ·  粘贴线路并连接','飞连 / 组网  ·  更换出站网卡'),$message)
+            @('校园  ·  仅用校园网（清除组网线路）','飞连 / 组网  ·  粘贴线路并连接','飞连 / 组网  ·  更换出站网卡'),$message)
         $form.Render()
         $options=$type.GetField('options',$flags).GetValue($form)
         foreach ($i in 0,1,2) {
@@ -370,6 +370,37 @@ try {
             }
         }
         Write-Output 'PASS team usage, access and empty states across six themes'
+        foreach ($i in 0,1,2) {
+            $style.SelectedIndex=$i
+            foreach ($j in 1,2) {
+                $mode.SelectedIndex=$j
+                $theme=$style.Text+'-'+@('system','light','dark')[$j]
+                $guideCheck=@{Ok=$false}
+                $timer=[Windows.Forms.Timer]::new();$timer.Interval=180
+                $timer.add_Tick({
+                    $dialog=[Windows.Forms.Application]::OpenForms | Where-Object Text -EQ '团队模式 · 连接指南' | Select-Object -First 1
+                    if (!$dialog) {return}
+                    $timer.Stop()
+                    try {
+                        $item=$dialog.Controls[0].Controls | Where-Object Text -EQ '添加线路'
+                        $item.PerformClick()
+                        $dialog.Refresh()
+                        $body=$dialog.Controls[1]
+                        $guideCheck.Ok=$item.Selected -and $body.Controls.Count -eq 10 -and
+                            (($body.Controls[0].ForeColor.GetBrightness() -gt $body.BackColor.GetBrightness()) -eq ($j -eq 2))
+                        $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
+                        try {
+                            $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
+                            $shot.Save((Join-Path $destination "guide-$theme.png"),[Drawing.Imaging.ImageFormat]::Png)
+                        } finally {$shot.Dispose()}
+                    } finally {$dialog.DialogResult='Cancel'}
+                })
+                $timer.Start()
+                try {$type.GetMethod('ShowTeamGuide',$flags).Invoke($form,@())} finally {$timer.Dispose()}
+                if (!$guideCheck.Ok) {throw "Guide theme or selection $theme"}
+            }
+        }
+        Write-Output 'PASS team guide appearance matrix'
     }
 } finally {
     if($form){$form.Dispose()}

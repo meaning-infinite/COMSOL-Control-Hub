@@ -236,7 +236,9 @@ namespace ComsolCli {
             void InitBoard(){
                 InitTeamEditors();
                 InitTeamHistory();
-                teamPane.Controls.AddRange(new Control[]{connectNode,updateNodes,workerHelp});
+                teamPane.Controls.AddRange(new Control[]{connectNode,updateNodes,workerHelp,teamGuide});
+                teamGuide.Click+=delegate{ShowTeamGuide();};
+                teamHints.SetToolTip(teamGuide,"校园网接入、校外组网与自动选路");
                 connectNode.Click+=delegate{TeamAction(connectNode.Text);};
                 updateNodes.Click+=delegate{TeamAction("更新全部");};
                 teamHints.SetToolTip(connectNode,"为新计算端生成一次性邀请");
@@ -292,7 +294,7 @@ namespace ComsolCli {
                 }
                 if(overview){
                     int height=Math.Max(U(233),Math.Min(U(325),h-U(304)));
-                    if(showHistory)height=historyExpanded?U(82):Math.Max(U(224),Math.Min(U(294),h-U(405)));
+                    if(showHistory)height=historyExpanded?U(82):Math.Max(U(224),Math.Min(U(294),h-U(423)));
                     top=U(99);
                     activity.SetBounds(0,top,w,height);
                     top+=height+U(10);
@@ -417,9 +419,9 @@ namespace ComsolCli {
                 teamProgressPage=progress;
                 var devices=ui.teamData.Rows("Devices").ToArray();
                 string title=blank?"团队模式":progress?"作业进度":v.Text("Name");
-                string role=center?"管理中控":controller?"控制端":local?"计算端":"";
+                string role=(local?"本机":"远端")+" · "+(center?"管理中控":controller?"成员控制端":"计算端");
                 var oldTitle=teamHeading.Text;
-                teamHeading.Text=title+(blank?"":center||controller?"    /    "+role:"    /    "+v.Text("Host"));
+                teamHeading.Text=blank?title:role+"    /    "+title+(!center&&!controller?" · "+v.Text("Host"):"");
                 string built=tab+"|"+progress+"|"+ui.activeId+"|"+admin+"|"+center+"|"+controller+"|"+online+"|"+v.Text("Migration")+"|"+scale+"|"+v.Text("Managed")+"|"+v.Text("ServiceReady")+"|"+v.Text("CanBind");
                 string navigation=progress?"全部 我的 上一页 下一页 恢复隐藏":blank?"":String.Join(" ",
                     new[]{OverviewTab,MembersTab,AccessTab,ResourcesTab,ScheduleTab}.Where(i=>i==OverviewTab||!controller&&(i==ScheduleTab?!center:admin)).Select(i=>teamTabs[i]));

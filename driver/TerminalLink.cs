@@ -64,7 +64,7 @@ namespace ComsolCli {
         readonly System.Diagnostics.Stopwatch latencyWindow=new System.Diagnostics.Stopwatch();
         readonly List<double> latencySamples=new List<double>();
         void LogLink(string name,string outcome,Exception error,params object[] fields){
-            SoftwareLog.Network(name,connectionId,personal,reverse!=null,outcome,error,fields);
+            SoftwareLog.Network(name,connectionId,personal,reverse!=null&&(viaOverlay||name=="link.retry"||name=="link.start"),outcome,error,fields);
         }
         void LogLatency(){
             if(latencySamples.Count==0)return;
@@ -147,15 +147,26 @@ namespace ComsolCli {
                 return false;
             }
         }
+        static string AdapterKind(NetworkInterface card){
+            string hint=card.Name+" "+card.Description;
+            return hint.IndexOf("Tailscale",StringComparison.OrdinalIgnoreCase)>=0?"Tailscale 组网":
+                hint.IndexOf("FeiLian",StringComparison.OrdinalIgnoreCase)>=0||hint.Contains("飞连")?"飞连 VPN":
+                hint.IndexOf("Virtual",StringComparison.OrdinalIgnoreCase)>=0||hint.IndexOf("Hyper-V",StringComparison.OrdinalIgnoreCase)>=0||
+                hint.IndexOf("Wintun",StringComparison.OrdinalIgnoreCase)>=0||hint.Contains("虚拟")?"虚拟网卡":
+                card.NetworkInterfaceType==NetworkInterfaceType.Wireless80211?"无线 Wi-Fi":
+                card.NetworkInterfaceType==NetworkInterfaceType.Tunnel||card.NetworkInterfaceType==NetworkInterfaceType.Ppp?"隧道 / VPN":
+                card.NetworkInterfaceType==NetworkInterfaceType.Ethernet?"以太网":"网络适配器";
+        }
+        static string AdapterLabel(NetworkInterface card,IPAddress address){
+            string name=Clean(card.Name).Trim(),kind=AdapterKind(card);
+            if(name.Length>20)name=name.Substring(0,19)+"…";
+            return kind+(name==""||kind.IndexOf(name,StringComparison.OrdinalIgnoreCase)>=0?"":" · "+name)+"    "+address;
+        }
         void Interfaces() {
             addresses.Clear();
             var names=new List<string>();
-            foreach(var card in NetworkInterface.GetAllNetworkInterfaces()) {
-                if(card.OperationalStatus!=OperationalStatus.Up||card.NetworkInterfaceType==NetworkInterfaceType.Loopback)continue;
-                foreach(var a in card.GetIPProperties().UnicastAddresses) {
-                    if(!ValidAddress(a.Address)||addresses.Contains(a.Address))continue;
-                    addresses.Add(a.Address);names.Add(a.Address+"   "+Clean(card.Name));
-                }
+            foreach(var card in TeamAdapters()){
+                addresses.Add(IPAddress.Parse(card.Address));names.Add(card.Label);
             }
             if(names.Count==0)throw new IOException();
             Display("address","本机作为控制端 · 选择接收连接的网卡",paired?"选择新地址，保留原配对。":"只监听选中的地址，邀请有效期 3 分钟。",names.ToArray());
@@ -234,13 +245,13 @@ namespace ComsolCli {
                         if(paired){
                             ReplaceAddress(ip);
                             CopySetting(ip.ToString(),"已复制。请在计算端按 F4 粘贴控制端新地址。");
-                            UseRoute(null,"",null);return;
+                            UseRoute(reverse,networkId,sourceAddress);return;
                         }
                         personal=true;
                         Display("busy","正在生成邀请","正在准备配对。","取消");
                         Start(delegate{Host(ip);});return;
                     }
-                    if(stage=="newAddress"&&index==1){UseRoute(null,"",null);return;}
+                    if(stage=="newAddress"&&index==1){UseRoute(reverse,networkId,sourceAddress);return;}
                     if((stage=="invite"||stage=="newAddress")&&index==0){
                         var data=new DataObject();
                         data.SetText(invitation,TextDataFormat.UnicodeText);

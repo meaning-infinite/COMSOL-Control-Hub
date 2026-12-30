@@ -23,7 +23,7 @@ namespace ComsolCli {
                 }
                 Thread.Sleep(50);
             }
-            throw new Exception("Timeout: "+mode+" / "+link.stage);
+            throw new Exception("Timeout: "+mode+" / "+link.stage+" / "+link.note+" / "+link.Role);
         }
         static void Approve(TerminalLink link,string path){
             lock(link.gate){link.destination=path;link.answer="yes";Monitor.PulseAll(link.gate);}
@@ -227,7 +227,11 @@ namespace ComsolCli {
                 w[2].Navigate(w[2].revision,0,1);
                 if(w[2].Allows(4,false)||!w[0].Allows(4,false))throw new Exception("wrong per-pair grant");
                 foreach(int i in new[]{0,2}){
-                    lock(w[i].gate)w[i].SelectReceiver(IPAddress.Loopback);
+                    // Keep the campus listener alive on .1 but make its saved address unreachable.
+                    lock(w[i].gate){
+                        w[i].ReplaceAddress(IPAddress.Parse("127.0.0.2"));
+                        w[i].SelectReceiver(IPAddress.Loopback);
+                    }
                     w[i]=Reopen(w[i]);
                 }
                 foreach(int i in new[]{0,2}){
@@ -244,6 +248,7 @@ namespace ComsolCli {
                 if(w[0].reverse.Equals(w[2].reverse)||w[1].reverse!=null)throw new Exception("route collision");
                 for(int i=0;i<3;i++){
                     Wait(c[i],"ready");Wait(w[i],"ready");
+                    if(w[i].viaOverlay!=(i!=1)||c[i].viaOverlay!=(i!=1))throw new Exception("campus fallback per pair");
                     w[i].Publish("worker-"+i);
                 }
                 for(int i=0;i<3;i++)CheckFrame(c[i],"worker-"+i);
@@ -344,6 +349,13 @@ namespace ComsolCli {
                     RestartOne(ref c[i],w[i]);
                     CheckFrame(c[i],"restarted-"+i);
                 }
+                // Restart just the worker while changing campus availability.
+                w[0].ReplaceAddress(IPAddress.Loopback);
+                RestartOne(ref w[0],c[0]);
+                if(c[0].viaOverlay||w[0].viaOverlay)throw new Exception("return to campus on reconnect");
+                w[0].ReplaceAddress(IPAddress.Parse("127.0.0.2"));
+                RestartOne(ref w[0],c[0]);
+                if(!c[0].viaOverlay||!w[0].viaOverlay||!w[1].Online)throw new Exception("fallback on reconnect");
                 Console.WriteLine("PASS direct and reverse restart of either endpoint");
                 Console.WriteLine("PASS 2 controllers x 2 workers, 3 simultaneous TLS links, direct and reverse routes, same-name downloads, permission isolation, reconnect and forget");
             }catch{
@@ -512,6 +524,7 @@ namespace ComsolCli {
                 a.Navigate(a.revision,a.routeActions.IndexOf("vpn"),0);
                 Wait(a,"ready");Wait(b,"ready");
                 if(!a.RouteStatus().Contains(ep.ToString())||a.networkId!=""||a.sourceAddress!=null||!ep.Equals(a.reverse))throw new Exception("paste must use OS routing");
+                if(a.viaOverlay||b.viaOverlay||!a.RouteStatus().Contains("自动 · 校园直连"))throw new Exception("campus must win while both routes work");
                 if(!a.HasAgent||b.HasAgent||!b.Allows(2,true))throw new Exception("policy restore");
                 a.Navigate(a.revision,3,0);
                 if(a.stage!="routes"||a.Stopped||!a.Online)throw new Exception("opening routes disconnected");
@@ -540,9 +553,16 @@ namespace ComsolCli {
                 if(!a.Finish().Accepted)throw new Exception("accepted agent");
                 a.Choose(a.revision,4);Wait(a,"saved");Wait(b,"saved");
                 a.thread.Join(3000);b.thread.Join(3000);
+                b.ReplaceAddress(IPAddress.Parse("127.0.0.2"));
                 b.ConnectSaved();Wait(b,"vpnListen");a.ConnectSaved();
                 Wait(a,"ready");Wait(b,"ready");Thread.Sleep(950);
-                if(!a.Online||!b.Online||a.leaving)throw new Exception("reconnect after manual disconnect");
+                if(!a.Online||!b.Online||a.leaving||!a.viaOverlay||!b.viaOverlay)throw new Exception("overlay fallback after manual disconnect");
+                a.Choose(a.revision,4);Wait(a,"saved");Wait(b,"saved");
+                a.thread.Join(3000);b.thread.Join(3000);
+                b.ReplaceAddress(IPAddress.Loopback);
+                a.ConnectSaved();b.ConnectSaved();Wait(a,"ready");Wait(b,"ready");
+                if(a.viaOverlay||b.viaOverlay||!ep.Equals(a.reverse)||!ep.Equals(b.reverse))throw new Exception("campus recovery lost overlay");
+                Console.WriteLine("PASS campus priority, overlay fallback, campus recovery without losing saved endpoints");
                 a.Choose(a.revision,4);Wait(a,"saved");Wait(b,"saved");
                 a.thread.Join(3000);b.thread.Join(3000);
                 b.Navigate(b.revision,0,4);a.Navigate(a.revision,0,4);

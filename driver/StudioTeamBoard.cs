@@ -11,7 +11,7 @@ namespace ComsolCli {
         sealed partial class Window {
             // Keep the navigation and commands alive across telemetry refreshes.
             sealed class TeamButton : Button {
-                public bool Selected,Tab;
+                public bool Selected,Tab,GuideItem;
                 public string Symbol;
                 public TeamButton(){
                     DoubleBuffered=true;ResizeRedraw=true;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;
@@ -24,7 +24,7 @@ namespace ComsolCli {
                     var g=e.Graphics;
                     bool danger=Text=="取消作业"||Text=="删除原件"||Text=="解散团队"||Text=="解除绑定";
                     var ink=!Enabled?Slate:danger?Danger:Selected||hot?Ocean:Navy;
-                    bool primary=Selected&&!Tab&&Symbol=="\uE710";
+                    bool primary=Selected&&!Tab&&!GuideItem&&Symbol=="\uE710";
                     g.Clear(Parent.BackColor);
                     if(primary||hot||Selected){
                         DrawSurface(g,primary?(hot?AccentHover:Ocean):Ice,1,1,Width-2,Height-2,6,Color.Empty);
@@ -260,7 +260,10 @@ namespace ComsolCli {
             }
             void ExpandHistory(bool expand){
                 historyExpanded=expand;
-                if(!expand)historyFind.Clear();
+                if(!expand){
+                    historyFind.Clear();
+                    if(historyGrid.Rows.Count>0)historyGrid.FirstDisplayedScrollingRowIndex=0;
+                }
                 FilterHistory();LayoutTeam();
                 if(expand)historyFind.Focus();else historyToggle.Focus();
             }
@@ -276,10 +279,12 @@ namespace ComsolCli {
                 historyFind.Visible=historyExpanded;
                 historyFind.SetBounds(width-U(348),y+U(3),U(230),line);
                 historyGrid.Columns[0].Width=U(168);
+                historyGrid.DefaultCellStyle.Font=metaFont;
                 historyGrid.RowTemplate.Height=line;
                 int space=height-y-line-U(6);
                 int rows=historyExpanded?Math.Max(3,historyGrid.Rows.Count):Math.Max(1,Math.Min(3,historyGrid.Rows.Count));
-                historyGrid.SetBounds(0,y+line+U(3),width,Math.Max(line,Math.Min(space,rows*line+1)));
+                int visible=Math.Max(1,Math.Min(rows,(space-1)/line));
+                historyGrid.SetBounds(0,y+line+U(3),width,visible*line+1);
             }
             void BindTeamHistory(Map view){
                 object raw;
@@ -302,7 +307,8 @@ namespace ComsolCli {
                     row.Cells[1].ToolTipText=line;
                 }
                 while(historyGrid.Rows.Count>count)historyGrid.Rows.RemoveAt(historyGrid.Rows.Count-1);
-                historyGrid.Describe(query==""?"暂无操作记录":"未找到匹配记录",
+                if(count>0)historyGrid.Describe("","","");
+                else historyGrid.Describe(query==""?"暂无操作记录":"未找到匹配记录",
                     query==""?"成员、设备和配置变更会显示在这里。":"按 Esc 清除搜索。","\uE81C");
                 historyTitle.Text=historyExpanded?"操作记录    "+count+" / "+source.Length:"操作记录";
                 historyToggle.Enabled=source.Length>0||historyExpanded;
