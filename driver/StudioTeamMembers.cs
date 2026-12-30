@@ -55,7 +55,7 @@ namespace ComsolCli {
             // the grid's display coordinates, never a second form under the table.
             readonly TeamCanvas teamEditor=new TeamCanvas{BackColor=Ice,Visible=false};
             readonly TextBox editName=new TextBox{BorderStyle=BorderStyle.None,BackColor=Snow,ForeColor=Navy};
-            readonly ComboBox editChoice=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat};
+            readonly ComboBox editChoice=new StudioChoice{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat};
             readonly TeamToggle editEnabled=new TeamToggle{AccessibleName="账号状态",BackColor=Ice};
             readonly TeamButton addPerson=new TeamButton{Text="新增成员",Symbol="\uE710",Selected=true},
                 editReset=new TeamButton{Symbol="\uE711",AccessibleName="取消编辑"},

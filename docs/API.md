@@ -1,6 +1,6 @@
 # COMSOL Hub · 命令行与 API
 
-> 最后更新 2026-12-30 · 对应 v5.4.1 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
+> 最后更新 2026-12-30 · 对应 v5.5.0 · COMSOL 侧 API 见 [COMSOL-API.md](COMSOL-API.md)
 > 接口与内部约定的参考手册，随版本持续更新。使用说明见 [README.md](../README.md)，配方写法见 [recipes/README.md](../recipes/README.md)。
 
 ## 1. 分层与调用链
@@ -15,7 +15,7 @@ run.bat  →  cli.ps1  →  job.properties  →  ExportDriver.java  →  handler
 |---|---|---|---|
 | 入口 | `ComsolHub.exe`、`run.bat`、`driver/Launch.bat` | 设置 UTF-8，启动 `cli.ps1`，更新后重启界面 | 不启动计算 |
 | 设备与工作区 | `driver/DeviceHub.ps1`、`driver/Workspace.ps1`、`driver/AgentControl.ps1` | 按设备标识分发操作、刷新工作区、核对授权 | 显示名不参与寻址，网络线程不直接调度作业 |
-| 同屏终端 | `driver/ConsoleUi.cs`、`driver/TerminalWindow.cs`、`driver/TerminalTheme.cs`、`driver/ConsoleUi.ps1`、`driver/TerminalState.ps1`、`driver/TerminalUpdates.ps1` | 处理按键、滚动、CPU 采样与队列快照 | 不直接运行模型 |
+| 同屏终端 | `driver/ConsoleUi.cs`、`driver/TerminalWindow.cs`、`driver/StudioAppearance.cs`、`driver/TerminalTheme.cs`、`driver/ConsoleUi.ps1`、`driver/TerminalState.ps1`、`driver/TerminalUpdates.ps1` | 处理按键、滚动、CPU 采样与队列快照 | 不直接运行模型 |
 | 作业准备 | `driver/Submission.ps1` | 共用模型、配方、输出名和选组校验 | 不写队列 |
 | 模型归档 | `driver/ModelArchive.ps1` | 核对源文件和占用情况，归档或恢复模型 | 不改模型内容和解文件 |
 | 编排 | `cli.ps1` | 选模型/配方、写作业文件、调度队列、画界面、核对进程身份 | 不碰模型内容 |
@@ -136,6 +136,8 @@ SSH、内嵌终端、`-Console`、`-WinWidth`、`-WinDebug` 或 `COMSOL_EXPORT_N
 **目录配置**　切到本机后按 `Ctrl+,` 打开「工作目录」。根目录默认为工具的上级目录。更改根目录会重填 `models`、`output`、`recipes` 三项，允许分别指定互不重叠的绝对路径。内置配方继续加载，用户同名配方优先。保存时创建缺失目录，下次启动生效，已有文件和已入队作业保持原状。配置位于 `%LOCALAPPDATA%\comsol-export\state\config.psd1`，字段为 `WorkRoot`、`Models`、`Output`、`Recipes`。命令行 `-Models` 优先。
 
 **桌面实现**　`TerminalWindow.cs` 管理原生窗口生命周期与页面切换，`TerminalTheme.cs` 提供通用控件，`StudioHosts.cs` 绘制设备列表和负载，`DesktopActions.cs` 处理键盘与设备操作。工作区、进度与归档、设置、传输分别由 `StudioHome.cs`、`StudioJobs.cs`、`StudioSettings.cs`、`StudioTransfer.cs` 绑定共享状态。桌面不生成终端帧。
+
+**桌面外观**　`StudioAppearance.cs` 仅由桌面运行时加载。设置 → 常规 → 外观与语言可分别切换 Fluent、E-Ink、Linear 和跟随系统、浅色、深色。首次启动默认 Fluent 并跟随 Windows 应用颜色，无法读取系统偏好时使用浅色。两行偏好保存在 `%LOCALAPPDATA%\comsol-export\state\appearance.txt`，第一行为风格名称，第二行为 `system`、`light` 或 `dark`。未知值回退到对应默认项。切换时原位重绘，不重建会话，不向计算端同步。系统对话框由 Windows 绘制。
 
 同屏终端先显示列表，提交导出时再核对 Java、驱动和插件。仅求解无需配方和导出驱动。`-Diag` 用于导出诊断，`-Mode watch` 与 `-KillJob` 直接读取队列。经典菜单继续使用原来的选择和确认步骤。
 
@@ -718,6 +720,7 @@ v5.1.0 通过团队快照的 `TeamJoin=1` 和 `RootSelected` 判断是否可以�
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v5.5.0 | 2026-12-30 | 桌面「设置 → 常规」新增界面风格与颜色模式。Fluent、E-Ink、Linear 均支持浅色、深色和跟随系统，保留当前页面和选择。 |
 | v5.4.1 | 2026-12-30 | 计算端接入、提交和调度不再依赖 AppLocker、AppIDSvc 或旧版样本。新版 Hub 继续按注册目录和计算账户统一调度。团队调度器使用独立运行锁。 |
 | v5.4.0 | 2026-12-30 | 文件传输支持多选文件和文件夹，复制到另一台在线计算端。控制端分块转发，保留源文件，同名自动编号。团队成员可浏览本人作业并复制到自己的传输目录。 |
 | v5.3.5 | 2026-12-30 | 修复计算端仅因 AppIDSvc 已停止而无法接入的问题。校验通过后自动按需启动，新装调度服务依赖 AppIDSvc。退出码 32 分别提示管理组件、服务状态和脚本规则。 |

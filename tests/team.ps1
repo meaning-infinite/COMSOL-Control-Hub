@@ -3,7 +3,9 @@ param([string]$Gallery,[int]$Dpi=96)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 $ScriptDir=$repo
-$script:CliVersion='v5.4.1'
+$cli=[IO.File]::ReadAllText((Join-Path $repo 'cli.ps1'))
+if ($cli -notmatch "\`$script:CliVersion = '(v[^']+)'") {throw 'Missing CLI version'}
+$script:CliVersion=$Matches[1]
 $Root=Join-Path ([IO.Path]::GetTempPath()) ('TEMP_hub_team_'+[guid]::NewGuid().ToString('N'))
 $StateDir=Join-Path $Root 'state'
 $QueueFile=Join-Path $StateDir 'queue.json'
@@ -342,7 +344,7 @@ try {
     Assert-Team (!$restricted.Activity.Count -and $null -eq $restricted.Today) 'optional activity privacy'
     if ($Gallery) {
         [void][IO.Directory]::CreateDirectory($Gallery)
-        $ui=[ComsolCli.Terminal]::new('v5.4.1',[ComsolCli.CpuGroups]::Topology())
+        $ui=[ComsolCli.Terminal]::new($script:CliVersion,[ComsolCli.CpuGroups]::Topology())
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.LoadIcon((Join-Path $repo 'assets/hub.ico'))
         $ui.SetDevices(@([ComsolCli.DeviceInfo]@{Id='local';Name='服务器 A';Online=$true}))
@@ -351,7 +353,7 @@ try {
             $days=@(foreach ($d in 0..6) {
                 @{Day=[datetime]::Today.AddDays($d-6).ToString('yyyy-MM-dd');Done=@(7,12,5,8,14,10,9)[$d]+$i;Failed=@(1,0,1,0,2,0,1)[$d]}
             })
-            @{Id="target$i";Version="v5.4.1";Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
+            @{Id="target$i";Version=$script:CliVersion;Solvers='6.2 · 6.4';Name=('计算服务器 '+[char](64+$i));Online=($i -lt 3);Running=4-$i;Pending=2*$i;Today=$days[6].Done;Activity=$days;Groups=@(@{Slots=4;Busy=4-$i})}
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})

@@ -87,6 +87,7 @@ namespace ComsolCli {
                 Controls.AddRange(new Control[]{impactLabel,desc,description,submit,files,drop,attach,remove,copyFiles,copyText,launch,hint});
                 files.SelectedIndexChanged+=delegate {remove.Enabled=files.SelectedIndex>=0;};
                 description.TextChanged+=delegate {CheckInput();};
+                Appearance.Attach(this);
                 Arrange();
             }
             protected override bool ProcessCmdKey(ref Message msg,Keys keyData) {
@@ -102,8 +103,8 @@ namespace ComsolCli {
                 submit.BackColor=submit.Enabled?Ocean:Ice;
             }
             static void Mark(Button b,bool selected) {
-                b.BackColor=selected?Ocean:Snow; b.ForeColor=selected?Snow:Navy;
-                b.FlatAppearance.MouseOverBackColor=selected?Ocean:Ice;
+                b.BackColor=selected?Ocean:Snow; b.ForeColor=selected?OnAccent:Navy;
+                b.FlatAppearance.MouseOverBackColor=selected?AccentHover:Ice;
                 b.FlatAppearance.BorderColor=selected?Ocean:Stroke;
             }
             void Arrange() {

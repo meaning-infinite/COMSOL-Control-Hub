@@ -2,7 +2,6 @@ namespace ComsolCli {
     using System;
     using System.Drawing;
     using System.Windows.Forms;
-    using System.Windows.Forms.VisualStyles;
 
     public sealed partial class Terminal {
         // Win32 owner-drawn ListBox erases its client area before WM_DRAWITEM. Use one
@@ -19,7 +18,7 @@ namespace ComsolCli {
             int First {get{return scroll.Value/ItemHeight;}}
             int End {get{return Math.Min(stamps.Length,(scroll.Value+Height+ItemHeight-1)/ItemHeight);}}
             public JobViewport() {
-                BackColor=Color.White;
+                BackColor=Snow;
                 DoubleBuffered=ResizeRedraw=true;
                 motion=new WheelMotion(this,delegate(int dy){return WheelMotion.Shift(scroll,dy);});
                 scroll.Scroll+=delegate { motion.Stop(); };
@@ -71,14 +70,11 @@ namespace ComsolCli {
         internal sealed class JobsPage : UserControl {
             readonly Terminal ui;
             readonly Action refresh;
-            readonly Color blue = Color.FromArgb(24,86,158), muted = Color.FromArgb(85,105,130),
-                green = Color.FromArgb(12,127,98), red = Color.FromArgb(177,48,48);
             readonly Label summary = new Label(), empty = new Label();
             readonly TextBox detail = new TextBox();
             readonly JobViewport list = new JobViewport();
             readonly StudioPanel metrics=new StudioPanel {BackColor=Paper};
             readonly string[] captions={"运行中","排队","已完成","失败","已终止","累计提交"};
-            readonly Color[] accents={Ocean,Color.FromArgb(147,90,0),Jade,Color.Firebrick,Slate,Navy};
             int[] values=new int[6];
             Font number,emphasis;
             readonly Button history, all, reload, restore, archive, kill, undo, dismiss, download, open;
@@ -96,12 +92,12 @@ namespace ComsolCli {
                 this.refresh = refresh;
                 DoubleBuffered=true;
                 metrics.Paint+=PaintMetrics;
-                BackColor = Color.White;
-                ForeColor = Color.FromArgb(30,51,76);
+                BackColor = Snow;
+                ForeColor = Navy;
                 summary.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
                 summary.AutoEllipsis = true;
                 empty.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
-                detail.ForeColor = empty.ForeColor = muted;
+                detail.ForeColor = empty.ForeColor = Slate;
                 detail.ReadOnly = detail.Multiline = true;
                 detail.ScrollBars = ScrollBars.Vertical;
                 detail.BackColor = BackColor;
@@ -114,7 +110,7 @@ namespace ComsolCli {
                 restore = Command("恢复到工作区",ConsoleKey.Enter,true);
                 archive = Command("归档源模型",ConsoleKey.R,true);
                 kill = Command("终止作业",ConsoleKey.K,false);
-                kill.ForeColor = red;
+                kill.ForeColor = Danger;
                 undo = Command("撤销移除",ConsoleKey.U,false);
                 dismiss = Command("移除",ConsoleKey.Delete,false);
                 download = Command("下载结果",ConsoleKey.D,true);
@@ -135,11 +131,12 @@ namespace ComsolCli {
             }
             void PaintMetrics(object sender,PaintEventArgs e) {
                 if(number==null) return;
+                Color[] accents={Ocean,Warning,Jade,Danger,Slate,Navy};
                 int cell=metrics.Width/6;
                 for(int i=0;i<6;i++) {
                     int x=i*cell,w=cell-6,h=metrics.Height;
-                    e.Graphics.FillRectangle(Brushes.White,x,0,w,h);
-                    using(var brush=new SolidBrush(accents[i])) e.Graphics.FillRectangle(brush,x,0,w,3);
+                    DrawSurface(e.Graphics,Snow,x,0,w,h,9,Stroke);
+                    using(var brush=new SolidBrush(accents[i])) e.Graphics.FillRectangle(brush,x+1,h/4,3,h/2);
                     WriteLine(e.Graphics,captions[i],emphasis??Font,Navy,new Rectangle(x+14,6,w-20,h*4/10));
                     WriteLine(e.Graphics,values[i]<0?"—":values[i].ToString(),number,accents[i],
                         new Rectangle(x+14,h*4/10,w-20,h*6/10));
@@ -148,8 +145,9 @@ namespace ComsolCli {
 
             Button Command(string caption, ConsoleKey key, bool primary) {
                 var b = new SoftButton { Text = caption, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
-                    ForeColor = primary ? Color.White : blue, BackColor = primary ? blue : Color.FromArgb(235,243,253) };
+                    ForeColor = primary ? OnAccent : Navy, BackColor = primary ? Ocean : MutedFill };
                 b.FlatAppearance.BorderSize = 0;
+                b.FlatAppearance.MouseOverBackColor=primary?AccentHover:Ice;
                 b.Click += delegate {
                     lock (ui.sync) {
                         if (CurrentView()) ui.Key(key,'\0',false,false);
@@ -304,44 +302,47 @@ namespace ComsolCli {
                 if (e.Index < 0 || device == null) return;
                 Rectangle r = e.Bounds;
                 bool focus = e.Index == selected;
-                using (var fill = new SolidBrush(focus ? Color.FromArgb(235,244,255) : Color.White))
+                using (var fill = new SolidBrush(focus ? Ice : Snow))
                     e.Graphics.FillRectangle(fill,r);
-                if (focus) using (var brush = new SolidBrush(blue)) e.Graphics.FillRectangle(brush,r.X,r.Y,3,r.Height);
-                e.Graphics.DrawLine(Pens.AliceBlue,r.Left,r.Bottom - 1,r.Right,r.Bottom - 1);
+                if (focus) using (var brush = new SolidBrush(Ocean)) e.Graphics.FillRectangle(brush,r.X,r.Y,3,r.Height);
+                using(var divider=new Pen(Stroke))e.Graphics.DrawLine(divider,r.Left,r.Bottom - 1,r.Right,r.Bottom - 1);
                 if (files != null) {
                     if (e.Index >= files.Items.Length) return;
-                    CheckBoxRenderer.DrawCheckBox(e.Graphics,new Point(14,r.Y + (r.Height - 13) / 2),
-                        files.Marked(e.Index) ? CheckBoxState.CheckedNormal : CheckBoxState.UncheckedNormal);
+                    bool marked=files.Marked(e.Index);
+                    int side=Math.Min(22,Math.Max(14,Font.Height*3/4)),x=14,top=r.Y+(r.Height-side)/2;
+                    DrawSurface(e.Graphics,marked?Ocean:Snow,x,top,side,side,3,marked?Ocean:Slate);
+                    if(marked)using(var pen=new Pen(OnAccent,Math.Max(2,side/8)))
+                        e.Graphics.DrawLines(pen,new[]{new Point(x+side/5,top+side/2),new Point(x+side*2/5,top+side*7/10),new Point(x+side*4/5,top+side/4)});
                     Write(e,files.Items[e.Index],42,0,r.Width - 52,r.Height,ForeColor);
                     return;
                 }
                 if (e.Index >= jobs.Length) return;
                 var j = jobs[e.Index];
-                Color accent = j.Status == "failed" ? red : j.Status == "done" ? green : j.Status == "running" ? blue : muted;
+                Color accent = j.Status == "failed" ? Danger : j.Status == "done" ? Jade : j.Status == "running" ? Ocean : j.Status == "pending" ? Warning : Slate;
                 int header = past ? r.Height : Font.Height + 12;
                 int tag = Font.Height * 5;
                 string tail = past ? j.When + "   " + Duration(j.Elapsed) : cpu[e.Index];
                 int width = Math.Min(r.Width / 3,TextRenderer.MeasureText(tail,Font).Width + 12);
                 Write(e,j.Stage,14,0,tag,header,accent);
                 WriteLine(e.Graphics,j.Name,emphasis??Font,Navy,new Rectangle(16+tag,r.Y,r.Width-width-tag-24,header));
-                Write(e,tail,r.Width - width,0,width - 6,header,muted);
+                Write(e,tail,r.Width - width,0,width - 6,header,Slate);
                 if (past) return;
                 if (j.Status != "running") {
                     Write(e,j.When + "    " + (j.Elapsed >= 0 ? Duration(j.Elapsed) + "    " : "") + j.Detail,
-                        14,header,r.Width - 24,Font.Height + 6,muted);
+                        14,header,r.Width - 24,Font.Height + 6,Slate);
                     return;
                 }
                 int bar = Math.Max(24,r.Width / 3);
                 int y = r.Top + header + Font.Height / 2;
-                using (var track = new SolidBrush(Color.FromArgb(210,224,240)))
+                using (var track = new SolidBrush(Stroke))
                     e.Graphics.FillRectangle(track,16,y,bar,6);
-                using (var paint = new SolidBrush(j.Export ? green : blue))
+                using (var paint = new SolidBrush(j.Export ? Jade : Ocean))
                     e.Graphics.FillRectangle(paint,16,y,bar * Math.Min(100,Math.Max(0,j.Pct)) / 100,6);
                 int valueWidth=Math.Max(60,Font.Height*3);
-                Write(e,j.Pct < 0 ? "—" : j.Pct + "%",bar + 24,header,valueWidth,Font.Height + 6,blue);
+                Write(e,j.Pct < 0 ? "—" : j.Pct + "%",bar + 24,header,valueWidth,Font.Height + 6,Ocean);
                 string clocks = "已用 " + Duration(j.Elapsed) + (j.RoughEta ? "    粗估剩余 " : "    剩余 ") +
                     Duration(j.Eta) + "    " + Due(j.At,j.Eta);
-                Write(e,clocks,bar + 24+valueWidth,header,r.Width - bar - 32-valueWidth,Font.Height + 6,muted);
+                Write(e,clocks,bar + 24+valueWidth,header,r.Width - bar - 32-valueWidth,Font.Height + 6,Slate);
             }
 
             void Write(DrawItemEventArgs e,string value,int x,int y,int width,int height,Color color) {

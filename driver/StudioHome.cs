@@ -80,7 +80,7 @@ namespace ComsolCli
                     if(i>=projects.Count) { values.Add(Math.Max(0,n.Percent)); changed=true; continue; }
                     var old=projects[i];
                     if(old.Id!=n.Id || old.Dir!=n.Dir) { values[i]=Math.Max(0,n.Percent); changed=true; }
-                    if(n.Device!=old.Device || n.Percent!=old.Percent || n.Status!=old.Status || n.Name!=old.Name) changed=true;
+                    if(n.Online!=old.Online || n.Device!=old.Device || n.Percent!=old.Percent || n.Status!=old.Status || n.Name!=old.Name) changed=true;
                 }
                 if(values.Count>next.Count) values.RemoveRange(next.Count,values.Count-next.Count);
                 projects.Clear(); projects.AddRange(next);
@@ -91,7 +91,7 @@ namespace ComsolCli
                 for(int i=first;i<Math.Min(first+visible+1,values.Count);i++) {
                     float delta=Math.Max(0,projects[i].Percent)-values[i];
                     if(delta==0) continue;
-                    values[i]+=Math.Abs(delta)<.3f?delta:delta*.28f;
+                    values[i]+=!Appearance.Motion || Math.Abs(delta)<.3f?delta:delta*Math.Min(1f,42f/Appearance.Transition);
                     changed=true;
                 }
                 if(changed) Invalidate();
@@ -120,7 +120,10 @@ namespace ComsolCli
                     int x=(i-first)*step-pan,w=step-12;
                     Color accent=p.Percent>=0?Ocean:p.Online?Jade:Slate;
                     DrawSurface(e.Graphics,Snow,x,0,w,h,11,hover==i?Ocean:Stroke);
-                    using(var b=new SolidBrush(accent)) e.Graphics.FillEllipse(b,x+pad,h/4-4,8,8);
+                    // A hollow mark keeps offline devices distinct without hue.
+                    if(p.Online) {
+                        using(var b=new SolidBrush(accent))e.Graphics.FillEllipse(b,x+pad,h/4-4,8,8);
+                    } else using(var ring=new Pen(accent,1.5f))e.Graphics.DrawEllipse(ring,x+pad,h/4-4,8,8);
                     WriteLine(e.Graphics,p.Device,Font,Slate,new Rectangle(x+pad+14,1,w-2*pad-98,h/2));
                     WriteLine(e.Graphics,p.Status,Font,accent,new Rectangle(x+w-pad-85,1,85,h/2),true);
                     WriteLine(e.Graphics,p.Name,Font,Navy,new Rectangle(x+pad,h*4/10,w-2*pad-48,h*4/10));
@@ -217,14 +220,14 @@ namespace ComsolCli
                     string name=k==0?"自动":"G"+ids[k-1];
                     string value=loads[k]<0?"—":loads[k]+"%";
                     var line=new Rectangle(x+pad,1,w-2*pad,Height/2-2);
-                    WriteLine(g,name,Font,on?Snow:Navy,line);
-                    WriteLine(g,value,Font,on?Snow:Slate,line,true);
+                    WriteLine(g,name,Font,on?OnAccent:Navy,line);
+                    WriteLine(g,value,Font,on?OnAccent:loads[k]>=90?Warning:Slate,line,true);
                     int y=Height/2-2;
                     int length=w-2*pad,track=Math.Max(3,Font.Height/5);
-                    using(var b=new SolidBrush(on?Color.FromArgb(77,134,191):Stroke)) g.FillRectangle(b,x+pad,y,length,track);
-                    if(loads[k]>0) using(var b=new SolidBrush(loads[k]>=90?Color.Orange:on?Color.Aquamarine:Jade))
+                    using(var b=new SolidBrush(on?Color.FromArgb(72,OnAccent):Stroke)) g.FillRectangle(b,x+pad,y,length,track);
+                    if(loads[k]>0) using(var b=new SolidBrush(on?OnAccent:loads[k]>=90?Warning:Jade))
                         g.FillRectangle(b,x+pad,y,length*loads[k]/100,track);
-                    WriteLine(g,k==0?"整机负载":cores[k-1]+" 逻辑核",Font,on?Snow:Slate,
+                    WriteLine(g,k==0?"整机负载":cores[k-1]+" 逻辑核",Font,on?OnAccent:Slate,
                         new Rectangle(x+pad,y+track,w-2*pad,Height-y-track-1));
                 }
                 g.Restore(state);
@@ -250,7 +253,7 @@ namespace ComsolCli
             }
             ContextMenuStrip SolverMenu(){
                 var target=ui.workspace;
-                var menu=new ContextMenuStrip{Font=bodyFont,BackColor=Snow,ForeColor=Navy,ShowImageMargin=false,ShowCheckMargin=true};
+                var menu=new StudioMenu{Font=bodyFont,BackColor=Snow,ForeColor=Navy,ShowImageMargin=false,ShowCheckMargin=true};
                 string current=ui.TeamMode=="团队自动"?"":ui.teamData.Text("DefaultSolver");
                 foreach(var value in new[]{""}.Concat(SolverOptions())){
                     string release=value;
@@ -275,7 +278,7 @@ namespace ComsolCli
                 string current=ui.TeamMode=="团队自动"?"":ui.teamData.Text("DefaultSolver");
                 solver.Visible=options.Length>0||release!="";
                 solver.Text="COMSOL "+(release!=""?release:options.Contains(current)?current:"默认")+"  ▾";
-                solver.ForeColor=missing?Color.Firebrick:Navy;
+                solver.ForeColor=missing?Danger:Navy;
                 solver.Font=metaFont;
                 string hint=missing?"该版本不可用，请重新选择":release!=""?"作业将使用 COMSOL "+release:"跟随计算端默认版本，点击指定版本";
                 if(teamHints.GetToolTip(solver)!=hint)teamHints.SetToolTip(solver,hint);
@@ -423,10 +426,11 @@ namespace ComsolCli
                 y+=strip.Height+gap;
                 int half=(w-gap)/2,bottom=h-U(82);
                 int right=half+gap,mw=Math.Min(U(104),(w-right-U(161))/3);
-                int longMode=mw+U(16),shortMode=mw-U(8);
+                int space=mw>=U(86)?U(3):0;
+                int longMode=mw+U(16),shortMode=mw-U(8)-space;
                 int start=w-U(69)-3*mw;
                 modes[0].SetBounds(start,y,longMode,line);
-                for(int i=1;i<3;i++) modes[i].SetBounds(start+longMode+shortMode*(i-1),y,shortMode,line);
+                for(int i=1;i<3;i++) modes[i].SetBounds(start+longMode+space+(shortMode+space)*(i-1),y,shortMode,line);
                 archive.SetBounds(half-U(168),y,U(98),line);
                 for(int i=0;i<2;i++) {
                     int x=i==0?0:right, width=i==0?half:w-x;
@@ -461,8 +465,8 @@ namespace ComsolCli
                     if(modes[i].Tag is bool && (bool)modes[i].Tag==current) continue;
                     modes[i].Tag=current;
                     modes[i].BackColor=current?Ocean:Snow;
-                    modes[i].ForeColor=current?Snow:Navy;
-                    modes[i].FlatAppearance.MouseOverBackColor=current?Ocean:Ice;
+                    modes[i].ForeColor=current?OnAccent:Navy;
+                    modes[i].FlatAppearance.MouseOverBackColor=current?AccentHover:Ice;
                     modes[i].FlatAppearance.MouseDownBackColor=current?Ocean:Ice;
                     modes[i].FlatAppearance.BorderColor=current?Ocean:Stroke;
                 }

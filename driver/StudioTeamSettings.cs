@@ -60,9 +60,11 @@ namespace ComsolCli {
                 y+=U(41);
             }
             Form TeamSheet(string caption,int height){
-                return new Form{Text=caption,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
+                var dialog=new Form{Text=caption,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
                     AutoScaleMode=AutoScaleMode.None,BackColor=Snow,Font=bodyFont,MinimizeBox=false,MaximizeBox=false,
                     ShowInTaskbar=false,ClientSize=new Size(U(508),Math.Min(height,Screen.FromControl(this).WorkingArea.Height-U(70)))};
+                Appearance.Attach(dialog);
+                return dialog;
             }
             void ConnectWorker(){
                 if(teamDialog)return;
@@ -99,7 +101,7 @@ namespace ComsolCli {
                             }
                         };
                         var code=line("计算端邀请","");code.MaxLength=256;code.UseSystemPasswordChar=true;
-                        var pair=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,AccessibleName="已有配对"};
+                        var pair=new StudioChoice{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,AccessibleName="已有配对"};
                         pair.Items.Add("使用邀请");foreach(var p in peers)pair.Items.Add(p.Text("Name")+" · "+p.Text("Id").Substring(0,6));
                         pair.SelectedIndex=0;pair.Visible=peers.Length>0;body.Controls.Add(pair);inputs.Add(pair);
                         if(peers.Length>0){
@@ -142,7 +144,7 @@ namespace ComsolCli {
                         Action<string> error=delegate(string text){
                             int split=text.IndexOf((char)30);
                             diagnostic(split<0?"":text.Substring(split+1));
-                            note.ForeColor=Color.Firebrick;note.Text=split<0?text:text.Substring(0,split);teamHints.SetToolTip(note,note.Text);
+                            note.ForeColor=Danger;note.Text=split<0?text:text.Substring(0,split);teamHints.SetToolTip(note,note.Text);
                             if(detail.Visible)body.ScrollControlIntoView(copy);
                         };
                         connect.Click+=delegate{
@@ -212,7 +214,7 @@ namespace ComsolCli {
                             body.Controls.AddRange(new[]{text,note,action});
                             body.Paint+=delegate(object s,PaintEventArgs e){
                                 int scroll=body.AutoScrollPosition.Y;
-                                DrawTeamIcon(e.Graphics,glyph,U(25),U(top+20)+scroll,U(19),action==close?Color.Firebrick:Ocean);
+                                DrawTeamIcon(e.Graphics,glyph,U(25),U(top+20)+scroll,U(19),action==close?Danger:Ocean);
                                 using(var p=new Pen(Stroke))e.Graphics.DrawLine(p,U(24),U(top)+scroll,U(482),U(top)+scroll);
                                 if(action==limit){
                                     if(limit.Checked)DrawSurface(e.Graphics,Paper,U(298),U(top+13)+scroll,U(67),U(35),U(5),Stroke);
@@ -231,7 +233,7 @@ namespace ComsolCli {
                         var save=Tool("保存设置",delegate{
                             if(!limit.Checked)current=0;
                             else if(!Int32.TryParse(hours.Text,out current)||current<1||current>168){
-                                hours.Focus();hours.SelectAll();title.Text="请输入 1–168 小时";title.ForeColor=Color.Firebrick;return;
+                                hours.Focus();hours.SelectAll();title.Text="请输入 1–168 小时";title.ForeColor=Danger;return;
                             }
                             d.DialogResult=DialogResult.OK;
                         },true);
@@ -254,7 +256,7 @@ namespace ComsolCli {
                         var hint=Caption(member?"把邀请私发给本人。在成员电脑点「团队模式 → 加入团队」。":"计算端先选本机工作站 → 团队模式 → 接入管理中控。",Slate);
                         hint.Font=metaFont;hint.SetBounds(U(22),U(53),U(468),U(30));
                         var label=Caption("中控网卡",Navy);label.SetBounds(U(22),U(96),U(115),U(32));
-                        var ips=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=Paper,AccessibleName="中控网卡"};
+                        var ips=new StudioChoice{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=Paper,AccessibleName="中控网卡"};
                         ips.Items.AddRange(TV.Rows("Adapters").Select(a=>a.Text("Address")).ToArray());
                         if(ips.Items.Count>0)ips.SelectedIndex=0;
                         ips.SetBounds(U(142),U(99),U(342),U(32));

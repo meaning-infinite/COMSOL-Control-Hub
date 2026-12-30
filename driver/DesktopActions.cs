@@ -43,7 +43,7 @@ namespace ComsolCli
             int displayedRevision;
             string displayedId;
             readonly StudioPanel pairing=new StudioPanel {Dock=DockStyle.Fill,BackColor=Snow,AutoScroll=true,Visible=false};
-            readonly ComboBox gateway=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="局域网网关"};
+            readonly ComboBox gateway=new StudioChoice {DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="局域网网关"};
             readonly Label pairStatus=Caption("",Ocean);
             readonly Label[] pairLabels={
                 Caption("添加设备",Navy),Caption("0   连接准备",Ocean),
@@ -70,14 +70,6 @@ namespace ComsolCli
                 cancelPair=Tool("返回设备管理",delegate {SendPair("pairCancel");});
                 gateway.FlatStyle=FlatStyle.Flat;
                 gateway.BackColor=Paper;
-                gateway.DrawMode=DrawMode.OwnerDrawFixed;
-                gateway.DrawItem+=delegate(object sender,DrawItemEventArgs e) {
-                    if(e.Index<0 || e.Index>=gateway.Items.Count)return;
-                    bool hot=gateway.DroppedDown && (e.State&DrawItemState.Selected)!=0;
-                    using(var brush=new SolidBrush(hot?Ice:Paper))e.Graphics.FillRectangle(brush,e.Bounds);
-                    var bounds=e.Bounds; bounds.Inflate(-U(9),0);
-                    WriteLine(e.Graphics,gateway.Items[e.Index].ToString(),bodyFont,Navy,bounds);
-                };
                 gateway.SelectedIndexChanged+=delegate {hostPair.Enabled=gateway.SelectedIndex>=0;};
                 pairing.Controls.AddRange(pairLabels);
                 pairing.Controls.AddRange(new Control[]{gateway,hostPair,joinPair,cancelPair,pairStatus});
@@ -205,7 +197,7 @@ namespace ComsolCli
                 trash.Paint+=delegate(object sender,PaintEventArgs e) {
                     var g=e.Graphics; g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                     g.ScaleTransform(scale,scale);
-                    using(var pen=new Pen(Color.FromArgb(188,47,57),1.65f)) {
+                    using(var pen=new Pen(Danger,1.65f)) {
                         g.DrawLines(pen,new[]{new Point(10,12),new Point(11,25),new Point(21,25),new Point(22,12)});
                         g.DrawLine(pen,8,10,24,10);g.DrawLine(pen,13,7,19,7);
                         g.DrawLine(pen,14,14,14,22);g.DrawLine(pen,18,14,18,22);
@@ -287,7 +279,7 @@ namespace ComsolCli
                             action.FlatAppearance.BorderSize=0; action.BackColor=Paper;
                             action.AccessibleName=currentRoute?text:label;
                             action.Enabled=!currentRoute;
-                            action.ForeColor=text.Contains("断开") || text.Contains("移除")?Color.Firebrick:Navy;
+                            action.ForeColor=text.Contains("断开") || text.Contains("移除")?Danger:Navy;
                             action.SetBounds(0,y,w,U(41)); y+=U(44);
                             action.Paint+=delegate(object sender,PaintEventArgs e) {
                                 if(currentRoute) return;
@@ -296,11 +288,11 @@ namespace ComsolCli
                                 }
                                 var g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                                 int x=action.Width-U(55),top=U(10),size=U(20),shift=U(17);
-                                using(var b=new SolidBrush(on?Jade:Color.FromArgb(145,160,179))) {
+                                using(var b=new SolidBrush(on?Jade:Slate)) {
                                     g.FillEllipse(b,x,top,size,size); g.FillEllipse(b,x+shift,top,size,size);
                                     g.FillRectangle(b,x+size/2,top,shift,size);
                                 }
-                                g.FillEllipse(Brushes.White,x+U(3)+(on?shift:0),top+U(3),size-2*U(3),size-2*U(3));
+                                using(var thumb=new SolidBrush(OnAccent))g.FillEllipse(thumb,x+U(3)+(on?shift:0),top+U(3),size-2*U(3),size-2*U(3));
                             };
                             options.Controls.Add(action);
                         }
@@ -382,7 +374,7 @@ namespace ComsolCli
                     addDevice.Enabled=directory.Enabled=!edit;
                     identity.Visible=pencil.Visible=options.Visible=!link && !edit;
                     trash.Visible=!link && !edit && !d.Local && d.Paired;
-                    identity.ForeColor=d.Pending?Color.DarkOrange:d.Online?Jade:Slate;
+                    identity.ForeColor=d.Pending?Warning:d.Online?Jade:Slate;
                     identity.Text="●  "+d.Status+(d.Local?"": "   "+d.Latency);
                     if(!edit && !link && !String.IsNullOrWhiteSpace(d.Detail)) subtitle.Text+="    ·    "+d.Detail;
                     rename.Visible=edit;

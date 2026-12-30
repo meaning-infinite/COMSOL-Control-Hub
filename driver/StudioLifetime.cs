@@ -57,6 +57,7 @@ namespace ComsolCli {
                     dialog.KeyDown+=delegate(object sender,KeyEventArgs e){
                         if(e.KeyCode==Keys.Escape) {e.SuppressKeyPress=true;dialog.DialogResult=DialogResult.Cancel;}
                     };
+                    Appearance.Attach(dialog);
                     var choice=dialog.ShowDialog(this);
                     remember=save.Checked;
                     return choice==DialogResult.Yes?CloseMode.Tray:choice==DialogResult.No?CloseMode.Exit:CloseMode.Ask;
@@ -71,7 +72,7 @@ namespace ComsolCli {
             }
             void HideToTray() {
                 if(tray==null) {
-                    var menu=new ContextMenuStrip();
+                    var menu=new StudioMenu();
                     menu.Items.Add("打开 COMSOL Hub",null,delegate { RestoreWindow(); });
                     menu.Items.Add("退出",null,delegate { RequestExit(); });
                     tray=new NotifyIcon {Text="COMSOL Hub  "+ui.version,Icon=appIcon??SystemIcons.Application,ContextMenuStrip=menu};

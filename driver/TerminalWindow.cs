@@ -45,15 +45,15 @@ namespace ComsolCli
                 if(delta==0) return;
                 // Animate the accent inside the destination without lighting intermediate pages.
                 int travel=Math.Min(Math.Abs(delta),Math.Max(8,U(18)));
-                band=band<0||travel<=1?destination:destination-Math.Sign(delta)*(int)Math.Floor(travel*.66);
+                band=!Appearance.Motion||band<0||travel<=1?destination:destination-Math.Sign(delta)*(int)Math.Floor(travel*.66);
                 foreach(var b in nav)if(b.Top==destination){
                     b.Band=band;
                     b.Invalidate(new Rectangle(12,0,Math.Max(14,b.Height/8+6),b.Height));
                 }
             }
-            readonly StudioPanel rail=new StudioPanel {BackColor=Navy};
+            readonly StudioPanel rail=new StudioPanel {BackColor=RailFill};
             readonly RailButton[] nav=new RailButton[9];
-            readonly Label brand=Caption("COMSOL Hub",Snow);
+            readonly Label brand=Caption("COMSOL Hub",RailText);
             readonly VersionLink version=new VersionLink(),quickUpdate=new VersionLink{Text="更新",AccessibleName="检查并安装 Hub 更新",TabStop=true};
             readonly HostPicker targets=new HostPicker(true);
             sealed class SettingsWindow : Form {
@@ -185,6 +185,9 @@ namespace ComsolCli
                 foreach(var c in new Control[]{home,devicesPage,transfers,jobs,flows,teamPane}) {
                     c.Visible=false; Controls.Add(c);
                 }
+                Appearance.Attach(this);
+                Appearance.Attach(popup);
+                Appearance.Changed+=Restyle;
                 ready=true;
                 WindowState=FormWindowState.Maximized;
                 timer.Tick+=delegate {
@@ -203,6 +206,12 @@ namespace ComsolCli
                 };
                 LayoutStudio();
             }
+            void Restyle(Palette previous) {
+                var map=previous.Replacement(Appearance.Current);
+                Appearance.Update(this,map);
+                Appearance.Update(popup,map);
+                RefreshPage();
+            }
             protected override void OnShown(EventArgs e) {
                 Render(); Refresh(); timer.Start(); Activate(); base.OnShown(e);
             }
@@ -211,6 +220,7 @@ namespace ComsolCli
                 if(ready && WindowState!=FormWindowState.Minimized) LayoutStudio();
             }
             protected override void WndProc(ref Message m) {
+                if(ready && m.Msg==0x001A)Appearance.Refresh();
                 if(ready && m.Msg==0x02E0) {
                     var r=(Rect)Marshal.PtrToStructure(m.LParam,typeof(Rect));
                     ScaleFor((int)(m.WParam.ToInt64()&0xffff));
@@ -387,7 +397,7 @@ namespace ComsolCli
                         accept.Visible=cancel.Visible=confirm;
                         page.Enabled=!confirm && !ui.installing && !ui.restoringDevice;
                         rail.Enabled=!confirm && !ui.renaming && !ui.installing && !ui.restoringDevice;
-                        status.ForeColor=confirm?Color.Firebrick:Slate;
+                        status.ForeColor=confirm?Danger:Slate;
                         string teamResult=index==8 && copiedOffer!=""?ui.OfferResult(copiedOffer):"";
                         status.Text=confirm?ui.prompt.Replace(" Y ","").Replace(" / 其他键取消",""):
                             teamResult!=""&&!ui.busy?teamResult:
@@ -409,6 +419,7 @@ namespace ComsolCli
             }
             protected override void Dispose(bool disposing) {
                 if(disposing) {
+                    Appearance.Changed-=Restyle;
                     ready=false;
                     foreach(var e in engines)e.Command("exit");
                     timer.Dispose(); popup.Dispose(); DisposeTray();

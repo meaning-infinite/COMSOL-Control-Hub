@@ -49,20 +49,30 @@ namespace ComsolCli
                 var body=new Rectangle(0,top,ClientSize.Width,BodyHeight);
                 var save=g.Save();
                 g.IntersectClip(body);
-                g.FillRectangle(Brushes.White,body);
+                using(var fill=new SolidBrush(Snow))g.FillRectangle(fill,body);
                 int y=top-ScrollPosition%ItemHeight;
                 for(int i=first;i<Order.Length&&y<body.Bottom;i++,y+=ItemHeight) {
                     bool selected=Enabled&&Data.Marked(Order[i]);
-                    if(selected||i==hover)
-                        using(var brush=new SolidBrush(selected?Ocean:Ice))g.FillRectangle(brush,0,y,body.Width,ItemHeight);
+                    if(selected || i==hover) {
+                        using(var fill=new SolidBrush(selected?Ice:MutedFill))
+                            g.FillRectangle(fill,0,y,body.Width,ItemHeight);
+                        if(selected)DrawSurface(g,Ocean,0,y+3,Math.Max(3,unit/26),ItemHeight-6,2,Color.Empty);
+                    }
+                    if(Appearance.RuledRows)using(var line=new Pen(Stroke))
+                        g.DrawLine(line,0,y+ItemHeight-1,body.Width,y+ItemHeight-1);
                     int x=-HorizontalScrollingOffset;
                     foreach(DataGridViewColumn c in Columns){
                         var cell=new Rectangle(x+6,y,c.Width-12,ItemHeight);
                         if(cell.Right>0 && cell.Left<body.Right){
                             var value=new DataGridViewCellValueEventArgs(c.Index,i);
                             OnCellValueNeeded(value);
+                            if(c.Index==0) {
+                                int marker=ItemHeight/2;
+                                if(selected)WriteLine(g,"✓",Font,Ocean,new Rectangle(cell.X,cell.Y,marker,cell.Height));
+                                cell.X+=marker; cell.Width-=marker;
+                            }
                             WriteLine(g,(string)value.Value,c.DefaultCellStyle.Font??Font,
-                                selected?Snow:c.Index==0&&Enabled?Navy:Slate,cell,c.Index==2);
+                                selected?(c.Index==0?Ocean:Navy):c.Index==0&&Enabled?Navy:Slate,cell,c.Index==2);
                         }
                         x+=c.Width;
                     }
@@ -266,14 +276,10 @@ namespace ComsolCli
                 else e.Value=((file.Bytes+1023)/1024).ToString("N0")+" KB";
             }
         }
-        static readonly Color Paper=Color.FromArgb(242,245,249), Navy=Color.FromArgb(19,44,72),
-            Ocean=Color.FromArgb(24,86,158), Ice=Color.FromArgb(227,239,253),
-            Slate=Color.FromArgb(78,99,121), Jade=Color.FromArgb(0,119,104),
-            Stroke=Color.FromArgb(211,222,234), Snow=Color.White;
-
         static GraphicsPath RoundPath(int x,int y,int w,int h,int radius) {
             var path=new GraphicsPath();
-            int d=Math.Min(radius*2,Math.Min(w,h));
+            int d=Math.Min(Math.Min(radius,Appearance.Radius)*2,Math.Min(w,h));
+            if(d==0){path.AddRectangle(new Rectangle(x,y,w,h));return path;}
             path.AddArc(x,y,d,d,180,90); path.AddArc(x+w-d,y,d,d,270,90);
             path.AddArc(x+w-d,y+h-d,d,d,0,90); path.AddArc(x,y+h-d,d,d,90,90);
             path.CloseFigure();return path;
@@ -289,6 +295,69 @@ namespace ComsolCli
             }
             g.SmoothingMode=mode;
         }
+        // Leave selection, arrow keys and screen-reader support to the native control.
+        sealed class StudioChoice : ComboBox {
+            public bool ShowPalette;
+            public StudioChoice() {
+                FlatStyle=FlatStyle.Flat;
+                DropDownStyle=ComboBoxStyle.DropDownList;
+                BackColor=MutedFill; ForeColor=Navy;
+                DrawMode=DrawMode.OwnerDrawFixed;
+                ItemHeight=Font.Height+6;
+            }
+            protected override void OnFontChanged(EventArgs e) {
+                base.OnFontChanged(e);
+                ItemHeight=Font.Height+6;
+            }
+            protected override void OnDrawItem(DrawItemEventArgs e) {
+                if(e.Index<0 || e.Index>=Items.Count)return;
+                bool field=(e.State&DrawItemState.ComboBoxEdit)!=0;
+                bool selected=(e.State&DrawItemState.Selected)!=0;
+                var r=e.Bounds;
+                using(var fill=new SolidBrush(field?BackColor:selected?Ice:Snow))e.Graphics.FillRectangle(fill,r);
+                int inset=Math.Max(5,r.Height/3);
+                r.X+=inset; r.Width-=2*inset;
+                if(ShowPalette) {
+                    var preview=Appearance.Preview(e.Index);
+                    int size=Math.Max(8,r.Height/2);
+                    DrawSurface(e.Graphics,preview[Role.Ocean],r.X,r.Y+(r.Height-size)/2,size,size,3,Color.Empty);
+                    r.X+=size+inset; r.Width-=size+inset;
+                }
+                WriteLine(e.Graphics,GetItemText(Items[e.Index]),Font,Enabled?Navy:Slate,r);
+                if((e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
+            }
+            // The native arrow and 3D frame ignore the control's dark palette.
+            // Keep the combo's input and popup, replacing only that chrome.
+            protected override void WndProc(ref Message m) {
+                base.WndProc(ref m);
+                if(!IsHandleCreated || Width<24 || Height<8 || SystemInformation.HighContrast)return;
+                if(m.Msg==0x000F) {
+                    using(var g=CreateGraphics())PaintFrame(g);
+                } else if((m.Msg==0x0317 || m.Msg==0x0318) && m.WParam!=IntPtr.Zero) {
+                    using(var g=Graphics.FromHdc(m.WParam))PaintFrame(g);
+                }
+            }
+            void PaintFrame(Graphics g) {
+                int width=SystemInformation.VerticalScrollBarWidth+4;
+                using(var fill=new SolidBrush(BackColor)) {
+                    g.FillRectangle(fill,Width-width,0,width,Height);
+                    using(var edge=new Pen(fill,3))g.DrawRectangle(edge,1,1,Width-3,Height-3);
+                }
+                using(var border=new Pen(Focused?Ocean:Stroke))g.DrawRectangle(border,0,0,Width-1,Height-1);
+                int x=Width-width/2-2,y=Height/2;
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using(var arrow=new Pen(Navy,1.5f))
+                    g.DrawLines(arrow,new[]{new Point(x-4,y-2),new Point(x,y+2),new Point(x+4,y-2)});
+            }
+            protected override bool ProcessCmdKey(ref Message msg,Keys key) {
+                if(key==Keys.Escape && DroppedDown) {
+                    DroppedDown=false;
+                    return true;
+                }
+                return base.ProcessCmdKey(ref msg,key);
+            }
+        }
+
         sealed class SoftButton : Button {
             public SoftButton() { DoubleBuffered=true; ResizeRedraw=true; UseMnemonic=false; }
             protected override void OnPaint(PaintEventArgs e) {
@@ -298,10 +367,15 @@ namespace ComsolCli
                 using(var shape=RoundPath(0,0,Width-1,Height-1,Math.Min(10,Height/4+1))) {
                     if(Parent!=null && Parent.BackColor.A==255) g.Clear(Parent.BackColor);
                     g.SetClip(shape,CombineMode.Intersect);
-                    base.OnPaint(e);
+                    if(!Enabled && Text.Length>0) {
+                        using(var fill=new SolidBrush(MutedFill))g.FillRectangle(fill,ClientRectangle);
+                        TextRenderer.DrawText(g,Text,Font,ClientRectangle,Slate,TextFormatFlags.HorizontalCenter |
+                            TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
+                            TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+                    } else base.OnPaint(e);
                     g.Restore(state);
                     if(FlatAppearance.BorderSize>0) {
-                        var color=FlatAppearance.BorderColor;
+                        var color=Enabled?FlatAppearance.BorderColor:Stroke;
                         using(var pen=new Pen(color.IsEmpty?Stroke:color)) {
                             g.SmoothingMode=SmoothingMode.AntiAlias;
                             g.DrawPath(pen,shape);
@@ -313,10 +387,10 @@ namespace ComsolCli
 
         static Button Tool(string name,Action action,bool primary=false) {
             var b=new SoftButton { Text=name, FlatStyle=FlatStyle.Flat, Cursor=Cursors.Hand,
-                ForeColor=primary?Snow:Navy, BackColor=primary?Ocean:Snow, TabStop=false,
+                ForeColor=primary?OnAccent:Navy, BackColor=primary?Ocean:Snow, TabStop=false,
                 UseVisualStyleBackColor=false, AutoEllipsis=true, Margin=Padding.Empty };
             b.FlatAppearance.BorderColor=primary?Ocean:Stroke;
-            b.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(29,107,186):Ice;
+            b.FlatAppearance.MouseOverBackColor=primary?AccentHover:Ice;
             b.Click+=delegate { action(); };
             return b;
         }
@@ -341,24 +415,44 @@ namespace ComsolCli
             public bool Selected;
             public int Band=-10000;
             bool hot;
+            float hover;
+            readonly System.Windows.Forms.Timer fade=new System.Windows.Forms.Timer {Interval=15};
+            long started;
+            float origin;
+            void HoverTo(bool over) {
+                hot=over; origin=hover; started=Stopwatch.GetTimestamp();
+                if(Appearance.Motion)fade.Start();
+                else { hover=over?1:0; Invalidate(); }
+            }
+            protected override void Dispose(bool disposing) {
+                if(disposing)fade.Dispose();
+                base.Dispose(disposing);
+            }
             internal RailButton(int id,string title,Action action) {
+                fade.Tick+=delegate {
+                    double t=Math.Min(1,(Stopwatch.GetTimestamp()-started)*1000.0/Stopwatch.Frequency/Appearance.Transition);
+                    hover=origin+((hot?1:0)-origin)*(float)(t*(2-t));
+                    if(t>=1)fade.Stop();
+                    Invalidate();
+                };
                 kind=id; Text=title; AccessibleName=title; TabStop=false;
                 Cursor=Cursors.Hand; FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
                 SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);
                 Click+=delegate {action();};
             }
-            protected override void OnMouseEnter(EventArgs e) { hot=true; Invalidate(); base.OnMouseEnter(e); }
-            protected override void OnMouseLeave(EventArgs e) { hot=false; Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnMouseEnter(EventArgs e) { HoverTo(true); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { HoverTo(false); base.OnMouseLeave(e); }
             protected override void OnPaint(PaintEventArgs e) {
                 Graphics g=e.Graphics;
-                g.Clear(Navy);
-                if(hot && !Selected) DrawSurface(g,Color.FromArgb(36,67,99),8,3,Width-16,Height-6,9,Color.Empty);
+                g.Clear(RailFill);
+                if(hover>0 && !Selected)
+                    DrawSurface(g,Color.FromArgb((int)(255*hover),RailHover),8,3,Width-16,Height-6,9,Color.Empty);
                 if(Selected) {
                     int accentOffset=Math.Max(-6,Math.Min(6,(Band-Top)/2));
-                    DrawSurface(g,Ocean,8,3,Width-16,Height-6,9,Color.Empty);
-                    DrawSurface(g,Color.FromArgb(91,218,231),14,accentOffset+10,Math.Max(6,Height/8),Height-20,4,Color.Empty);
+                    DrawSurface(g,Appearance.SubtleNavigation?Ice:Ocean,8,3,Width-16,Height-6,9,Color.Empty);
+                    DrawSurface(g,Appearance.SubtleNavigation?Ocean:OnAccent,15,accentOffset+10,Math.Max(3,Height/12),Height-20,2,Color.Empty);
                 }
-                Color ink=Selected?Snow:Color.FromArgb(211,225,242);
+                Color ink=Selected?(Appearance.SubtleNavigation?Navy:OnAccent):RailText;
                 float scale=Height/46f;
                 var save=g.Save();
                 float left=kind>=5 && kind!=7 && kind!=8?Width*.14f:Width*.205f;

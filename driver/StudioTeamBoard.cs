@@ -23,7 +23,7 @@ namespace ComsolCli {
                 protected override void OnPaint(PaintEventArgs e){
                     var g=e.Graphics;
                     bool danger=Text=="取消作业"||Text=="删除原件"||Text=="解散团队"||Text=="解除绑定";
-                    var ink=!Enabled?Color.Gray:danger?Color.Firebrick:Selected||hot?Ocean:Navy;
+                    var ink=!Enabled?Slate:danger?Danger:Selected||hot?Ocean:Navy;
                     g.Clear(hot?Ice:Parent.BackColor);
                     int size=(int)(Font.GetHeight(g)*.79f),pad=Math.Max(5,size/2);
                     int x=pad;
@@ -111,10 +111,10 @@ namespace ComsolCli {
                     int h=Height*2/3,w=2*h,top=(Height-h)/2;
                     if(h<6)return;
                     g.SmoothingMode=SmoothingMode.AntiAlias;
-                    var ink=Enabled?(Checked?Ocean:Slate):Color.Gray;
+                    var ink=Enabled&&Checked?Ocean:Slate;
                     DrawSurface(g,ink,0,top,w,h,h/2,Color.Empty);
                     int pad=Math.Max(2,h/9);
-                    g.FillEllipse(Brushes.White,(Checked?h:0)+pad,top+pad,h-pad*2-1,h-pad*2-1);
+                    using(var thumb=new SolidBrush(OnAccent))g.FillEllipse(thumb,(Checked?h:0)+pad,top+pad,h-pad*2-1,h-pad*2-1);
                     WriteLine(g,Checked?"开启":"关闭",Font,ink,new Rectangle(w+h/2,0,Width-w-h/2,Height));
                     if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
                 }
@@ -228,17 +228,15 @@ namespace ComsolCli {
                 int over=(int)groups.Sum(d=>Math.Max(0,Num(d,"Busy")-Num(d,"Slots")));
                 bool restricted=online.Length>0&&online.All(d=>d.Text("ShareActivity")=="False");
                 int today=(int)online.Sum(d=>Num(d,"Today"));
-                Color blue=Color.FromArgb(42,102,186),green=Color.FromArgb(0,136,123),amber=Color.FromArgb(193,104,23);
                 int bar=U(82),gap=U(14),top=bar+gap;
                 Action<int,int,int,int> surface=(x,y,width,height)=>{
-                    DrawSurface(g,Color.FromArgb(221,228,237),x,y+U(2),width,height,U(6),Color.Empty);
-                    DrawSurface(g,Snow,x,y,width,height,U(6),Color.FromArgb(223,231,240));
+                    DrawSurface(g,Snow,x,y,width,height,U(6),Stroke);
                 };
                 surface(0,0,w,bar);
                 string[] labels={"计算端在线","运行中","等待队列","今日完成"};
                 string[] nums={online.Length+" / "+hosts.Length,running.ToString(),pending.ToString(),restricted?"—":today.ToString()};
                 string[] icons={"\uE7F8","\uE768","\uE823","\uE930"};
-                Color[] tones={Ocean,green,amber,blue};
+                Color[] tones={Ocean,Jade,Warning,Ocean};
                 for(int i=0;i<4;i++){
                     int x=w*i/4;
                     if(i>0)using(var p=new Pen(Stroke))g.DrawLine(p,x,U(18),x,bar-U(18));
@@ -254,11 +252,11 @@ namespace ComsolCli {
                 WriteLine(g,"作业趋势",sectionFont,Navy,new Rectangle(U(18),top+U(10),left/2,U(28)));
                 WriteLine(g,"并行容量",sectionFont,Navy,new Rectangle(right+U(18),top+U(10),rw-U(24),U(28)));
                 int ly=top+U(25);
-                Action<int,Color,string> legend=(x,color,label)=>{
-                    using(var b=new SolidBrush(color))g.FillEllipse(b,x,ly-U(4),U(8),U(8));
+                // Pattern distinguishes failed work even when the palette is monochrome.
+                Action<int,Brush,string> legend=(x,brush,label)=>{
+                    g.FillRectangle(brush,x,ly-U(5),U(10),U(10));
                     WriteLine(g,label,metaFont,Slate,new Rectangle(x+U(14),ly-U(12),U(92),U(24)));
                 };
-                legend(left-U(134),blue,"完成");legend(left-U(72),amber,"失败");
                 var days=online.SelectMany(d=>d.Rows("Activity")).ToArray();
                 int[] ok=new int[7],fail=new int[7];int max=0;
                 for(int i=0;i<7;i++){
@@ -274,29 +272,33 @@ namespace ComsolCli {
                     using(var p=new Pen(i==0?Stroke:Paper))g.DrawLine(p,U(40),y,left-U(14),y);
                     WriteLine(g,(i*unit).ToString(),metaFont,Slate,new Rectangle(0,y-U(10),U(33),U(20)),true);
                 }
-                for(int i=0;i<7;i++){
-                    int cx=U(37)+step*i+step/2,bw=Math.Min(step/2,U(32));
-                    int y=low-(int)(range*(ok[i]+fail[i])/(2d*unit)),cut=low-(int)(range*ok[i]/(2d*unit));
-                    using(var b=new SolidBrush(blue))g.FillRectangle(b,cx-bw/2,cut,bw,low-cut);
-                    using(var b=new SolidBrush(amber))g.FillRectangle(b,cx-bw/2,y,bw,cut-y);
-                    var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding;
-                    if(ok[i]+fail[i]>0)TextRenderer.DrawText(g,(ok[i]+fail[i]).ToString(),metaFont,PlotLabel(cx,y-U(20),step),Navy,flags);
-                    TextRenderer.DrawText(g,i==6?"今天":DateTime.Today.AddDays(i-6).ToString("MM/dd"),metaFont,PlotLabel(cx,low+U(5),step),i==6?Ocean:Slate,flags);
+                using(var completed=new SolidBrush(Ocean))
+                using(var failed=new HatchBrush(HatchStyle.LightDownwardDiagonal,OnAccent,Danger)){
+                    legend(left-U(134),completed,"完成");legend(left-U(72),failed,"失败");
+                    for(int i=0;i<7;i++){
+                        int cx=U(37)+step*i+step/2,bw=Math.Min(step/2,U(32));
+                        int y=low-(int)(range*(ok[i]+fail[i])/(2d*unit)),cut=low-(int)(range*ok[i]/(2d*unit));
+                        g.FillRectangle(completed,cx-bw/2,cut,bw,low-cut);
+                        g.FillRectangle(failed,cx-bw/2,y,bw,cut-y);
+                        var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding;
+                        if(ok[i]+fail[i]>0)TextRenderer.DrawText(g,(ok[i]+fail[i]).ToString(),metaFont,PlotLabel(cx,y-U(20),step),Navy,flags);
+                        TextRenderer.DrawText(g,i==6?"今天":DateTime.Today.AddDays(i-6).ToString("MM/dd"),metaFont,PlotLabel(cx,low+U(5),step),i==6?Ocean:Slate,flags);
+                    }
                 }
                 if(max==0)TextRenderer.DrawText(g,restricted?"作业趋势仅管理员可见":online.Length==0?"暂无在线计算端":"近七天暂无完成或失败记录",bodyFont,
                     new Rectangle(U(44),high,left-U(64),range),Slate,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
                 int size=Math.Min(Math.Min((int)(rw*.41),h-top-U(74)),U(142));
                 int mid=top+(h-top+U(31))/2;
                 var ring=new Rectangle(right+U(24),mid-size/2,size,size);
-                using(var p=new Pen(Color.FromArgb(226,236,245),U(12)))g.DrawEllipse(p,ring);
-                if(busy>0)using(var p=new Pen(green,U(12))){g.DrawArc(p,ring,-90,360f*busy/Math.Max(1,total));}
+                using(var p=new Pen(Stroke,U(12)))g.DrawEllipse(p,ring);
+                if(busy>0)using(var p=new Pen(Jade,U(12))){g.DrawArc(p,ring,-90,360f*busy/Math.Max(1,total));}
                 TextRenderer.DrawText(g,total==0?"—":(100d*busy/total).ToString("0")+"%",Face(size<U(112)?19:24,FontStyle.Bold),
                     ring,Navy,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
                 int tx=ring.Right+U(25);
                 string[] lines={"已用  "+busy,"空闲  "+(total-busy),over>0?"超额  +"+over:"总计  "+total};
                 for(int i=0;i<3;i++){
                     int y=mid+(i-1)*U(31);
-                    using(var b=new SolidBrush(i==0?green:i==1?Stroke:over>0?amber:Ocean))g.FillRectangle(b,tx,y-U(4),U(8),U(8));
+                    using(var b=new SolidBrush(i==0?Jade:i==1?Stroke:over>0?Warning:Ocean))g.FillRectangle(b,tx,y-U(4),U(8),U(8));
                     WriteLine(g,lines[i],bodyFont,Navy,new Rectangle(tx+U(15),y-U(13),w-tx-U(16),U(26)));
                 }
             }

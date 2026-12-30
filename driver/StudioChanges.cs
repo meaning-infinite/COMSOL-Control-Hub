@@ -21,10 +21,11 @@ namespace ComsolCli {
             protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot=false; Invalidate(); }
             protected override void OnPaint(PaintEventArgs e) {
                 var g=e.Graphics;
-                g.Clear(Navy);
+                g.Clear(RailFill);
                 int mid=Height/2, x=Width-mid;
-                var ink=hot?Snow:Color.FromArgb(168,230,239);
-                DrawSurface(g,hot?Color.FromArgb(39,91,122):Color.FromArgb(30,64,91),
+                bool active=hot || (Focused && ShowFocusCues);
+                var ink=active?OnAccent:RailText;
+                DrawSurface(g,active?Ocean:RailHover,
                     0,0,Width,Height,mid,Color.Empty);
                 WriteLine(g,Text,Font,ink,new Rectangle(mid-1,0,Width-2*mid-4,Height));
                 g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -218,12 +219,12 @@ namespace ComsolCli {
                         if(y+row.Height<0)continue;
                         bool current=row.Tag==installed;
                         int center=y+U(28),r=U(current?5:4);
-                        if(current)DrawSurface(g,Color.FromArgb(240,247,255),U(6),y+U(4),Width-bar.Width-U(12),row.Height-U(8),U(9),Color.Empty);
+                        if(current)DrawSurface(g,Ice,U(6),y+U(4),Width-bar.Width-U(12),row.Height-U(8),U(9),Color.Empty);
                         bool start=i==0 || visibleRows[i-1].Top+visibleRows[i-1].Height!=row.Top;
                         bool end=i==visibleRows.Count-1 || row.Top+row.Height!=visibleRows[i+1].Top;
                         g.DrawLine(line,axis,start?center:y,axis,end?center:y+row.Height);
-                        g.FillEllipse(current?Brushes.RoyalBlue:Brushes.White,axis-r,center-r,2*r,2*r);
-                        using(var ring=new Pen(current?Ocean:Color.FromArgb(151,177,201),Math.Max(1,U(2))))
+                        using(var fill=new SolidBrush(current?Ocean:Snow))g.FillEllipse(fill,axis-r,center-r,2*r,2*r);
+                        using(var ring=new Pen(current?Ocean:Slate,Math.Max(1,U(2))))
                             g.DrawEllipse(ring,axis-r,center-r,2*r,2*r);
                         WriteLine(g,row.Tag,title,current?Ocean:Navy,new Rectangle(U(22),y+U(13),U(103),U(29)));
                         WriteLine(g,row.Date,small,Slate,new Rectangle(U(22),y+U(42),U(106),U(21)));

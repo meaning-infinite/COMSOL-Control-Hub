@@ -69,7 +69,7 @@ namespace ComsolCli
             int Count {get{return compact && rows.Count==1?2:rows.Count;}}
             public HostPicker(bool compact) {
                 this.compact=compact;
-                BackColor=compact?Navy:Snow;
+                BackColor=compact?RailFill:Snow;
                 DoubleBuffered=ResizeRedraw=true;
                 Cursor=Cursors.Hand;
                 motion=new WheelMotion(this,delegate(int delta){return WheelMotion.Shift(bar,delta);});
@@ -175,7 +175,7 @@ namespace ComsolCli
                 if(width<40 || Heading==null) return;
                 if(Track>0) {
                     int pos=(int)((double)bar.Value*Height/(Count*RowHeight));
-                    using(var thumb=new SolidBrush(Color.FromArgb(117,151,182)))
+                    using(var thumb=new SolidBrush(RailText))
                         g.FillRectangle(thumb,Width-Track/2-2,pos,4,Height*Capacity/Count);
                 }
                 g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -183,7 +183,7 @@ namespace ComsolCli
                 for(int i=bar.Value/RowHeight;i<Count && i*RowHeight<bar.Value+Capacity*RowHeight;i++) {
                     int y=i*RowHeight-bar.Value,x=compact?2:6,w=width-2*x,h=RowHeight-5;
                     if(i==rows.Count) {
-                        using(var p=new Pen(hot==i?Snow:Color.FromArgb(120,157,191),1.5f)) {
+                        using(var p=new Pen(hot==i?RailAccent:RailText,1.5f)) {
                             p.DashStyle=DashStyle.Dash; g.DrawRectangle(p,x+2,y+2,w-5,h-5);
                             p.DashStyle=DashStyle.Solid;p.Width=4;
                             g.DrawLine(p,width/2-10,y+h/2,width/2+10,y+h/2);
@@ -192,13 +192,17 @@ namespace ComsolCli
                         continue;
                     }
                     var d=rows[i].Device; bool selected=d.Id==focused;
-                    Color background=compact?(selected?Color.FromArgb(37,78,119):Color.FromArgb(27,56,87)):(selected?Ice:Snow);
-                    if(i==hot && !selected) background=compact?Color.FromArgb(41,72,103):Paper;
-                    DrawSurface(g,background,x,y,w,h,9,drop==i?Ocean:Color.Empty);
-                    if(selected) using(var b=new SolidBrush(compact?Color.FromArgb(98,209,224):Ocean)) g.FillRectangle(b,x+2,y+10,3,h-20);
+                    Color background=selected?Ice:i==hot?MutedFill:Snow;
+                    DrawSurface(g,background,x,y,w,h,9,drop==i?Ocean:compact?Stroke:Color.Empty);
+                    if(selected) using(var b=new SolidBrush(Ocean)) g.FillRectangle(b,x+2,y+10,3,h-20);
                     int pad=Math.Max(10,Heading.Height/2),first=compact?h*2/3:h/2;
-                    using(var b=new SolidBrush(d.Pending?Color.Orange:!d.Online?Color.FromArgb(175,183,196):compact?Color.FromArgb(76,222,177):Jade))
-                        g.FillEllipse(b,x+pad,y+first/2-4,8,8);
+                    // Use distinct shapes for pending and offline hosts in monochrome.
+                    var dot=new Rectangle(x+pad,y+first/2-4,8,8);
+                    if(d.Pending) {
+                        using(var b=new SolidBrush(Warning))g.FillRectangle(b,dot);
+                    } else if(d.Online) {
+                        using(var b=new SolidBrush(Jade))g.FillEllipse(b,dot);
+                    } else using(var pen=new Pen(Slate,1.5f))g.DrawEllipse(pen,dot);
                     string ping=d.Local?"":!d.Online?"离线":String.IsNullOrEmpty(d.Latency)?d.Status:d.Latency;
                     int end=TextRenderer.MeasureText(ping,Meta,Size.Empty,TextFormatFlags.NoPadding).Width+pad;
                     int room=w-end-pad-18;
@@ -212,8 +216,8 @@ namespace ComsolCli
                             if(TextRenderer.MeasureText(label,Heading,Size.Empty,TextFormatFlags.NoPadding).Width<=room) break;
                         }
                     }
-                    WriteLine(g,label,Heading,compact?Snow:Navy,new Rectangle(x+pad+15,y,room,first));
-                    WriteLine(g,ping,Meta,compact?Stroke:Slate,new Rectangle(x+w-end,y,end-pad,first),true);
+                    WriteLine(g,label,Heading,Navy,new Rectangle(x+pad+15,y,room,first));
+                    WriteLine(g,ping,Meta,Slate,new Rectangle(x+w-end,y,end-pad,first),true);
                     var meter=rows[i].Cpu;
                     if(!compact) {
                         string sub=d.Role+"    "+d.Status;
@@ -227,11 +231,16 @@ namespace ComsolCli
                     int bottom=y+first+(h-first-thick)/3;
                     for(int k=0;k<n;k++) {
                         int left=x+pad+k*span/n,length=(k+1)*span/n-k*span/n-gap;
-                        using(var b=new SolidBrush(Color.FromArgb(76,103,135))) g.FillRectangle(b,left,bottom,length,thick);
+                        using(var b=new SolidBrush(Stroke)) g.FillRectangle(b,left,bottom,length,thick);
                         if(!sampled) continue;
                         int pct=Math.Max(0,Math.Min(100,meter.Percent[k]));
-                        using(var b=new SolidBrush(meter.Stale?Color.FromArgb(153,178,203):pct>89?Color.Orange:Color.FromArgb(80,211,200)))
-                            g.FillRectangle(b,left,bottom,Math.Max(1,length*pct/100),thick);
+                        if(pct==0 || length<=0)continue;
+                        int fill=Math.Max(1,length*pct/100);
+                        if(meter.Stale) {
+                            using(var b=new HatchBrush(HatchStyle.ForwardDiagonal,Slate,Stroke))
+                                g.FillRectangle(b,left,bottom,fill,thick);
+                        } else using(var b=new SolidBrush(pct>89?Warning:Jade))
+                            g.FillRectangle(b,left,bottom,fill,thick);
                     }
                 }
             }

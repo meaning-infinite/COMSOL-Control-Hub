@@ -124,7 +124,7 @@ namespace ComsolCli {
                     AddRow(row,label);AddRow(row,Line(subtitle,Navy),34);AddRow(row,Line(note,Slate),34);AddRow(row,Bar(buttons));
                     AddRow(area,row,160);AddRow(area,new Panel(),10);
                 };
-                foreach(string msg in recoveryErrors)AddRow(area,Line("无法恢复 "+msg,Color.Firebrick));
+                foreach(string msg in recoveryErrors)AddRow(area,Line("无法恢复 "+msg,Danger));
                 if(tab==1){
                     AddRow(area,Line("从研究目标开始。选择一个模板，或将 .workflow.json 文件拖到此处。",Slate),46);
                     foreach(string mode in new[]{"single","joint"}){
@@ -143,7 +143,7 @@ namespace ComsolCli {
                             var buttons=new List<Button>{Act("编辑",()=>EditFlow(b,path)),Act("启动",()=>LaunchFlow(b),true),Act("导出",()=>ExportFlow(b.flow))};
                             if(match!=null)buttons.Add(Act("查看运行",()=>MonitorFlow(match)));
                             card(b.flow.name,b.flow.goal,b.provider+"    ·    "+(b.automatic?"限额内自动":"逐轮确认")+"    ·    "+b.project,buttons.ToArray());
-                        }catch(Exception ex){AddRow(area,Line(ex.Message,Color.Firebrick));}
+                        }catch(Exception ex){AddRow(area,Line(ex.Message,Danger));}
                     }
                 }else{
                     if(engines.Count==0)AddRow(area,Line("尚无研究记录，请从模板创建。",Slate));
@@ -182,7 +182,7 @@ namespace ComsolCli {
                 var folder=new TextBox{ReadOnly=true,Text=b.project};
                 var files=new CheckedListBox{CheckOnClick=true,IntegralHeight=false,HorizontalScrollbar=true};
                 var devices=new CheckedListBox{CheckOnClick=true,IntegralHeight=false};
-                var provider=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
+                var provider=new StudioChoice{DropDownStyle=ComboBoxStyle.DropDownList};
                 provider.Items.AddRange(new[]{"Codex","DSH"});provider.SelectedItem=b.provider;
                 var automatic=new CheckBox{Text="授权限额内自动提交，取消则逐轮确认",Checked=b.automatic};
                 var limits=new[]{b.rounds,b.jobs,b.parallel,b.minutes}.Select(x=>new NumericUpDown{Minimum=1,Maximum=100000,Value=x,Width=U(76)}).ToArray();
@@ -312,7 +312,7 @@ namespace ComsolCli {
                     if(i<0||!f.steps.Contains(step))return;
                     var old=f.steps.ToList();f.steps.Remove(step);f.steps.Insert(i,step);update(old,i);
                 });
-                var extra=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=U(115)};
+                var extra=new StudioChoice{DropDownStyle=ComboBoxStyle.DropDownList,Width=U(115)};
                 string[] options=Flow.Labels.Keys.Except(Flow.Core).ToArray();
                 foreach(var k in options)extra.Items.Add(Flow.Labels[k]);extra.SelectedIndex=0;
                 AddRow(right,Bar(extra,Act("插入",delegate{
@@ -338,6 +338,7 @@ namespace ComsolCli {
             void ShowFlowText(string title,string text){
                 using(var win=new Form{Text=title,Font=bodyFont,StartPosition=FormStartPosition.CenterParent,Size=new Size(U(690),U(460))}){
                     win.Controls.Add(new TextBox{Text=text,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,Dock=DockStyle.Fill});
+                    Appearance.Attach(win);
                     win.ShowDialog(this);
                 }
             }
@@ -372,7 +373,7 @@ namespace ComsolCli {
                     if(ev.Index<0||ev.Index>=jobsNow.Count||ev.Index>=jobList.Items.Count)return;
                     var job=jobsNow[ev.Index];var box=ev.Bounds;
                     using(var fill=new SolidBrush((ev.State&DrawItemState.Selected)!=0?Ice:Snow))ev.Graphics.FillRectangle(fill,box);
-                    Color ink=job.failed?Color.Firebrick:job.exported?Jade:Ocean;
+                    Color ink=job.failed?Danger:job.exported?Jade:Ocean;
                     WriteLine(ev.Graphics,jobList.Items[ev.Index].ToString(),bodyFont,ink,
                         new Rectangle(box.X+U(9),box.Y,Math.Max(1,box.Width-U(18)),U(34)));
                     if(job.exported || job.percent>=0){
@@ -405,7 +406,7 @@ namespace ComsolCli {
                 var replan=Act("重新规划",delegate{add();engine.Command("replan");});
                 AddRow(right,Bar(resume,Act("补充",add),replan));
                 AddRow(right,Line("研究历程    ·    最近在前",Ocean));
-                var rounds=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=U(132)};
+                var rounds=new StudioChoice{DropDownStyle=ComboBoxStyle.DropDownList,Width=U(132)};
                 AddRow(right,Bar(rounds,Act("本轮结果",delegate{
                     Data.Check(rounds.SelectedIndex>=0,"完成结果校验后可打开");
                     var folder=Path.Combine(engine.Folder,"work","results",(rounds.SelectedIndex+1).ToString());
