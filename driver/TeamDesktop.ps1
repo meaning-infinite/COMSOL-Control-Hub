@@ -123,6 +123,7 @@ function Set-UnlimitedWorker($c,$id,[bool]$active) {
 function Test-TeamServiceReady {
     if (!$script:TeamManaged) {return $false}
     try {
+        if (!(Test-TeamIdentityRunning)) {return $false}
         if ((Get-Service -Name ComsolHubTeam -ErrorAction Stop).Status -ne 'Running') {return $false}
         $handle=[IO.File]::Open((Join-Path $StateDir 'cli.lock'),'Open','Read','Read')
         $handle.Dispose()
@@ -162,6 +163,7 @@ function New-TeamInstallerArguments([string]$file,[string]$channel) {
                 $r.HResult='0x{0:X8}' -f $e.HResult
                 $r.Native=$e.NativeErrorCode
                 $r.Line=$err.InvocationInfo.ScriptLineNumber
+                if ($err.InvocationInfo.ScriptName -like '*\TeamPolicy.ps1') {$r.Source='TeamPolicy.ps1'}
                 $r.Id=$err.FullyQualifiedErrorId
                 $r.Reason=$e.Message
                 $r.Policy=[string](Get-ExecutionPolicy -ErrorAction SilentlyContinue)
@@ -199,7 +201,7 @@ function Read-TeamDiagnosticMap($map,$diag) {
         $json=[Text.Encoding]::UTF8.GetString($bytes,0,$n).TrimEnd([char]0)
         if (!$json) {return}
         $r=$json | ConvertFrom-Json
-        foreach ($key in 'Step','Type','HResult','Native','Line','Id','Reason','Policy','Language','MachinePolicy','UserPolicy','ProcessPolicy') {$diag[$key]=[string]$r.$key}
+        foreach ($key in 'Step','Type','HResult','Native','Line','Id','Reason','Policy','Language','MachinePolicy','UserPolicy','ProcessPolicy','Source','Identity','StartType','Component','ScriptMode','GuardAction','Edition','Bits') {$diag[$key]=[string]$r.$key}
     } finally {$stream.Dispose()}
 }
 function Invoke-TeamDeployment($diag) {
@@ -266,7 +268,15 @@ function Format-TeamDiagnostic($diag) {
         "阶段  $(Protect-TeamDiagnostic $diag.Step)"
         if ($null -ne $diag.ExitCode) {"退出码  $($diag.ExitCode)"}
         if ($diag.Reason) {"原因  $(Protect-TeamDiagnostic $diag.Reason)"}
-        if ($diag.Line -and $diag.ExitCode -in 30,31,32,33,34,35) {"位置  TeamMachine.ps1  L$($diag.Line)"}
+        if ($diag.Edition) {"Windows  $($diag.Edition)  ·  安装进程 $($diag.Bits) 位"}
+        if ($diag.Identity) {
+            "AppIDSvc  $($diag.Identity)  $($diag.StartType)  $($diag.GuardAction)".TrimEnd()
+            "AppLocker  $($diag.Component)  ·  Script=$($diag.ScriptMode)"
+        }
+        if ($diag.Line -and $diag.ExitCode -in 30,31,32,33,34,35) {
+            $src=if ($diag.Source -eq 'TeamPolicy.ps1') {'TeamPolicy.ps1'} else {'TeamMachine.ps1'}
+            "位置  $src  L$($diag.Line)"
+        }
         $codes=@(if ($diag.Type) {$diag.Type};if ($diag.Native) {"Win32 $($diag.Native)"};if ($diag.HResult) {"HRESULT $($diag.HResult)"})
         if ($codes.Count) {Protect-TeamDiagnostic ($codes -join '  ·  ')}
         if ($diag.Id -and $diag.Id -ne $diag.Reason) {"错误 ID  $(Protect-TeamDiagnostic $diag.Id)"}
@@ -320,6 +330,16 @@ function Enable-TeamWorker($ui,$request) {
         if ($diag.ExitCode -eq 29 -and $diag.Policy -in 'Restricted','AllSigned' -and
             ($diag.MachinePolicy -in 'Restricted','AllSigned' -or $diag.UserPolicy -in 'Restricted','AllSigned')) {
             $summary='安装脚本受组策略限制，请联系站点管理员'
+        }
+        if ($diag.ExitCode -eq 32) {
+            if ($diag.Identity -eq 'Unavailable') {$summary='无法读取 Windows 应用程序标识服务'}
+            elseif ($diag.StartType -eq 'Disabled') {$summary='系统已禁用应用程序标识服务'}
+            elseif ($diag.Component -eq 'Unavailable') {$summary='缺少 Windows AppLocker 管理组件'}
+            elseif ($diag.Component -in 'LoadFailed','Incomplete') {$summary='无法加载完整的 AppLocker 管理组件'}
+            elseif ($diag.ScriptMode -eq 'ReadFailed') {$summary='无法读取 AppLocker 脚本策略'}
+            elseif ($diag.ScriptMode -eq 'AuditOnly') {$summary='AppLocker 仅审计，未拦截旧版'}
+            elseif ($diag.ScriptMode -in 'Missing','Empty','NotConfigured') {$summary='未检测到强制拦截旧版的脚本规则'}
+            elseif ($diag.GuardAction -eq 'Start') {$summary='应用程序标识服务启动失败'}
         }
         if ($diag.Native -eq 1069) {$summary='服务登录失败，请检查计算账户和服务登录权限'}
         if (!$diag.Reason -and !$diag.ExitCode) {$diag.Reason=$e.Message}

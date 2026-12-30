@@ -74,13 +74,10 @@ function Wait-TeamLock {
     }
     throw '服务未取得旧队列独占锁'
 }
-if ($interactive -and (Test-Path -LiteralPath $flag)) {
+$restore=$interactive -and (Test-Path -LiteralPath $flag)
+if ($restore) {
     $record=[IO.File]::ReadAllText($flag) | ConvertFrom-Json
     if ($record.Sid -ne $sid -or $record.Path -ne $root -or !$record.Checked) {throw '安装身份不匹配'}
-    $Report.Stage=34;$Report.Step='恢复调度服务'
-    if ((Get-Service $service).Status -eq 'Stopped') {Start-Service $service}
-    Wait-TeamLock
-    exit 0
 }
 if ($Mode -eq 'Remove'){
     $m=[IO.File]::ReadAllText($flag) | ConvertFrom-Json
@@ -94,9 +91,11 @@ if ($Mode -eq 'Remove'){
     '已停用调度服务。团队数据与旧版限制策略保留。'
     return
 }
-if (Test-Path -LiteralPath $flag){throw '已存在团队注册，请先检查服务'}
-$Report.Stage=31;$Report.Step='检查活动作业及其他 Hub 实例'
-Assert-QuietTeam
+if (!$restore) {
+    if (Test-Path -LiteralPath $flag){throw '已存在团队注册，请先检查服务'}
+    $Report.Stage=31;$Report.Step='检查活动作业及其他 Hub 实例'
+    Assert-QuietTeam
+}
 $Report.Stage=32;$Report.Step='检查 AppLocker 脚本策略'
 if ($Mode -eq 'ExportPolicy'){
     if (!$LegacyFolder){throw '请提供旧版样本目录'}
@@ -112,10 +111,9 @@ if ($Mode -eq 'ExportPolicy'){
     "已生成仅含拒绝规则的策略片段。请审核并合并至现有脚本策略，不要单独启用此片段。$output"
     return
 }
-if (!(Get-Command Test-AppLockerPolicy -ErrorAction SilentlyContinue) -or (Get-Service AppIDSvc).Status -ne 'Running'){throw '未启用应用程序标识服务或 AppLocker 管理组件，无法验证旧版限制'}
-$policy=Get-AppLockerPolicy -Effective
-[xml]$xml=Get-AppLockerPolicy -Effective -Xml
-if (!@($xml.AppLockerPolicy.RuleCollection | Where-Object {$_.Type -eq 'Script' -and $_.EnforcementMode -eq 'Enabled'}).Count) {throw '脚本规则未强制执行'}
+$Report.Step='加载旧版限制检查'
+. (Join-Path $PSScriptRoot 'TeamPolicy.ps1')
+$policy=Get-TeamGuardPolicy $Report
 # Test renamed copies without executing any legacy file. Do not extract
 # archive-supplied paths. The input size is bounded even for compressed ZIPs.
 $Report.Step='验证旧版入口拦截'
@@ -178,6 +176,14 @@ $Report.Step='验证当前版本执行权限'
 foreach($path in @((Join-Path $root 'cli.ps1'),(Join-Path $PSScriptRoot 'Invoke-BatchSolve.ps1'))){
     if (($policy | Test-AppLockerPolicy -Path $path -User $Account).PolicyDecision -notin 'Allowed','AllowedByDefault'){throw "未允许当前版本 $path"}
 }
+if ($Mode -eq 'Check') {Confirm-TeamIdentityService $Report -CheckOnly}
+if ($restore) {
+    Confirm-TeamIdentityService $Report
+    $Report.Stage=34;$Report.Step='恢复调度服务'
+    if ((Get-Service $service).Status -eq 'Stopped') {Start-Service $service}
+    Wait-TeamLock
+    exit 0
+}
 if ($Mode -eq 'Check') {"通过策略预检，共 $($tested.Count) 个旧版样本。尚未启用。";return}
 $Report.Stage=33;$Report.Step='验证计算账户凭据'
 if (!$Credential){$Credential=Get-Credential -UserName $Account -Message '输入计算专用账户凭据。该账户需有作为服务登录的权限。'}
@@ -185,8 +191,10 @@ if (([Security.Principal.NTAccount]$Credential.UserName).Translate([Security.Pri
 if (!(Test-Path -LiteralPath $state)){throw '请用计算专用账户运行一次 Hub'}
 $Report.Stage=31;$Report.Step='检查活动作业及其他 Hub 实例'
 Assert-QuietTeam
-$Report.Stage=34;$Report.Step='配置调度服务目录'
+$Report.Stage=34;$Report.Step='检查调度服务名称'
 if (Get-Service $service -ErrorAction SilentlyContinue){throw '已有同名服务，请核查'}
+Confirm-TeamIdentityService $Report
+$Report.Stage=34;$Report.Step='配置调度服务目录'
 if (Test-Path -LiteralPath $base) {
     if ([IO.File]::GetAttributes($base) -band [IO.FileAttributes]::ReparsePoint){throw '注册目录不能使用链接'}
 } else {[void][IO.Directory]::CreateDirectory($base)}
@@ -203,7 +211,7 @@ try {
     $Report.Step='写入计算端注册信息'
     [IO.File]::WriteAllText($flag,$record)
     $Report.Step='注册 ComsolHubTeam 服务'
-    [void](New-Service -Name $service -BinaryPathName ('"'+$exe+'" "'+$root+'"') -Credential $Credential -StartupType Automatic)
+    [void](New-Service -Name $service -BinaryPathName ('"'+$exe+'" "'+$root+'"') -Credential $Credential -DependsOn AppIDSvc -StartupType Automatic)
     $Report.Step='启动 ComsolHubTeam 服务'
     $created=$true
     Start-Service $service
