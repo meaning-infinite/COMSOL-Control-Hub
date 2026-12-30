@@ -272,43 +272,54 @@ foreach($col in 1,2) {
 'PASS size and time sorting preserves selection'
 $lines=[Windows.Forms.SystemInformation]::MouseWheelScrollLines
 if($lines -ge 1 -and $lines -le 6) {
-    $list.TopItem=$list.Items[0]
     $wheel=$list.GetType().GetMethod('WndProc',$flags)
-    foreach($delta in -30,-30,-30,-30) {
-        $message=[Windows.Forms.Message]::Create($list.Handle,0x20a,[IntPtr]($delta * 65536),[IntPtr]::Zero)
-        $wheel.Invoke($list,[object[]]@($message))
-    }
-    $motion=$list.GetType().GetField('motion',$flags).GetValue($list)
-    $bounds=$list.Bounds
-    $motion.Step()
-    if ($list.Bounds -ne $bounds -or $list.PixelOffset -le 0 -or $list.PixelOffset -ge $list.GetItemRect(0).Height) {throw 'wheel moved the control or skipped fractional movement'}
-    $origin=$list.GetItemRect($list.TopItem.Index).Top
-    $previous=0
-    1..25 | ForEach-Object {
-        $motion.Step()
-        $first=$list.TopItem.Index
-        $rect=$list.GetItemRect($first)
-        $pixel=$first*$rect.Height+$list.PixelOffset
-        if($pixel -lt $previous -or $list.Bounds -ne $bounds -or $rect.Top -ne $origin){throw 'scroll jitter or header movement'}
-        $previous=$pixel
-    }
-    if ($list.TopItem.Index -ne $lines) { throw "wheel moved $($list.TopItem.Index) instead of $lines" }
-    foreach($delta in 120,-120) {
-        $message=[Windows.Forms.Message]::Create($list.Handle,0x20a,[IntPtr]($delta * 65536),[IntPtr]::Zero)
-        $wheel.Invoke($list,[object[]]@($message))
-        $startRow=$list.TopItem.Index
-        $last=$previous
-        foreach($frame in 1..25) {
-            $motion.Step()
-            $rect=$list.GetItemRect($list.TopItem.Index)
-            $pixel=$list.TopItem.Index*$rect.Height+$list.PixelOffset
-            if(($pixel-$last)*$delta -gt 0 -or $rect.Top -ne $origin){throw 'Reverse wheel jitter'}
-            if($frame -le 3 -and $list.TopItem.Index -ne $startRow){throw 'Native list moved during animation'}
-            $last=$pixel
+    $appearance=$ui.GetType().GetNestedType('Appearance','NonPublic')
+    $animation=$appearance.GetProperty('Motion',[Reflection.BindingFlags]'Static,NonPublic')
+    $originalMotion=$animation.GetValue($null)
+    try {
+        $animation.SetValue($null,$false)
+        $list.TopItem=$list.Items[0]
+        $instant=[Windows.Forms.Message]::Create($list.Handle,0x20a,[IntPtr](-120 * 65536),[IntPtr]::Zero)
+        $wheel.Invoke($list,[object[]]@($instant))
+        if($list.TopItem.Index -ne $lines -or $list.PixelOffset -ne 0){throw 'Reduced motion failed to scroll immediately'}
+        $list.TopItem=$list.Items[0]
+        $animation.SetValue($null,$true)
+        foreach($delta in -30,-30,-30,-30) {
+            $message=[Windows.Forms.Message]::Create($list.Handle,0x20a,[IntPtr]($delta * 65536),[IntPtr]::Zero)
+            $wheel.Invoke($list,[object[]]@($message))
         }
-        $previous=$last
-    }
-    'PASS high-resolution wheel deltas use the system line count'
+        $motion=$list.GetType().GetField('motion',$flags).GetValue($list)
+        $bounds=$list.Bounds
+        $motion.Step()
+        if ($list.Bounds -ne $bounds -or $list.PixelOffset -le 0 -or $list.PixelOffset -ge $list.GetItemRect(0).Height) {throw 'wheel moved the control or skipped fractional movement'}
+        $origin=$list.GetItemRect($list.TopItem.Index).Top
+        $previous=0
+        1..25 | ForEach-Object {
+            $motion.Step()
+            $first=$list.TopItem.Index
+            $rect=$list.GetItemRect($first)
+            $pixel=$first*$rect.Height+$list.PixelOffset
+            if($pixel -lt $previous -or $list.Bounds -ne $bounds -or $rect.Top -ne $origin){throw 'scroll jitter or header movement'}
+            $previous=$pixel
+        }
+        if ($list.TopItem.Index -ne $lines) { throw "wheel moved $($list.TopItem.Index) instead of $lines" }
+        foreach($delta in 120,-120) {
+            $message=[Windows.Forms.Message]::Create($list.Handle,0x20a,[IntPtr]($delta * 65536),[IntPtr]::Zero)
+            $wheel.Invoke($list,[object[]]@($message))
+            $startRow=$list.TopItem.Index
+            $last=$previous
+            foreach($frame in 1..25) {
+                $motion.Step()
+                $rect=$list.GetItemRect($list.TopItem.Index)
+                $pixel=$list.TopItem.Index*$rect.Height+$list.PixelOffset
+                if(($pixel-$last)*$delta -gt 0 -or $rect.Top -ne $origin){throw 'Reverse wheel jitter'}
+                if($frame -le 3 -and $list.TopItem.Index -ne $startRow){throw 'Native list moved during animation'}
+                $last=$pixel
+            }
+            $previous=$last
+        }
+    } finally { $animation.SetValue($null,$originalMotion) }
+    'PASS instant and animated wheel use the system line count'
 }
 if($list.ContextMenuStrip.Items.Count -ne 6){throw 'file menu'}
 if((Field 'results').ContextMenuStrip.Items.Count -ne 7 -or '复制到计算端…' -notin (Field 'results').ContextMenuStrip.Items.Text){throw 'peer menu'}

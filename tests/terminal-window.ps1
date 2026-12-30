@@ -288,11 +288,24 @@ try {
         Press Escape
         $move=$type.GetMethod('MoveIndicator',$flags)
         1..25 | ForEach-Object {$move.Invoke($form,@())}
-        $origin=Field band
-        Press P
-        $move.Invoke($form,@())
-        if((Field band) -eq $origin -or (Field band) -eq (Field destination)){throw 'Navigation did not animate'}
-        1..25 | ForEach-Object {$move.Invoke($form,@())}
+        # Exercise both Windows animation preferences without changing the desktop.
+        $appearance=$ui.GetType().GetNestedType('Appearance','NonPublic')
+        $motion=$appearance.GetProperty('Motion',[Reflection.BindingFlags]'Static,NonPublic')
+        $originalMotion=$motion.GetValue($null)
+        try {
+            $motion.SetValue($null,$true)
+            $origin=Field band
+            Press P
+            $move.Invoke($form,@())
+            if((Field band) -eq $origin -or (Field band) -eq (Field destination)){throw 'Navigation did not animate'}
+            1..25 | ForEach-Object {$move.Invoke($form,@())}
+            if((Field band) -ne (Field destination)){throw 'Animation did not settle'}
+            $motion.SetValue($null,$false)
+            $type.GetField('band',$flags).SetValue($form,$origin)
+            $move.Invoke($form,@())
+            if((Field band) -ne (Field destination)){throw 'Reduced motion did not settle immediately'}
+        } finally { $motion.SetValue($null,$originalMotion) }
+        'PASS animated and reduced-motion navigation'
         if((Field band) -ne (Field nav)[1].Top){throw 'Navigation target'}
         if((Field page) -ne (Field jobs)){throw 'Progress'}
         Press K
