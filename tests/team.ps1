@@ -439,7 +439,7 @@ try {
         })
         $center.Access=@(@{Host='计算服务器 A';Pair='a'*32;Name='光学实验室 · 01';Target='target1';Member=$member.Id;Owner=$member.Id;Mask=7;Agent=5;Version=9},
             @{Host='计算服务器 B';Pair='b'*32;Name='实验室电脑 02';Target='target2';Member='';Mask=0;Agent=0;Version=4})
-        $center.Adapters=@(@{Address='192.0.2.1'})
+        $center.Adapters=@(@{Address='192.0.2.1';Label='无线 Wi-Fi · WLAN    192.0.2.1'},@{Address='100.64.0.1';Label='Tailscale 组网    100.64.0.1'})
         $center.Stats=$v.Stats;$center.CanBind=$true
         $v.Today=10
         $teamData=@{Title=$v.Name;View=$v;Device='local';Online=$true;Devices=$devices}
@@ -530,6 +530,34 @@ try {
             $form.DrawToBitmap($img,[Drawing.Rectangle]::new(0,0,$form.Width,$form.Height))
             $img.Save((Join-Path $Gallery "team-$Dpi-$i.png"),[Drawing.Imaging.ImageFormat]::Png)
             $img.Dispose()
+            if ($i -in 0,5,9) {
+                $guide=Get-BoardControl 'teamGuide'
+                Assert-Team ($guide.Visible -and $guide.Left -ge (Get-BoardControl 'teamHeading').Right) 'guide available without overlapping title'
+            }
+            if ($i -eq 5) {
+                $check=@{Pages=0}
+                $capture=[Windows.Forms.Timer]::new();$capture.Interval=150
+                $capture.add_Tick({
+                    $dialog=$form.OwnedForms | Where-Object Visible | Select-Object -First 1
+                    if (!$dialog){return}
+                    $capture.Stop()
+                    try {
+                        $buttons=@($dialog.Controls[0].Controls | Where-Object {$_ -is [Windows.Forms.Button]})
+                        foreach($button in $buttons){
+                            $button.PerformClick()
+                            $dialog.Refresh()
+                            if (!$button.Selected -or $dialog.Controls[1].Controls.Count -lt 10) {break}
+                            $check.Pages++
+                            $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
+                            $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
+                            $shot.Save((Join-Path $Gallery "team-$Dpi-guide-$($check.Pages).png"),[Drawing.Imaging.ImageFormat]::Png)
+                            $shot.Dispose()
+                        }
+                    } finally {$dialog.DialogResult='Cancel'}
+                })
+                $capture.Start();$guide.PerformClick();$capture.Dispose()
+                Assert-Team ($check.Pages -eq 7 -and !$ui.TakeTeam()) 'all guide pages navigate locally'
+            }
             if ($i -eq 5 -or $i -eq 0) {
                 $rename=Get-BoardControl 'teamRename'
                 $rename.PerformClick()
@@ -594,7 +622,14 @@ try {
                             $shot=[Drawing.Bitmap]::new($dialog.Width,$dialog.Height)
                             $dialog.DrawToBitmap($shot,[Drawing.Rectangle]::new(0,0,$dialog.Width,$dialog.Height))
                             $shot.Save((Join-Path $Gallery "team-$Dpi-$op.png"),[Drawing.Imaging.ImageFormat]::Png)
-                            if (!$workerCheck.Ok) {
+                            if ($op -eq '接入计算端') {
+                                $combo=$dialog.Controls | Where-Object AccessibleName -EQ '中控网卡'
+                                $combo.SelectedIndex=1
+                                ($dialog.Controls | Where-Object Text -EQ '生成邀请').PerformClick()
+                                $request=$ui.TakeTeam() | ConvertFrom-Json
+                                $workerCheck.Request=$request.Request
+                                $workerCheck.Ok=$combo.Text.Contains('Tailscale') -and $request.Address -ceq '100.64.0.1'
+                            } elseif (!$workerCheck.Ok) {
                                 $fields=@($dialog.Controls[0].Controls | Where-Object {$_ -is [Windows.Forms.TextBox] -and !$_.ReadOnly})
                                 $workerCheck.Ok=$fields.Count -eq 3 -and $fields[0].Text -eq [Environment]::MachineName -and $fields[2].UseSystemPasswordChar -and $dialog.AcceptButton.Text -eq '接入'
                                 if ($workerCheck.Ok) {
@@ -631,6 +666,10 @@ try {
                     $capture.Start()
                     if ($op -in '部署','接入') {(Get-BoardControl 'enrollWorker').PerformClick()}
                     else {$type.GetMethod('TeamAction',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($op))}
+                    if ($op -eq '接入计算端') {
+                        $cancel=$ui.TakeTeam() | ConvertFrom-Json
+                        Assert-Team ($cancel.Op -eq '取消邀请' -and $cancel.Request -ceq $workerCheck.Request) 'cancel the matching adapter invitation'
+                    }
                     Assert-Team ($workerCheck.Ok -and !$capture.Enabled -and !$ui.TakeTeam()) "cancel $op without side effects"
                     $capture.Dispose()
                 }

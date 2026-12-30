@@ -98,7 +98,7 @@ namespace ComsolCli {
         }
         void ConnectSaved(){
             if(thread!=null && thread.IsAlive||!RestoreRoute())return;
-            leaving=false;reconnects=0;Latency="";
+            leaving=false;reconnects=0;Latency="";listener=null;viaOverlay=false;
             Display("waiting","连接中","正在恢复已配对的设备","停止连接");
             Start(delegate{
                 byte[] plain=ReadProfile();
@@ -123,9 +123,9 @@ namespace ComsolCli {
                     if(personal){
                         using(var cert=new X509Certificate2(pfx,(string)null,X509KeyStorageFlags.UserKeySet)){
                             if(!Same(pin,Hash(cert.RawData)))throw new AuthenticationException();
-                            if(reverse!=null)ReverseConnect(cert,secret);else Listen(ep,cert,pfx,secret,true);
+                            if(reverse!=null)AutoConnect(ep,cert,pin,secret);else Listen(ep,cert,pfx,secret,true);
                         }
-                    }else if(reverse!=null)ReverseListen(pin,secret);else Dial(ep,pin,secret,true);
+                    }else if(reverse!=null)AutoConnect(ep,null,pin,secret);else Dial(ep,pin,secret,true);
                 }finally{Array.Clear(pfx,0,pfx.Length);Array.Clear(secret,0,secret.Length);}
             });
         }
@@ -140,14 +140,28 @@ namespace ComsolCli {
             get {lock(gate) return stage!="invite"||invitation==""?"":ticketCount==0?"NODE5."+invitation:TeamPrefix+ticketCount+"."+invitation;}
         }
         public bool TeamError {get{lock(gate)return stopped||stage=="error";}}
-        public static string[] TeamAddresses(){
-            var list=new System.Collections.Generic.List<string>();
+        public sealed class AdapterChoice {
+            public string Address,Label;
+        }
+        public static AdapterChoice[] TeamAdapters(){
+            var list=new System.Collections.Generic.List<AdapterChoice>();
+            var other=new System.Collections.Generic.List<AdapterChoice>();
             foreach(var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()){
                 if(nic.OperationalStatus!=System.Net.NetworkInformation.OperationalStatus.Up)continue;
-                foreach(var item in nic.GetIPProperties().UnicastAddresses)
-                    if(ValidAddress(item.Address)&&!list.Contains(item.Address.ToString()))list.Add(item.Address.ToString());
+                try{
+                    string kind=AdapterKind(nic);
+                    var choices=kind=="以太网"||kind=="无线 Wi-Fi"?list:other;
+                    foreach(var item in nic.GetIPProperties().UnicastAddresses){
+                        if(!ValidAddress(item.Address))continue;
+                        choices.Add(new AdapterChoice{Address=item.Address.ToString(),Label=AdapterLabel(nic,item.Address)});
+                    }
+                }catch(System.Net.NetworkInformation.NetworkInformationException){continue;}
             }
+            list.AddRange(other);
             return list.ToArray();
+        }
+        public static string[] TeamAddresses(){
+            return Array.ConvertAll(TeamAdapters(),a=>a.Address);
         }
         static byte[] Ticket(string code){
             if(code==null||code.Length!=Signature.Length+96||!code.StartsWith(Signature,StringComparison.Ordinal))throw new InvalidDataException("邀请格式错误");

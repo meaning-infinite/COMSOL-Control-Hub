@@ -185,7 +185,9 @@ namespace ComsolCli {
             }
             void InitBoard(){
                 InitTeamEditors();
-                teamPane.Controls.AddRange(new Control[]{connectNode,updateNodes,workerHelp});
+                teamPane.Controls.AddRange(new Control[]{connectNode,updateNodes,workerHelp,teamGuide});
+                teamGuide.Click+=delegate{ShowTeamGuide();};
+                teamHints.SetToolTip(teamGuide,"校园网接入、校外组网与自动选路");
                 connectNode.Click+=delegate{TeamAction(connectNode.Text);};
                 updateNodes.Click+=delegate{TeamAction("更新全部");};
                 teamHints.SetToolTip(connectNode,"为新计算端生成一次性邀请");
@@ -338,9 +340,9 @@ namespace ComsolCli {
                 teamProgressPage=progress;
                 var devices=ui.teamData.Rows("Devices").ToArray();
                 string title=blank?"团队模式":progress?"作业进度":v.Text("Name");
-                string role=center?"管理中控":controller?"控制端":local?"计算端":"";
+                string role=(local?"本机":"远端")+" · "+(center?"管理中控":controller?"成员控制端":"计算端");
                 var oldTitle=teamHeading.Text;
-                teamHeading.Text=title+(blank?"":center||controller?"    /    "+role:"    /    "+v.Text("Host"));
+                teamHeading.Text=blank?title:role+"    /    "+title+(!center&&!controller?" · "+v.Text("Host"):"");
                 string built=tab+"|"+progress+"|"+ui.activeId+"|"+admin+"|"+center+"|"+controller+"|"+online+"|"+v.Text("Migration")+"|"+scale+"|"+v.Text("Managed")+"|"+v.Text("ServiceReady")+"|"+v.Text("CanBind");
                 string navigation=progress?"全部 我的 上一页 下一页 恢复隐藏":blank?"":controller?"团队概览":
                     center?"团队概览 成员与用量 权限管理 计算与存储 操作记录":admin?"团队概览 成员与用量 权限管理 计算与存储 调度中心 操作记录":"团队概览 调度中心";

@@ -11,7 +11,7 @@ namespace ComsolCli {
         sealed partial class Window {
             // Keep the navigation and commands alive across telemetry refreshes.
             sealed class TeamButton : Button {
-                public bool Selected,Tab;
+                public bool Selected,Tab,GuideItem;
                 public string Symbol;
                 public TeamButton(){
                     DoubleBuffered=true;ResizeRedraw=true;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;
@@ -24,7 +24,7 @@ namespace ComsolCli {
                     var g=e.Graphics;
                     bool danger=Text=="取消作业"||Text=="删除原件"||Text=="解散团队"||Text=="解除绑定";
                     var ink=!Enabled?Slate:danger?Danger:Selected||hot?Ocean:Navy;
-                    g.Clear(hot?Ice:Parent.BackColor);
+                    g.Clear(hot||GuideItem&&Selected?Ice:Parent.BackColor);
                     int size=(int)(Font.GetHeight(g)*.79f),pad=Math.Max(5,size/2);
                     int x=pad;
                     if(!String.IsNullOrEmpty(Symbol)){

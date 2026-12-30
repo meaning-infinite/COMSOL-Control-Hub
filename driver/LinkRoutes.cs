@@ -66,7 +66,7 @@ namespace ComsolCli {
             }else ConnectSaved();
         }
         readonly List<string> routeActions=new List<string>();
-        string RouteName {get{return reverse==null?"校园直连":"飞连 / 组网";}}
+        string RouteName {get{return reverse==null?"校园直连":!online?"自动选路":viaOverlay?"自动 · 飞连 / 组网":"自动 · 校园直连";}}
         static void AddRoute(List<string> labels,List<string> actions,string id,string title){
             actions.Add(id);labels.Add(title);
         }
@@ -99,7 +99,7 @@ namespace ComsolCli {
         }
         // OS routing-table lookup only. This is not proof the peer is reachable.
         string RouteHint(){
-            string intro="两端选同一线路。恢复校园直连无需重新配对。";
+            string intro="校园优先，连接失败自动尝试组网。两端需保存对应线路。";
             if(!personal||reverse==null)return intro;
             try{
                 uint index;
@@ -140,14 +140,15 @@ namespace ComsolCli {
             lock(gate){
                 if(!paired||stage!="waiting"&&stage!="vpnListen"&&stage!="saved"&&stage!="ready")return "";
                 string detail=online?"":note;
+                string roles=personal?"本机控制端  /  远端计算端":"本机计算端  /  远端控制端";
                 if(reverse==null){
-                    if(online)return "校园直连";
-                    return "校园直连 · "+detail+"\n"+(personal?
+                    if(online)return roles+"    /    校园直连";
+                    return roles+"    /    校园直连 · "+detail+"\n"+(personal?
                         "校外连接需在计算端选接收网卡，复制线路到这里。":
                         "校外连接需选择本机接收网卡，再复制线路给控制端。");
                 }
-                string summary=RouteName+" · "+(reverse.Port==0?"正在分配端口":reverse.ToString());
-                if(personal)summary+="\n"+RouteHint();
+                string summary=roles+"    /    "+RouteName+"\n组网"+(personal?"目标 ":"接收 ")+(reverse.Port==0?"正在分配端口":reverse.ToString());
+                if(personal&&(!online||viaOverlay))summary+="\n"+RouteHint();
                 return detail==""?summary:summary+"\n"+detail;
             }
         }
@@ -157,14 +158,14 @@ namespace ComsolCli {
             var options=RouteLabels(routeActions);
             Display("routes",Role+"    "+(online?"已连接":"已选")+" · "+RouteName,
                 RouteHint(),options);
-            focus=reverse==null?0:routeActions.IndexOf(personal?"adapter":"copyVpn");
+            focus=reverse==null?0:Math.Max(0,routeActions.IndexOf(personal?"adapter":"copyVpn"));
         }
         public string[] RouteOptions(){
             lock(gate) { return paired?RouteLabels(new List<string>()):new string[0]; }
         }
         string[] RouteLabels(List<string> actions){
             var options=new List<string>();
-            AddRoute(options,actions,"campus","校园  ·  "+(online&&reverse==null?"已连接 · 返回概览":"恢复校园直连"));
+            AddRoute(options,actions,"campus","校园  ·  "+(online&&reverse==null?"已连接 · 返回概览":reverse!=null?"仅用校园网（清除组网线路）":"恢复校园直连"));
             AddRoute(options,actions,"address","校园  ·  "+(personal?"更换本机接收地址":"粘贴控制端新地址"));
             if(personal)AddRoute(options,actions,"copyCampus","校园  ·  复制接收地址");
             AddRoute(options,actions,"vpn","飞连 / 组网  ·  "+(personal?"粘贴线路并连接":"选择本机接收网卡"));
@@ -179,7 +180,7 @@ namespace ComsolCli {
         }
         void SelectCampus(){
             if(online&&reverse==null){Home();return;}
-            if(personal&&!AddressPresent(CampusEndpoint().Address)){
+            if(personal&&reverse==null&&!AddressPresent(CampusEndpoint().Address)){
                 Interfaces();note="原地址已失效。选择当前校园网地址后，复制给计算端。";return;
             }
             UseRoute(null,"",null);
@@ -189,7 +190,7 @@ namespace ComsolCli {
             if(!IPAddress.TryParse(System.Windows.Forms.Clipboard.GetText().Trim(),out next)||!ValidAddress(next)){
                 note="请先在控制端点击「复制接收地址」。";revision++;return;
             }
-            ReplaceAddress(next);UseRoute(null,"",null);
+            ReplaceAddress(next);UseRoute(reverse,networkId,sourceAddress);
         }
         static IPEndPoint ParseRoute(string text){
             if(!text.StartsWith(RoutePrefix,StringComparison.Ordinal)||text.Length>96)return null;
@@ -245,7 +246,7 @@ namespace ComsolCli {
                         if(!Internal(a.Address))continue;
                         addresses.Add(a.Address);networkIds.Add(n.Id);
                         bool active=reverse!=null&&(personal?n.Id==networkId&&a.Address.Equals(sourceAddress):a.Address.Equals(reverse.Address));
-                        labels.Add(Clean(n.Name)+"    "+a.Address+(active?"    当前":""));
+                        labels.Add(AdapterLabel(n,a.Address)+(active?"    当前":""));
                     }
                 }
                 if(labels.Count==0){note="未发现可用的内网地址。";revision++;return;}
@@ -303,75 +304,130 @@ namespace ComsolCli {
             if(socket!=null)message+=" ("+socket.ErrorCode+")";
             Display("waiting","控制端 · 正在重试",message+" 正在重试。","停止连接","网络线路");
         }
-        void ReverseConnect(X509Certificate2 cert,byte[] secret){
-            int fail=0;
-            while(!stopped){
-                if(fail==0)Display("waiting","控制端 · 正在连接计算端","正在连接计算端 TCP 端口。","停止连接","网络线路");
-                string step="adapter";
-                try{
-                    using(peer=new TcpClient(AddressFamily.InterNetwork)){
-                        if(stopped)return;
-                        BindAdapter(peer);
-                        step="tcp";
-                        var ar=peer.BeginConnect(reverse.Address,reverse.Port,null,null);
-                        using(var done=ar.AsyncWaitHandle){
-                            if(!done.WaitOne(30000))throw new TimeoutException();
-                            peer.EndConnect(ar);
-                        }
-                        step="tls";
-                        Configure(peer);
-                        using(var tls=new SslStream(peer.GetStream(),false)){
-                            tls.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);
-                            step="pair";
-                            if(!Same(ReadBytes(new BinaryReader(tls),32),secret))throw new AuthenticationException();
-                            tls.WriteByte(1);tls.Write(secret,0,secret.Length);
-                            if(!RunSession(tls))return;
+        // One owner for both sockets. The worker chooses a path and sends the TLS
+        // ClientHello. The controller waits for data on the outbound socket so a
+        // queued TCP connection cannot steal the session from the campus path.
+        volatile bool viaOverlay;
+        TcpClient PickConnection(IPEndPoint campus,bool preferIncoming){
+            IPEndPoint target=personal?reverse:campus;
+            TcpClient outgoing=null;
+            IAsyncResult pending=null;
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            long start=personal&&listener!=null?1200:0;
+            if(preferIncoming&&listener!=null)start=3000;
+            long nextBind=3000;
+            bool checkedCampus=false;
+            try{
+                while(!stopped){
+                    long now=clock.ElapsedMilliseconds;
+                    if(listener==null&&now>=nextBind){
+                        TryReceiver(campus);
+                        nextBind=now+5000;
+                    }
+                    bool incoming=false;
+                    if(listener!=null){
+                        try{incoming=listener.Pending();}
+                        catch(SocketException){listener.Stop();listener=null;}
+                    }
+                    // A late controller may have just brought up its campus listener.
+                    // Give it one fresh attempt even during the worker's retry delay.
+                    if(incoming&&!personal&&!preferIncoming&&!checkedCampus){
+                        checkedCampus=true;
+                        if(outgoing==null)start=now;
+                    }
+                    bool campusFailed=outgoing==null&&now<start;
+                    bool campusSlow=outgoing!=null&&now-start>=1600&&pending!=null&&!pending.IsCompleted;
+                    if(incoming&&(personal||preferIncoming||campusFailed||campusSlow)){
+                        viaOverlay=!personal;
+                        return listener.AcceptTcpClient();
+                    }
+                    if(outgoing==null&&now>=start){
+                        string step=personal?"adapter":"tcp";
+                        try{
+                            outgoing=new TcpClient(AddressFamily.InterNetwork);
+                            if(personal)BindAdapter(outgoing);
+                            step="tcp";
+                            pending=outgoing.BeginConnect(target.Address,target.Port,null,null);
+                            start=now;
+                        }catch(Exception ex){
+                            if(!(ex is SocketException||ex is InvalidOperationException))throw;
+                            if(outgoing!=null)outgoing.Close();
+                            outgoing=null;start=now+3000;
+                            if(personal)RetryVpn(step,ex,step=="adapter"?"指定的网卡或地址不可用，请连接 VPN 或更换出站网卡。":"组网暂时不可用，仍在等待校园直连。");
                         }
                     }
-                    fail=0;
-                }catch(InvalidOperationException ex){
-                    if(step!="adapter")throw;
-                    RetryVpn(step,ex,"指定的网卡或地址不可用，请连接 VPN 或更换出站网卡。");
-                }catch(SocketException ex){
-                    RetryVpn(step,ex,step=="adapter"?"无法绑定出站网卡。":ConnectFailure(ex.SocketErrorCode));
-                }catch(TimeoutException ex){
-                    RetryVpn(step,ex,ConnectFailure(SocketError.TimedOut));
-                }catch(AuthenticationException ex){
-                    if(!stopped){
-                        LogLink("link.error","failed",ex,"step",step);
-                        Saved(step=="pair"?"TCP 已接通，配对验证失败。请核对是否复制了对应设备的线路。":
-                            "TCP 已接通，TLS 验证失败。请核对计算端和端口。");
+                    if(outgoing!=null){
+                        try{
+                            if(pending!=null&&pending.IsCompleted){
+                                outgoing.EndConnect(pending);
+                                pending=null;
+                            }
+                            if(pending==null&&(!personal||outgoing.Client.Poll(0,SelectMode.SelectRead))){
+                                viaOverlay=personal;
+                                TcpClient selected=outgoing;outgoing=null;
+                                return selected;
+                            }
+                            if(now-start>8000)throw new SocketException((int)SocketError.TimedOut);
+                        }catch(SocketException ex){
+                            if(personal)RetryVpn("tcp",ex,ConnectFailure(ex.SocketErrorCode));
+                            outgoing.Close();outgoing=null;start=now+2500;
+                        }
                     }
-                    return;
-                }catch(IOException ex){
-                    RetryVpn(step,ex,step=="pair"?"TCP 已接通，配对验证中断，请核对设备。":"TCP 已接通，TLS 握手中断，请核对端口。");
+                    Thread.Sleep(80);
                 }
-                WaitBeforeRetry(fail++);
+                return null;
+            }finally{if(outgoing!=null)outgoing.Close();}
+        }
+        void TryReceiver(IPEndPoint campus){
+            try{
+                if(!OpenListener(personal?campus:reverse))return;
+            }catch(SocketException){
+                // A missing interface must not disable the other route.
+                if(!personal)Display("waiting","计算端 · 自动选路","组网接收地址暂不可用，正在尝试校园直连。","停止连接","网络线路");
+                return;
+            }
+            lock(gate){
+                if(stopped||personal)return;
+                if(reverse.Port==0)SaveRoute((IPEndPoint)listener.LocalEndpoint,"");
+                Display("vpnListen","计算端 · 自动选路","首次配置请复制线路给控制端。校园直连可用时优先使用。","复制线路","停止连接","网络线路");
             }
         }
-        void ReverseListen(byte[] pin,byte[] secret){
-            if(!OpenListener(reverse))return;
-            lock(gate){
-                if(stopped)return;
-                if(reverse.Port==0)SaveRoute((IPEndPoint)listener.LocalEndpoint,"");
-            }
+        void AutoConnect(IPEndPoint campus,X509Certificate2 cert,byte[] pin,byte[] secret){
             int rejected=0;
+            bool preferIncoming=false;
             while(!stopped){
-                Display("vpnListen","计算端 · 等待控制端","首次使用此线路时，将地址复制给控制端。","复制线路","停止连接","网络线路");
-                while(!stopped&&!listener.Pending())Thread.Sleep(150);
-                if(stopped)return;
-                if(++rejected>8)throw new AuthenticationException();
-                using(peer=listener.AcceptTcpClient()){
+                if(listener==null)TryReceiver(campus);
+                if(personal)Display("waiting","控制端 · 自动选路","优先校园直连，不通时尝试已保存的组网线路。","停止连接","网络线路");
+                using(peer=PickConnection(campus,preferIncoming)){
+                    if(stopped||peer==null)return;
+                    preferIncoming=false;
                     Configure(peer);
-                    using(var tls=new SslStream(peer.GetStream(),false,delegate(object o,X509Certificate cert,X509Chain chain,SslPolicyErrors errors){
-                        return cert!=null&&Same(pin,Hash(cert.GetRawCertData()));
+                    using(var tls=personal?new SslStream(peer.GetStream(),false):new SslStream(peer.GetStream(),false,delegate(object o,X509Certificate remote,X509Chain chain,SslPolicyErrors errors){
+                        return remote!=null&&Same(pin,Hash(remote.GetRawCertData()));
                     })){
                         try{
-                            tls.AuthenticateAsClient("ctui.invalid",null,SslProtocols.Tls12,false);
-                            tls.Write(secret,0,secret.Length);
-                            if(tls.ReadByte()!=1||!Same(ReadBytes(new BinaryReader(tls),32),secret))continue;
-                        }catch(IOException){continue;}catch(AuthenticationException){continue;}
+                            if(personal){
+                                tls.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);
+                                if(!Same(ReadBytes(new BinaryReader(tls),32),secret))throw new AuthenticationException();
+                                tls.WriteByte(1);tls.Write(secret,0,secret.Length);
+                            }else{
+                                tls.AuthenticateAsClient("ctui.invalid",null,SslProtocols.Tls12,false);
+                                tls.Write(secret,0,secret.Length);
+                                if(tls.ReadByte()!=1||!Same(ReadBytes(new BinaryReader(tls),32),secret))throw new AuthenticationException();
+                            }
+                        }catch(Exception ex){
+                            if(stopped)return;
+                            if(!(ex is AuthenticationException||ex is IOException||ex is SocketException))throw;
+                            if(ex is AuthenticationException&&++rejected>=8){
+                                Saved("线路验证失败，请核对设备与保存的地址。");return;
+                            }
+                            preferIncoming=viaOverlay==personal;
+                            LogLink("link.retry","failed",ex,"step","tls");
+                            WaitBeforeRetry(0);
+                            continue;
+                        }
                         rejected=0;
+                        if(viaOverlay==personal&&listener!=null){listener.Stop();listener=null;}
                         if(!RunSession(tls))return;
                     }
                 }
