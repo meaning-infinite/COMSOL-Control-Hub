@@ -358,6 +358,7 @@ try {
             Device=$ui.ActiveDeviceId;Title='光子器件与集成光学研究组';Online=$true
             Devices=@(@{Id='worker';Name='计算端 A';Online=$true})
             View=@{Name='光子器件与集成光学研究组';Center=$true;Admin=$true;CanBind=$true;Me='owner'
+                OwnerId='owner';CenterAccess=@{Member='owner';Mask=7;Agent=31}
                 Members=@(@{Id='owner';Name='林晓';Role='管理员';Enabled=$true},
                     @{Id='user';Name='陈思远';Role='成员';Enabled=$true},
                     @{Id='guest';Name='王雨';Role='成员';Enabled=$false})

@@ -25,6 +25,7 @@ function Start-TeamOffer($hub,$c,$cmd) {
     if ($cmd.Op -eq '邀请成员') {
         $m=$c.Members | Where-Object {$_.Id -ceq $cmd.Id -and $_.Enabled}
         if (!$m) {throw '请选择已启用的成员'}
+        if ($m.Id -ceq $c.Local) {throw '本机成员已接入，无需邀请'}
         $targets=@(Get-CenterWorkers $hub $c)
         if (!$targets.Count) {throw '请先接入至少一台计算端'}
         if (@($targets | Where-Object {!$_.State.Frame.Team.TeamJoin -or !$_.State.Frame.Team.RootSelected}).Count) {throw '请先升级在线计算端并选择团队根目录'}

@@ -5,7 +5,8 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
     if ($actor.Role -eq '待同步') {
         return @{UnlimitedLease=1;TeamId='';Renew=$c.Authority;Me='center';Host=$c.Host;Name=$c.Name;Jobs=@();Groups=@();Bound=$false}
     }
-    $admin=$actor.Role -in '管理员','负责人'
+    $console=!$c.CenterPair -and $actor.Id -ceq $c.Local
+    $admin=$console -or $actor.Role -in '管理员','负责人'
     $managed=[bool]$c.CenterPair
     $q=@(if ($managed) {Get-Queue | Where-Object {$_.teamKey -and $_.teamId -ceq $c.Authority}})
     $active=@($q | Where-Object status -In 'running','pending')
@@ -34,6 +35,9 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
     $page=[math]::Min($page,[math]::Max(0,[int][math]::Floor(($sorted.Count-1)/80)))
     $names=@{}
     foreach($person in $c.Members){$names[$person.Id]=$person.Name}
+    $centerGrant=Get-CenterAccess $c
+    $ownerId=Get-TeamOwnerId $c
+    if ($centerGrant.Member) {$names['center']=$names[$centerGrant.Member]}
     $view=@{TeamId=$c.Authority;Name=$c.Name;Host=$c.Host;Me=$actor.Id;Role=$actor.Role;Admin=$admin
         Rev=Get-TeamRevision $q;Version=$c.Revision;Running=@($active | Where-Object status -EQ running).Count
         Pending=$plan.Count;Page=$page;Total=$sorted.Count;Today=0;Notify=$c.Notify;Bound=[bool]$c.Authority
@@ -90,15 +94,20 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
             Ahead=[int]$t.Ahead;Position=[int]$t.Position;CanRead=$mine;Request=$(if($mine){$j.requestId})}
     })
     if ($admin) {
-        $view.Members=@($c.Members)
+        $view.OwnerId=$ownerId
+        $view.Members=@($c.Members | Where-Object Role -NE '负责人')
+        if ($centerGrant.Member) {$view.CenterAccess=$centerGrant}
+        $view.Joined=@(@($centerGrant.Member)+@($c.Bindings | Where-Object Pair -CIn @($script:TeamPairs.Id) | ForEach-Object Member) | Where-Object {$_} | Sort-Object -Unique)
         $view.Quotas=@($c.Quotas)
         $view.Root=$c.Root
         $view.Pairs=@($script:TeamPairs)
-        $view.CanBind=$managed -and $actor.Id -in 'center',$c.Local
-        if ($view.CanBind) {
+        $view.CanBind=$managed -and $actor.Id -in 'center',$c.Local,$ownerId
+        $view.SelfAgent=$managed -and !$view.CanBind -and [bool]$actor.Pair
+        if ($view.CanBind -or $view.SelfAgent) {
             # Never put the trusted management connection in the editable list.
             $view.Access=@(foreach($p in $script:TeamPairs) {
                 if (!$p.Id -or $p.Id -ceq $c.CenterPair) {continue}
+                if ($view.SelfAgent -and $p.Id -cne $actor.Pair) {continue}
                 $binding=$c.Bindings | Where-Object Pair -CEQ $p.Id | Select-Object -First 1
                 $origin=$c.PairOwners | Where-Object Pair -CEQ $p.Id | Select-Object -First 1
                 @{Pair=$p.Id;Name=$(if ($binding) {$binding.Name} else {$p.Name});Host=$c.Host
@@ -120,7 +129,8 @@ function Get-TeamSnapshot($c,$actor,[int]$page=0,$filter=$null) {
                 if ($j.status -eq 'done') {$ok++}
                 if ($j.status -eq 'failed') {$failed++}
             }
-            @{Id=$entry.Name;Started=$started;Done=$ok;Failed=$failed;WaitMinutes=$wait;Name=$entry.Group[-1].ownerName;Count=$entry.Count;Hours=[math]::Round($hours,2);Cores=[math]::Round($cores,2)
+            $personId=if ($entry.Name -ceq 'center' -and $centerGrant.Member) {$centerGrant.Member} else {$entry.Name}
+            @{Id=$personId;Started=$started;Done=$ok;Failed=$failed;WaitMinutes=$wait;Name=$entry.Group[-1].ownerName;Count=$entry.Count;Hours=[math]::Round($hours,2);Cores=[math]::Round($cores,2)
               Wait=[math]::Round($wait/[math]::Max(1,$started),1);Rate=$(if($ok+$failed){'{0:P0}' -f ($ok/($ok+$failed))}else{'—'})}
         })
     }
@@ -137,6 +147,14 @@ function Test-TeamNumber($v,[int]$min,[int]$max) {
     if ([string]$v -notmatch '^\d+$' -or [long]$v -lt $min -or [long]$v -gt $max) {throw "数值需在 $min 到 $max 之间"}
     [int]$v
 }
+function Set-CenterAccess($c,$grant) {
+    $owner=$c.Members | Where-Object {$_.Id -ceq $grant.Member -and $_.Enabled -and $_.Role -in '管理员','成员'}
+    if (@($owner).Count -ne 1 -or !$owner) {throw '管理中控成员无效'}
+    $mask=Test-TeamNumber $grant.Mask 1 7
+    if (!($mask -band 1)) {throw '管理中控须保留查看权限以同步授权'}
+    $access=@{Member=$owner.Id;Mask=$mask;Agent=(Test-TeamNumber $grant.Agent 0 31)}
+    $c | Add-Member -NotePropertyName CenterAccess -NotePropertyValue $access -Force
+}
 function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
     if (!$actor) {throw '团队授权已失效'}
     $op=$cmd.Op
@@ -150,7 +168,8 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
     }
     if ($op -eq '翻页') {$state.Page=Test-TeamNumber $cmd.Page 0 100000;return}
     if ($op -in '加急','撤回','取消','批准','暂停','恢复','换组','排序') {Set-TeamOrder $c $actor $cmd;return}
-    if ($actor.Role -notin '管理员','负责人','待同步') {throw '需要管理权限'}
+    $console=!$c.CenterPair -and $actor.Id -ceq $c.Local
+    if (!$console -and $actor.Role -notin '管理员','负责人','待同步') {throw '需要管理权限'}
     if ($op -in '接收成员','解散') {
         if (!$c.CenterPair -or $actor.Id -cne 'center' -or !$c.Authority -or $cmd.Id -cne $c.Authority) {throw '仅限已认证的管理中控'}
         if ($op -eq '解散') {
@@ -173,9 +192,14 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
         $c.Authority=$cmd.Id;$c.Name=[ComsolCli.TeamStore]::Label($cmd.Name)
         $c.Members=@($c.Members | Where-Object Id -CEQ $c.Local)
         foreach($m in $cmd.Members){
-            if ($m.Id -cnotmatch '^[0-9a-f]{32}$' -or $m.Id -ceq $c.Local -or $m.Role -notin '管理员','成员') {throw '成员资料无效'}
+            if ($m.Id -cnotmatch '^[0-9a-f]{32}$' -or $m.Id -cin $c.Members.Id -or $m.Role -notin '管理员','成员') {throw '成员资料无效'}
             $c.Members+=@([pscustomobject]@{Id=$m.Id;Name=[ComsolCli.TeamStore]::Label($m.Name);Role=$m.Role;Enabled=[bool]$m.Enabled})
         }
+        if ($cmd.OwnerId) {
+            if (!($c.Members | Where-Object {$_.Id -ceq $cmd.OwnerId -and $_.Role -eq '管理员' -and $_.Enabled})) {throw '所有者资料无效'}
+            $c | Add-Member -NotePropertyName OwnerId -NotePropertyValue $cmd.OwnerId -Force
+        }
+        if ($null -ne $cmd.CenterAccess) {Set-CenterAccess $c $cmd.CenterAccess}
         $c.Hours=Test-TeamNumber $cmd.Hours 0 168
         $c.Expires=if ($c.Hours) {[datetimeoffset]::UtcNow.AddHours($c.Hours).ToString('o')} else {[datetimeoffset]::MaxValue.ToString('o')}
         Save-Team $c ''
@@ -189,8 +213,17 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
             elseif ($actor.Id -ceq $c.Local) {$c.Name=$label}
             else {throw '请在管理中心修改团队名称'}
         }
+        '转让所有权' {
+            if (!$console -or $c.Closing -or $cmd.TeamId -cne $c.Id -or $cmd.OwnerId -cne (Get-TeamOwnerId $c)) {throw '请在管理中控刷新后重试'}
+            $next=$c.Members | Where-Object {$_.Id -ceq $cmd.Id -and $_.Enabled}
+            if (!$next -or $next.Id -ceq $cmd.OwnerId) {throw '请选择其他已启用成员'}
+            $next.Role='管理员'
+            $c | Add-Member -NotePropertyName OwnerId -NotePropertyValue $next.Id -Force
+            Save-Team $c "$($actor.Name)  转让所有权给 $($next.Name)"
+            return
+        }
         '成员' {
-            if ($c.CenterPair -or $actor.Role -ne '管理员') {throw '请在管理中心管理成员'}
+            if (!$console) {throw '请在管理中心管理成员'}
             $label=[ComsolCli.TeamStore]::Label($cmd.Name)
             if ($label -in '团队共享','管理中心','本机负责人') {throw '此名称已用于系统目录或角色'}
             if (@($c.Members | Where-Object {$_.Id -ne $cmd.Id -and $_.Name -eq $label}).Count){throw '成员重名'}
@@ -202,15 +235,30 @@ function Invoke-TeamAction($c,$actor,$cmd,$state=$null) {
             else {
                 $m=$c.Members | Where-Object Id -CEQ $cmd.Id
                 if (!$m -or $cmd.Role -notin '管理员','成员') {throw '未知成员或角色'}
-                if (!$cmd.Enabled -or $cmd.Role -ne '管理员') {
-                    if ($m.Id -eq $c.Local) {throw '请先迁移管理中心'}
-                    if (!@($c.Members | Where-Object {$_.Id -ne $m.Id -and $_.Enabled -and $_.Role -eq '管理员'}).Count) {throw '须保留管理员'}
-                }
+                if ($m.Id -ceq (Get-TeamOwnerId $c) -and (!$cmd.Enabled -or $cmd.Role -ne '管理员')) {throw '请先转让团队所有权'}
+                if ($m.Id -ceq $c.Local -and !$cmd.Enabled) {throw '请先迁移管理中控'}
                 $m.Name=$label;$m.Role=$cmd.Role;$m.Enabled=[bool]$cmd.Enabled
             }
         }
+        '中控权限' {
+            if ($c.CenterPair -or $actor.Id -cne $c.Local -or $cmd.Member -cne $c.Local -or $cmd.Id -cne $c.Id -or $c.Closing) {
+                throw '仅管理中控本机可修改本人权限'
+            }
+            Set-CenterAccess $c $cmd
+        }
+        '本人Agent' {
+            if (!$c.CenterPair -or !$actor.Pair -or $actor.Role -ne '管理员' -or $actor.Pair -cne $cmd.Pair -or
+                $actor.Pair -ceq $c.CenterPair -or $cmd.Member -cne $actor.Id) {throw '仅可调整本人的 Agent 权限'}
+            $binding=$c.Bindings | Where-Object {$_.Pair -ceq $actor.Pair -and $_.Member -ceq $actor.Id}
+            if (!$binding) {throw '请刷新设备授权'}
+            $agent=Test-TeamNumber $cmd.Agent 0 15
+            if (($agent -band 7 -band (-bnot [int]$binding.Mask)) -ne 0) {throw 'Agent 权限不能超出本人的作业权限'}
+            $binding.Agent=([int]$binding.Agent -band 16) -bor $agent
+            Save-Team $c "$($actor.Name)  修改本人 Agent 权限"
+            return
+        }
         '绑定' {
-            if (!$c.CenterPair -or $actor.Id -notin 'center',$c.Local -or $cmd.Pair -ceq $c.CenterPair -or $cmd.Pair -cnotin @($script:TeamPairs.Id)) {throw '请选择本机已配对的控制端'}
+            if (!$c.CenterPair -or $actor.Id -notin 'center',$c.Local,(Get-TeamOwnerId $c) -or $cmd.Pair -ceq $c.CenterPair -or $cmd.Pair -cnotin @($script:TeamPairs.Id)) {throw '请选择本机已配对的控制端'}
             $bindings=@($c.Bindings | Where-Object Pair -CNE $cmd.Pair)
             if ($cmd.Member) {
                 $m=$c.Members | Where-Object Id -CEQ $cmd.Member

@@ -300,6 +300,12 @@ try {
     $script:TeamDb.Backup((Join-Path $Root 'backup.db'))
     Assert-Team (!(Get-TeamActor $c ('a'*32))) 'anonymous denied'
     $center=Get-TeamSnapshot $c $actor
+    Assert-Team ($center.OwnerId -ceq $c.Local -and $center.Members.Count -eq 2 -and $center.Joined.Count -eq 1 -and $center.Joined[0] -ceq $c.Local) 'creator joined, second member awaits binding'
+    $old.PSObject.Properties.Remove('OwnerId')
+    Assert-Team ((Get-TeamOwnerId $old) -ceq $old.Local) 'legacy creator retains ownership'
+    $failed=$false
+    try {Start-TeamOffer @{} $c @{Op='邀请成员';Id=$c.Local;Version=$c.Revision}} catch {$failed=$_.Exception.Message -like '*无需邀请*'}
+    Assert-Team $failed 'no self invitation'
     Assert-Team ($center.Center -and !$center.Worker -and !$center.Groups.Count) 'management host has no processor groups'
     $fakeUi=[pscustomobject]@{ActiveDeviceId='local';Payload=$null}
     $fakeUi | Add-Member ScriptMethod TakeTeam {return ''}
@@ -315,6 +321,14 @@ try {
     $out=$fakeUi.Payload
     Assert-Team ($out.View.Center -and $out.Devices.Count -eq 1 -and $out.Devices[0].Id -eq 'cpu' -and $out.View.Groups[0].Device -eq 'cpu') 'center aggregates authorized workers only'
     Assert-Team ($out.View.Stats[0].Id -eq $c.Local -and $out.View.Stats[0].Count -eq 4) 'center submissions map to administrator'
+    $rosterWorker=@{Id='joined';Link=@{Online=$true;Paired=$true;Personal=$true};State=@{Frame=@{Team=@{
+        TeamId=$c.Id;Me='center';CanBind=$true;Access=@(@{Member=$c.Members[1].Id},@{Member=$c.Members[1].Id})}}}}
+    $rosterHub=@{Devices=@{joined=$rosterWorker}}
+    Assert-Team (@(Get-CenterJoined $rosterHub $c).Count -eq 2) 'count member only once across bindings'
+    $rosterWorker.Link.Online=$false
+    Assert-Team (@(Get-CenterJoined $rosterHub $c).Count -eq 2) 'confirmed member retained offline'
+    $rosterWorker.Link.Online=$true;$rosterWorker.State.Frame.Team.Access=@()
+    Assert-Team (@(Get-CenterJoined $rosterHub $c).Count -eq 1) 'unbind removes confirmed member'
     Assert-Team ($out.Devices[0].Solvers -eq '6.2 · 6.4' -and $out.Pool -eq '6.2|6.4') 'center version list'
     # Paired over campus or overlay, the next published frame includes storage after the first scan.
     $remoteFrame.Storage=@(
@@ -353,7 +367,36 @@ try {
     Assert-Team ((Read-Team).Name -eq '光学组') 'settings never rename a team'
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='改名';Name=$priorName;Version=$c.Revision})
     Assert-Team (!$c.Root) 'management host has no implicit worker directory'
+    & {
+        $cfg=Read-Team
+        $grant=@{Op='中控权限';Id=$cfg.Id;Member=$cfg.Local;Mask=7;Agent=31;Version=$cfg.Revision}
+        Invoke-TeamAction $cfg $actor $grant
+        Assert-Team ((Get-CenterAccess (Read-Team)).Agent -eq 31 -and !$cfg.Bindings.Count) 'persist own Agent grant without fake pairing'
+        foreach ($invalid in @(@{Mask=2;Agent=31},@{Mask=7;Agent=32},@{Mask=7;Agent=3;Member=$cfg.Members[1].Id})){
+            $bad=$grant.Clone();$bad.Version=$cfg.Revision
+            foreach($k in $invalid.Keys){$bad[$k]=$invalid[$k]}
+            $failed=$false
+            try {Invoke-TeamAction $cfg $actor $bad}catch{$failed=$true}
+            Assert-Team $failed 'reject invalid grant and identity'
+        }
+        $demote=@{Op='成员';Id=$cfg.Local;Name=$actor.Name;Role='成员';Enabled=$true;Version=$cfg.Revision}
+        $failed=$false
+        try {Invoke-TeamAction $cfg $actor $demote}catch{$failed=$true}
+        Assert-Team $failed 'must transfer before demotion'
+        $other=$cfg.Members[1].Id
+        Invoke-TeamAction $cfg $actor @{Op='转让所有权';TeamId=$cfg.Id;OwnerId=$cfg.Local;Id=$other;Version=$cfg.Revision}
+        $demote.Version=$cfg.Revision
+        Invoke-TeamAction $cfg $actor $demote
+        $cfg=Read-Team
+        Assert-Team ($cfg.OwnerId -ceq $other -and (Get-TeamActor $cfg '').Role -eq '成员' -and $cfg.CenterAccess.Member -ceq $cfg.Local) 'role changes keep device and owner distinct'
+        Invoke-TeamAction $cfg (Get-TeamActor $cfg '') @{Op='转让所有权';TeamId=$cfg.Id;OwnerId=$other;Id=$cfg.Local;Version=$cfg.Revision}
+        Invoke-TeamAction $cfg (Get-TeamActor $cfg '') @{Op='成员';Id=$other;Name='李四';Role='成员';Enabled=$true;Version=$cfg.Revision}
+    }
+    $c=Read-Team
     $c.CenterPair='f'*32;$c.Authority=$c.Id
+    $c.Members[0].Role='负责人'
+    $c.PSObject.Properties.Remove('CenterAccess')
+    $c.OwnerId=$null
     $c.Root=Initialize-TeamRoot (Join-Path $Root 'TeamData');$c.RootSelected=$true
     $script:TeamPairs=@(@{Id='a'*32})
     Invoke-TeamAction $c $actor ([pscustomobject]@{Op='绑定';Pair='a'*32;Member=$c.Members[1].Id;Name='Lab · 01';Version=$c.Revision;Mask=7;Agent=0})
@@ -361,13 +404,18 @@ try {
     try {Invoke-TeamAction $c $actor ([pscustomobject]@{Op='绑定';Pair='a'*32;Member=$c.Members[1].Id;Name='Invalid';Version=$c.Revision;Mask=8;Agent=0})}catch{$rejected=$true}
     Assert-Team ($rejected -and $c.Bindings.Count -eq 1 -and $c.Bindings[0].Name -eq 'Lab · 01') 'invalid grant preserves previous binding'
     Assert-Team (!(Get-TeamActor $c ('a'*32))) 'lease expired'
-    $sync=[pscustomobject]@{Op='同步';Id=$c.Authority;Members=@($c.Members[1]);Hours=0;Name=$c.Name}
+    $creator=[guid]::NewGuid().ToString('N')
+    $sync=[pscustomobject]@{Op='同步';Id=$c.Authority;Members=@(@{Id=$creator;Name='组长';Role='管理员';Enabled=$true},$c.Members[1]);Hours=0;Name=$c.Name
+        OwnerId=$creator;CenterAccess=@{Member=$creator;Mask=7;Agent=31}}
     Invoke-TeamAction $c (Get-TeamActor $c $c.CenterPair) $sync
     $c=Read-Team
     Assert-Team ((Get-TeamActor $c ('a'*32)) -and [datetimeoffset]::Parse($c.Expires).Year -eq 9999) 'unlimited lease only after authenticated sync'
+    Assert-Team ((Get-TeamActor $c $c.CenterPair).Agent -eq 31) 'worker applies center Agent grant'
+    $sync.CenterAccess.Agent=16
     $sync.Hours=24
     Invoke-TeamAction $c (Get-TeamActor $c $c.CenterPair) $sync
     Assert-Team ([datetimeoffset]::Parse($c.Expires) -lt [datetimeoffset]::UtcNow.AddHours(25)) 'optional finite lease'
+    Assert-Team ((Get-TeamActor (Read-Team) $c.CenterPair).Agent -eq 16) 'worker applies Agent revocation'
 
     $member=Get-TeamActor $c ('a'*32)
     Assert-Team ($member.Name -eq '李四' -and $member.Agent -eq 0) 'member binding'
@@ -400,7 +448,7 @@ try {
     [IO.File]::AppendAllText((Join-Path $source 'two'),'edit')
     Assert-Team ($task.RemoveVerified() -eq 1 -and [IO.File]::Exists((Join-Path $source 'two'))) 'keep changed original'
     $script:sample=@(foreach($i in 1..1000){
-        [pscustomobject]@{teamKey=[guid]::NewGuid().ToString('N');teamId=$c.Authority;ownerId=$c.Members[$i%2].Id;ownerName=$c.Members[$i%2].Name
+        [pscustomobject]@{teamKey=[guid]::NewGuid().ToString('N');teamId=$c.Authority;ownerId=$c.Members[1+$i%2].Id;ownerName=$c.Members[1+$i%2].Name
           teamRev=0;jobDir=$Root;displayName="光栅扫描 $i";status=$(if($i -lt 3){'running'}elseif($i -lt 7){'pending'}else{'done'})
           mode='solve';started=$(if($i -gt 6 -or $i -lt 3){[datetimeoffset]::Now.AddMinutes(-32).ToString('o')});created=[datetimeoffset]::Now.AddMinutes(-42).ToString('o');duration=1600;cpuGroup=0;cores=6;teamRule=$(if($i -eq 2){'加急并行'})}
     })
@@ -410,10 +458,27 @@ try {
     }
     $script:TeamPairs+=@(@{Id=$c.CenterPair;Name='管理中心'})
     $v=Get-TeamSnapshot $c $actor 0
+    Assert-Team ($v.Members.Count -eq 2 -and '负责人' -notin $v.Members.Role -and $v.Joined.Count -eq 2) 'no machine account in roster'
     Assert-Team ($v.CanBind -and $v.Access.Count -eq 1 -and $v.Access[0].Mask -eq 7 -and $v.Access[0].Member -ceq $member.Id) 'permissions exclude center and reflect saved grants'
     $denied=$false
     try {Invoke-TeamAction $c $member ([pscustomobject]@{Op='绑定';Version=$c.Revision;Pair='a'*32})}catch{$denied=$true}
     Assert-Team $denied 'ordinary member cannot change permissions'
+    $sync.Members[1].Role='管理员'
+    Invoke-TeamAction $c (Get-TeamActor $c $c.CenterPair) $sync
+    $manager=Get-TeamActor $c ('a'*32)
+    $managerView=Get-TeamSnapshot $c $manager
+    Assert-Team ($managerView.SelfAgent -and !$managerView.CanBind -and $managerView.Access.Count -eq 1) 'administrator may edit only their own Agent'
+    $personal=@{Op='本人Agent';Version=$c.Revision;Member=$manager.Id;Pair=$manager.Pair;Agent=7}
+    Invoke-TeamAction $c $manager $personal
+    Assert-Team ((Get-TeamActor (Read-Team) $manager.Pair).Agent -eq 7) 'administrator Agent permission saved'
+    $personal.Version=$c.Revision;$personal.Pair=$c.CenterPair
+    $denied=$false
+    try {Invoke-TeamAction $c $manager $personal} catch {$denied=$true}
+    Assert-Team $denied 'administrator cannot edit another Agent'
+    $sync.Members[1].Role='成员'
+    Invoke-TeamAction $c (Get-TeamActor $c $c.CenterPair) $sync
+    $member=Get-TeamActor $c $manager.Pair
+    Assert-Team ($member.Role -eq '成员' -and $member.Agent -eq 7) 'role change preserves existing grants'
     Assert-Team ($v.Jobs.Count -eq 80 -and $v.Total -eq 1000) 'queue pages'
     $filtered=Get-TeamSnapshot $c $actor 0 @{Search='光栅扫描 279'}
     Assert-Team ($filtered.Total -eq 1 -and $filtered.Jobs[0].Name -eq '光栅扫描 279') 'search all pages'
@@ -496,6 +561,19 @@ try {
                     Assert-Team ($history.Rows.Count -gt 0 -and $history.Rows.Count -le 100) 'clear history filter'
                 }
                 if ($i -eq 6) {
+                    $savedAccess=$center.Access;$savedStats=$center.Stats
+                    $center.Access=@();$center.Stats=@()
+                    $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress));$form.Render()
+                    Assert-Team ((Get-BoardControl 'metricValues')[0] -eq '1 / 2' -and $grid.Rows[0].Cells[1].Value -eq '所有者' -and
+                        $grid.Rows[0].Cells[2].Value -eq '已接入' -and $grid.Rows[0].Cells['actions'].Value -eq '权限' -and
+                        $grid.Rows[1].Cells[2].Value -eq '待接入') 'owner joined automatically, second person pending'
+                    $img=[Drawing.Bitmap]::new($form.Width,$form.Height)
+                    $form.DrawToBitmap($img,[Drawing.Rectangle]::new(0,0,$form.Width,$form.Height))
+                    $img.Save((Join-Path $Gallery "team-$Dpi-owner.png"),[Drawing.Imaging.ImageFormat]::Png)
+                    $img.Dispose()
+                    $center.Access=$savedAccess;$center.Stats=$savedStats
+                    $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress));$form.Render()
+                    Assert-Team ((Get-BoardControl 'metricValues')[0] -eq '2 / 2' -and $grid.Rows[1].Cells['actions'].Value -match '转让') 'joined after binding'
                     (Get-BoardControl 'addPerson').PerformClick()
                     Assert-Team ((Get-BoardControl 'teamEditor').Visible -and (Get-BoardControl 'editName').Text -eq '') 'create inline'
                     (Get-BoardControl 'editName').Text='测试成员'
@@ -510,7 +588,15 @@ try {
                     $teamData.Title='超长课题组名称与多尺度计算联合研究实验室'
                     $ui.SetTeam(($teamData|ConvertTo-Json -Depth 9 -Compress))
                     $form.Render()
-                    Assert-Team ($grid.Rows.Count -gt 0 -and $grid.Rows[0].Tag.PendingMember) 'members without online pair remain visible'
+                    Assert-Team ($grid.Rows.Count -eq 2 -and $grid.Rows[0].Tag.CenterGrant -and $grid.Rows[1].Tag.PendingMember -and (Get-BoardControl 'metricValues')[1] -eq '1 / 2') 'self and one pending member'
+                    $grid.CurrentCell=$grid.Rows[0].Cells[0]
+                    $type.GetMethod('BeginRow',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($false))
+                    Assert-Team (!(Get-BoardControl 'unbind').Visible -and !(Get-BoardControl 'editChoice').Enabled) 'cannot unbind or reassign center'
+                    (Get-BoardControl 'accessRights')[4].PerformClick()
+                    (Get-BoardControl 'editSave').PerformClick()
+                    $own=$ui.TakeTeam()|ConvertFrom-Json
+                    Assert-Team ($own.Op -eq '中控权限' -and $own.Agent -eq 17 -and $own.Member -ceq $center.Me -and !$own.Pair) 'center Agent command'
+                    $grid.CurrentCell=$grid.Rows[1].Cells[0]
                     $type.GetMethod('BeginRow',[Reflection.BindingFlags]'Instance,NonPublic').Invoke($form,@($false))
                     Assert-Team (!(Get-BoardControl 'teamEditor').Visible) 'no synthetic grant for missing device'
                     $img=[Drawing.Bitmap]::new($form.Width,$form.Height)
@@ -528,7 +614,7 @@ try {
                 }
                 if ($i -in 6,7) {
                     $grid=Get-BoardControl 'tg'
-                    $grid.CurrentCell=$grid.Rows[$(if($i -eq 6){1}else{0})].Cells[0]
+                    $grid.CurrentCell=$grid.Rows[1].Cells[0]
                     $beginRow=$type.GetMethod('BeginRow',[Reflection.BindingFlags]'Instance,NonPublic')
                     $beginRow.Invoke($form,@($false))
                     $editor=Get-BoardControl 'teamEditor'

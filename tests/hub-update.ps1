@@ -102,9 +102,17 @@ try {
         Wait-Pair {$client.State.Frame.Team.Me -eq 'center'}
         Assert-Update (!$client.State.Frame.DiskMask -and !$client.State.Frame.AgentMask) 'team link starts without disk or Agent access'
         $id=[guid]::NewGuid().ToString('N')
-        Send-TeamAction $client @{Op='同步';Id=$id;Name='光学组';Hours=24;Members=@(@{Id=[guid]::NewGuid().ToString('N');Name='研究生';Role='成员';Enabled=$true})}
+        $creator=[guid]::NewGuid().ToString('N')
+        $sync=@{Op='同步';Id=$id;Name='光学组';Hours=24;OwnerId=$creator;CenterAccess=@{Member=$creator;Mask=7;Agent=31}
+            Members=@(@{Id=$creator;Name='创建者';Role='管理员';Enabled=$true},@{Id=[guid]::NewGuid().ToString('N');Name='研究生';Role='成员';Enabled=$true})}
+        Send-TeamAction $client $sync
         Wait-Pair {$client.State.Frame.Team.TeamId -eq $id}
-        Assert-Update ($client.State.Frame.Team.Members.Count -eq 2) 'roster pushed to compute host'
+        Assert-Update ($client.State.Frame.Team.Members.Count -eq 2 -and $client.State.Frame.Team.Joined.Count -eq 1 -and
+            $client.State.Frame.Team.Joined[0] -ceq $creator -and $server.Link.Allows(2,$true)) 'one of two joined, center Agent can submit'
+        $sync.CenterAccess.Agent=16
+        Send-TeamAction $client $sync
+        Wait-Pair {$client.State.Frame.Team.CenterAccess.Agent -eq 16}
+        Assert-Update (!$server.Link.Allows(2,$true) -and $server.Link.Allows(10,$false)) 'revoke Agent and keep management access'
         $pair=[guid]::NewGuid().ToString('N')
         $script:TeamPairs=@(@{Id=$pair;Name='测试控制端'},@{Id=$server.Link.Workspace;Name='中心'})
         $server.State.Next=[datetime]::MinValue

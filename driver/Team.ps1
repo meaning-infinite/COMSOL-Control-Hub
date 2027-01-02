@@ -46,7 +46,7 @@ function New-TeamProfile([string]$name,[string]$owner,[string]$centerPair='',[st
     if (!$centerPair -and $member.Name -in '团队共享','管理中心','本机负责人') {throw '此名称已用于系统目录或角色'}
     if ($centerPair) {$member.Role='负责人';$storage=Initialize-TeamRoot $storage}
     $c=[pscustomobject]@{
-        Id=$id; Name=[ComsolCli.TeamStore]::Label($name);Local=$local;Host=[Environment]::MachineName
+        Id=$id; Name=[ComsolCli.TeamStore]::Label($name);Local=$local;OwnerId=$(if (!$centerPair) {$local});Host=[Environment]::MachineName
         CenterPair=$centerPair; Revision=0;Members=@($member);Bindings=@();PairOwners=@();Roots=@();GroupPolicy=@();Quotas=@()
         Root=$storage;RootSelected=[bool]$centerPair;Expires='';Authority='';Hours=0
         Maintenance=$false;Licenses=0;MinMemoryMB=0;MinDiskMB=1024;Approval=$false
@@ -54,6 +54,18 @@ function New-TeamProfile([string]$name,[string]$owner,[string]$centerPair='',[st
     }
     Save-Team $c '创建团队配置'
     $c
+}
+function Get-TeamOwnerId($c) {
+    if ($c.OwnerId) {return $c.OwnerId}
+    if (!$c.CenterPair) {return $c.Local}
+}
+# The center owns a member on the roster, but keeps the stable "center"
+# workspace on each worker. Older profiles have the original grants.
+function Get-CenterAccess($c) {
+    $grant=$c.CenterAccess
+    $member=if ($c.CenterPair) {$grant.Member} else {$c.Local}
+    if (!$grant) { $grant=@{Mask=7;Agent=16} }
+    @{Member=$member;Mask=[int]$grant.Mask;Agent=[int]$grant.Agent}
 }
 function Get-TeamActor($c,[string]$pair) {
     if (!$c) {return}
@@ -64,7 +76,10 @@ function Get-TeamActor($c,[string]$pair) {
     if (!$pair) { $id=$c.Local }
     elseif ($pair -ceq $c.CenterPair) {
         if (!$c.Expires -or [datetimeoffset]::Parse($c.Expires) -le [datetimeoffset]::UtcNow) {return [pscustomobject]@{Id='center';Role='待同步';Name='管理中心';Mask=1;Agent=0}}
-        return [pscustomobject]@{Id='center';Role='管理员';Name='管理中心';Mask=7;Agent=16}
+        $grant=Get-CenterAccess $c
+        $person=$c.Members | Where-Object Id -CEQ $grant.Member | Select-Object -First 1
+        $name=if ($person) {$person.Name} else {'管理中心'}
+        return [pscustomobject]@{Id='center';Role='管理员';Name=$name;Mask=$grant.Mask;Agent=$grant.Agent}
     }
     else {
         if ($c.CenterPair -and (!$c.Expires -or [datetimeoffset]::Parse($c.Expires) -le [datetimeoffset]::UtcNow)) {return}
@@ -76,7 +91,7 @@ function Get-TeamActor($c,[string]$pair) {
     if (!$m) {return}
     $mask=7;$agent=0
     if ($pair) {$mask=[int]$binding.Mask -band 7;$agent=[int]$binding.Agent -band 31}
-    [pscustomobject]@{Id=$id;Name=$m.Name;Role=$m.Role;Mask=$mask;Agent=$agent}
+    [pscustomobject]@{Id=$id;Name=$m.Name;Role=$m.Role;Mask=$mask;Agent=$agent;Pair=$pair}
 }
 function Get-TeamGroups($c) {
     $groups=[ComsolCli.CpuGroups]::Topology()
@@ -147,7 +162,10 @@ function Set-TeamOrder($c,$actor,$cmd) {
         $q=@(Get-Queue)
         if ((Get-TeamRevision $q) -cne $cmd.Rev) {throw '队列已经变化，请刷新后重试'}
         $admin=$actor.Role -in '管理员','负责人'
-        if (!$admin -and !($actor.Mask -band 2)) {throw '没有作业管理权限'}
+        if ($actor.Id -ceq 'center' -and $c.CenterAccess.Member) {
+            $admin=($c.Members | Where-Object Id -CEQ $c.CenterAccess.Member).Role -eq '管理员'
+        }
+        if (!($actor.Mask -band 2)) {throw '没有作业管理权限'}
         $targets=@($q | Where-Object {$_.teamId -ceq $c.Authority -and $_.teamKey -and $_.teamKey -cin @($cmd.Keys)})
         if (!$targets.Count -or $targets.Count -ne @($cmd.Keys).Count) {throw '作业已变化'}
         foreach($j in $targets){

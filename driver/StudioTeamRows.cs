@@ -12,8 +12,8 @@ namespace ComsolCli {
             int lastEditorRow=-1;
             readonly TeamCanvas teamMetrics=new TeamCanvas();
             string[] metricValues=new string[0];
-            static readonly string[] UsageLabels={"启用成员","累计作业","累计核时","成功率"},
-                AccessLabels={"在线计算端","控制端配对","已绑定设备","待绑定设备"};
+            static readonly string[] UsageLabels={"已接入成员","累计作业","累计核时","成功率"},
+                AccessLabels={"在线计算端","已接入成员","已绑定控制端","待绑定设备"};
             static readonly string[] UsageIcons={"\uE716","\uE8FD","\uE823","\uE73E"},
                 AccessIcons={"\uE7F8","\uE71B","\uE72E","\uE8C7"};
             int GridHeight(TeamGrid grid,int available){
@@ -26,11 +26,34 @@ namespace ComsolCli {
             void SetMetrics(params string[] values){
                 if(!values.SequenceEqual(metricValues)){metricValues=values;teamMetrics.Invalidate();}
             }
+            static IEnumerable<Map> TeamPeople(Map view){
+                return view.Rows("Members").Where(m=>m.Text("Role")!="负责人");
+            }
+            static string CenterMember(Map view){
+                return Yes(view,"Center")?view.Text("Me"):view.Child("CenterAccess").Text("Member");
+            }
+            static HashSet<string> JoinedMembers(Map view){
+                var ids=new HashSet<string>(view.Rows("Access").Select(a=>a.Text("Member")));
+                ids.Add(CenterMember(view));
+                object value;
+                if(view.TryGetValue("Joined",out value)&&value is System.Collections.IEnumerable)
+                    foreach(var id in (System.Collections.IEnumerable)value)if(id is string)ids.Add((string)id);
+                ids.Remove("");
+                return ids;
+            }
+            static string JoinedCount(Map view){
+                var people=TeamPeople(view).ToArray();
+                var joined=JoinedMembers(view);
+                return people.Count(p=>Yes(p,"Enabled")&&joined.Contains(p.Text("Id")))+" / "+people.Length;
+            }
+            static bool IsOwner(Map view,Map person){
+                string owner=view.Text("OwnerId");
+                return person!=null&&person.Text("Id")!=""&&person.Text("Id")== (owner==""?CenterMember(view):owner);
+            }
             void UpdateUsage(Map view){
-                var people=view.Rows("Members").ToArray();
                 var stats=view.Rows("Stats").ToArray();
                 double ok=stats.Sum(s=>Num(s,"Done")),finished=ok+stats.Sum(s=>Num(s,"Failed"));
-                SetMetrics(people.Count(p=>Yes(p,"Enabled"))+" / "+people.Length,
+                SetMetrics(JoinedCount(view),
                     stats.Sum(s=>Num(s,"Count")).ToString("N0"),stats.Sum(s=>Num(s,"Cores")).ToString("N1"),
                     finished==0?"—":(ok/finished).ToString("0%"));
             }
@@ -59,9 +82,16 @@ namespace ComsolCli {
             string[] RowTools(TeamGrid grid,Map row){
                 if(!CanManage||row==null||Yes(row,"Draft"))return NoTools;
                 bool center=Yes(TV,"Center");
-                if(shownTab==MembersTab)return center&&Yes(row,"Enabled")&&row.Text("Role")!="负责人"?MemberTools:AccessTools;
+                if(shownTab==MembersTab){
+                    if(!center||!Yes(row,"Enabled"))return AccessTools;
+                    bool self=row.Text("Id")==CenterMember(TV);
+                    if(!IsOwner(TV,row)&&JoinedMembers(TV).Contains(row.Text("Id")))
+                        return self?new[]{"权限","转让"}:new[]{"邀请","权限","转让"};
+                    return self?AccessTools:MemberTools;
+                }
                 if(shownTab==AccessTab){
                     if(!canEditRows)return NoTools;
+                    if(Yes(row,"CenterGrant"))return center?EditTools:NoTools;
                     if(!PendingMember(row))return EditTools;
                     return center&&Yes(row,"Enabled")?InviteTools:NoTools;
                 }
@@ -90,6 +120,11 @@ namespace ComsolCli {
                 }
                 switch(op){
                 case "邀请":OfferDialog(true,row);break;
+                case "转让":
+                    var transfer=new Map{{"TeamId",TV.Text("TeamId")},{"OwnerId",TV.Text("OwnerId")},{"Id",row.Text("Id")},{"Version",teamVersion}};
+                    if(Prompt(this,"将团队所有权转让给「"+row.Text("Name")+"」？原所有者将成为管理员。管理中控、作业和文件归属保持不变。","转让团队所有权",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.OK)
+                        SendTeam("转让所有权",transfer);
+                    break;
                 case "权限":GoToAccess();break;
                 case "编辑":BeginRow(false);break;
                 case "打开":SwitchTarget(row.Text("Device"));break;
@@ -160,11 +195,22 @@ namespace ComsolCli {
             // Actual device grants and unpaired people have different keys and commands.
             // An invitation must never be sent as a binding for a fabricated device.
             void BindAccess(Map view,Action<TeamGrid,Map,string[]> add){
-                var people=view.Rows("Members").ToArray();
+                var people=TeamPeople(view).ToArray();
                 var byId=people.ToLookup(m=>m.Text("Id"));
                 var seen=new HashSet<string>();
                 var pairs=view.Rows("Access").Where(a=>a.Text("Pair")!="").OrderBy(a=>a.Text("Host")).ThenBy(a=>a.Text("Name"));
                 int total=0,bound=0;
+                string localId=CenterMember(view);
+                var local=byId[localId].FirstOrDefault();
+                if(local!=null){
+                    seen.Add(localId);
+                    var grant=new Map(view.Child("CenterAccess")??new Map());
+                    grant["CenterGrant"]=true;grant["Member"]=grant["Owner"]=localId;
+                    grant["Name"]=Yes(view,"Center")?"本机 · 管理中控":"管理中控";
+                    grant["Version"]=view.Text("Version");grant["TeamId"]=view.Text("TeamId");
+                    add(tg,grant,new[]{Yes(view,"Center")?"全部计算端":view.Text("Host"),grant.Text("Name"),
+                        local.Text("Name"),RightsText(grant,false),RightsText(grant,true)});
+                }
                 foreach(var a in pairs){
                     total++;
                     string id=a.Text("Member");
@@ -173,21 +219,25 @@ namespace ComsolCli {
                     string label=id==""?"未绑定":person==null?"成员待同步":person.Text("Name")+(Yes(person,"Enabled")?"":"（已停用）");
                     add(tg,a,new[]{a.Text("Host"),a.Text("Name"),label,RightsText(a,false),RightsText(a,true)});
                 }
-                if(Yes(view,"Admin")){
+                if(Yes(view,"Admin")&&!Yes(view,"SelfAgent")){
+                    var joined=JoinedMembers(view);
                     foreach(var m in people){
                         string id=m.Text("Id");
                         if(id==""||seen.Contains(id)||m.Text("Role")=="负责人")continue;
                         var pending=new Map(m){{"PendingMember",id}};
-                        add(tg,pending,new[]{"—",canEditRows?"暂无在线绑定":"未获取设备",m.Text("Name"),
-                            !Yes(m,"Enabled")?"已停用":canEditRows?"待核对":"只读","—"});
+                        add(tg,pending,new[]{"—",joined.Contains(id)?"计算端离线":"待接入",m.Text("Name"),
+                            !Yes(m,"Enabled")?"已停用":"—","—"});
                     }
                 }
                 int online=ui.teamData.Rows("Devices").Count(d=>Yes(d,"Online"));
-                SetMetrics(online.ToString(),canEditRows?total.ToString():"—",canEditRows?bound.ToString():"—",
+                SetMetrics(online.ToString(),JoinedCount(view),canEditRows?(bound+(local==null?0:1)).ToString():"—",
                     canEditRows?(total-bound).ToString():"—");
                 string info=!Yes(ui.teamData,"Online")?"离线快照 · 重新连接后可编辑":
-                    !canEditRows?"仅管理中控或计算端本机可调整授权":
-                    Yes(view,"Center")&&online==0?"没有在线计算端 · 请在团队概览接入或重连设备":
+                    Yes(view,"SelfAgent")?"仅可调整本控制端的 Agent 权限，实际权限受设备配对限制":
+                    !canEditRows?"仅管理中控、所有者或计算端本机可调整授权":
+                    Yes(view,"Center")&&online==0?"本机已接入 · 暂无在线计算端，可先设置本机权限":
+                    Num(view,"CenterPending")>0?"部分计算端尚未确认中控权限，请等待同步或升级计算端":
+                    local!=null?"中控权限由管理中控统一设置 · 实际权限还受设备配对限制":
                     total==0?"尚未收到控制端配对 · 请确认成员已使用邀请接入":
                     "仅统计在线计算端  ·  选择「编辑」绑定成员或调整权限";
                 teamInfo.Text=info;

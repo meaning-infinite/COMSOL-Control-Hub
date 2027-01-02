@@ -112,6 +112,25 @@ function Get-UnlimitedWorkers($c) {
     $raw=$script:TeamDb.Read("leases/$($c.Id)")
     if ($raw) {$raw.Split(',') | Where-Object {$_}}
 }
+# Retain the last confirmed membership per paired worker across disconnects.
+# This is display data only. Never use it for authorization or dispatch.
+function Get-CenterJoined($hub,$c) {
+    $c.Local
+    foreach ($e in $hub.Devices.Values) {
+        if (!$e.Link.Personal -or $e.Id -eq 'local') {continue}
+        $peer=$e.State.Frame.Team
+        $key="joined/$($c.Id)/$($e.Id)"
+        $old=$script:TeamDb.Read($key)
+        if ($e.Link.Online -and $peer.TeamId -ceq $c.Id -and $peer.Me -ceq 'center' -and $peer.CanBind) {
+            $ids=@($peer.Access.Member | Where-Object {$_ -cin $c.Members.Id} | Sort-Object -Unique)
+            $record=$ids -join ','
+            if ($old -cne $record) {$script:TeamDb.Write($key,$old,$record,'')}
+            $ids
+        } elseif ($old -and $e.Link.Paired -and !$peer.Dissolved -and (!$peer.TeamId -or $peer.TeamId -ceq $c.Id)) {
+            $old -split ','
+        }
+    }
+}
 function Set-UnlimitedWorker($c,$id,[bool]$active) {
     $key="leases/$($c.Id)"
     $raw=$script:TeamDb.Read($key)
@@ -417,6 +436,10 @@ function Step-TeamDesktop($hub,$ui) {
             $remote=$cmd.Device -ne 'local'
             if ($remote -and $cmd.Op -in '接入计算端','邀请成员','更新全部','加入团队','取消邀请','解散','设置根目录','退出团队') {throw '请切换到本机'}
             if ($c.Closing) {throw '正在解散团队，等待计算端确认'}
+            if ($cmd.Op -eq '转让所有权' -and ($remote -or !$c -or $c.CenterPair -or
+                ($cmd.Id -cne $c.Local -and !@(Get-CenterWorkers $hub $c | Where-Object {
+                    $_.State.Frame.Team.CenterAccess -and $cmd.Id -cin $_.State.Frame.Team.Access.Member
+                }).Count))) {throw '请确认接任者已在新版在线计算端完成绑定'}
             switch ($cmd.Op) {
                 {$_ -in '邀请成员','接入计算端'} {Start-TeamOffer $hub $c $cmd;break}
                 '取消邀请' {
@@ -556,7 +579,7 @@ function Step-TeamDesktop($hub,$ui) {
                     if (!$hours -and !$frame.UnlimitedLease) {$hours=24}
                     if (!$hours) {Set-UnlimitedWorker $c $entry.Id $true}
                     elseif ($frame.Bound -and $frame.Hours -gt 0) {Set-UnlimitedWorker $c $entry.Id $false}
-                    Send-TeamAction $entry @{Op='同步';Id=$c.Id;Name=$c.Name;Members=$c.Members;Hours=$hours;ShareActivity=($c.ShareActivity -ne $false)}
+                    Send-TeamAction $entry @{Op='同步';Id=$c.Id;Name=$c.Name;Members=$c.Members;OwnerId=(Get-TeamOwnerId $c);CenterAccess=(Get-CenterAccess $c);Hours=$hours;ShareActivity=($c.ShareActivity -ne $false)}
                     $entry.TeamRenew=$now.AddMinutes(5);$entry.SentRev=$c.Revision
                 } catch {$entry.TeamRenew=$now}
             }
@@ -585,9 +608,13 @@ function Step-TeamDesktop($hub,$ui) {
                     }
                 })
                 $v.CanBind=$true
+                $v.Joined=@(Get-CenterJoined $hub $c | Sort-Object -Unique)
+                $v.CenterPending=0
                 $v.Access=@(foreach($e in $hub.Devices.Values){
                     $peer=$e.State.Frame.Team
                     if (!$e.Link.Personal -or !$e.Link.Online -or $peer.TeamId -cne $c.Id -or $peer.Me -cne 'center' -or !$peer.CanBind) {continue}
+                    if ($peer.CenterAccess.Member -cne $c.Local -or $peer.CenterAccess.Mask -ne $v.CenterAccess.Mask -or
+                        $peer.CenterAccess.Agent -ne $v.CenterAccess.Agent) {$v.CenterPending++}
                     foreach($pair in $peer.Access){
                         @{Target=$e.Id;Host=$peer.Host;Version=$peer.Version;Pair=$pair.Pair;Name=$pair.Name
                           Member=$pair.Member;Owner=$pair.Owner;Mask=$pair.Mask;Agent=$pair.Agent}
@@ -628,6 +655,14 @@ function Step-TeamDesktop($hub,$ui) {
             $v.Migration=$script:MigrationPhase;$v.Note=$note
         }else{
             $v=$device.State.Frame.Team
+            if ($c -and !$c.CenterPair -and $device.Link.Online -and $device.Link.Personal -and
+                $v.Me -ceq 'center' -and $v.TeamId -ceq $c.Id -and $v.Admin -and !$v.CenterAccess) {
+                # Older workers omit the center identity. Enrich only this desktop
+                # copy so the old worker cannot appear to acknowledge a grant.
+                $v=$v | Select-Object * -ExcludeProperty CenterAccess,OwnerId
+                $v | Add-Member -NotePropertyName CenterAccess -NotePropertyValue @{Member=$c.Local;Mask=7;Agent=16}
+                $v | Add-Member -NotePropertyName OwnerId -NotePropertyValue (Get-TeamOwnerId $c)
+            }
             if (!$v -and !$device.Link.Online){$v=$device.TeamCache}
             if (!$v){$v=@{Name=''}}
         }

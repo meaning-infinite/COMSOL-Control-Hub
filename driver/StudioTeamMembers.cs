@@ -154,6 +154,7 @@ namespace ComsolCli {
                 accessFocus=SelectedTeam.Text("Id");teamTab=AccessTab;RefreshPage();
             }
             string EditorKey(Map r){
+                if(Yes(r,"CenterGrant"))return "center/"+r.Text("TeamId")+"/"+r.Text("Member");
                 if(PendingMember(r))return "person/"+r.Text("PendingMember");
                 return shownTab==AccessTab?r.Text("Target")+"/"+r.Text("Pair"):r.Text("Id");
             }
@@ -204,12 +205,17 @@ namespace ComsolCli {
                 var r=create?null:SelectedTeam;
                 bool access=shownTab==AccessTab;
                 editSource=r;editKey=create?"new":EditorKey(r);editVersion=access?r.Text("Version"):teamVersion;
-                bool locked=!access&&!create&&r.Text("Id")==TV.Text("Me");
+                bool locked=!access&&!create&&IsOwner(TV,r);
+                bool central=access&&Yes(r,"CenterGrant"),personal=access&&Yes(TV,"SelfAgent");
+                if(central&&!Yes(TV,"Center")){editKey="";editSource=null;return;}
+                editName.ReadOnly=central||personal;editChoice.Enabled=!central&&!personal;
                 editName.Text=r.Text("Name");editName.AccessibleName=access?"控制端名称":"成员姓名";
                 editChoice.Visible=unbind.Visible=access;
                 roleMember.Visible=editEnabled.Visible=!access;
-                roleMember.Enabled=editEnabled.Enabled=!locked;
+                roleMember.Enabled=!locked;
+                editEnabled.Enabled=!locked&&(create||r.Text("Id")!=TV.Text("Me"));
                 editEnabled.Checked=create||Yes(r,"Enabled");SetRole(r.Text("Role")=="管理员");
+                if(locked)roleMember.Text="所有者";
                 if(access){
                     editChoice.Items.Clear();memberValues.Clear();
                     string owner=r.Text("Owner");
@@ -219,8 +225,12 @@ namespace ComsolCli {
                     }
                     bool bound=r.Text("Member")!="";
                     editChoice.SelectedIndex=memberValues.IndexOf(bound?r.Text("Member"):accessFocus);
-                    unbind.Enabled=bound;
-                    for(int i=0;i<8;i++)SetRight(accessRights[i],((i<3?(bound?(int)Num(r,"Mask"):7):(int)Num(r,"Agent"))&rightBits[i])!=0);
+                    unbind.Enabled=bound&&!central&&!personal;unbind.Visible=!central&&!personal;
+                    for(int i=0;i<8;i++){
+                        var button=accessRights[i];
+                        button.Enabled=personal?i>=4&&(i==7||((int)Num(r,"Mask")&rightBits[i])!=0):!central||i!=0;
+                        SetRight(button,((i<3?(bound?(int)Num(r,"Mask"):7):(int)Num(r,"Agent"))&rightBits[i])!=0);
+                    }
                 }
                 teamFind.Enabled=addPerson.Enabled=!access&&!create;
                 if(!access&&!create)Application.AddMessageFilter(this);
@@ -239,21 +249,32 @@ namespace ComsolCli {
                 }
                 var name=editName.Text.Trim();
                 if(!remove&&!ValidLabel(name)){teamInfo.Text="请输入 1 至 32 个可见字符";return;}
-                if(!access&&!addingMember&&name==r.Text("Name")&&roleMember.Text==r.Text("Role")&&editEnabled.Checked==Yes(r,"Enabled")){
+                string role=roleMember.Text=="所有者"?"管理员":roleMember.Text;
+                if(!access&&!addingMember&&name==r.Text("Name")&&role==r.Text("Role")&&editEnabled.Checked==Yes(r,"Enabled")){
                     EndRow();return;
                 }
                 var args=new Map{{"Name",name},{"Version",editVersion}};
                 if(access){
-                    if(!Yes(TV,"CanBind"))return;
+                    if(!Yes(TV,"CanBind")&&!Yes(TV,"SelfAgent"))return;
                     if(!remove&&editChoice.SelectedIndex<0){teamInfo.Text="请选择绑定成员";return;}
                     if(remove&&(!unbind.Enabled||Prompt(this,"解除该设备的团队授权？已有文件将保留。","解除绑定",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK))return;
                     int mask=0,agent=0;
                     for(int i=0;i<8;i++)if(accessRights[i].Selected){if(i<3)mask|=rightBits[i];else agent|=rightBits[i];}
+                    if(Yes(TV,"SelfAgent")){
+                        if(!remove&&SendTeam("本人Agent",new Map{{"Pair",r.Text("Pair")},{"Member",r.Text("Member")},
+                            {"Version",editVersion},{"Agent",agent&(mask|8)}})){accessFocus="";EndRow();}
+                        return;
+                    }
+                    if(Yes(r,"CenterGrant")){
+                        if(!remove&&Yes(TV,"Center")&&SendTeam("中控权限",new Map{{"Id",r.Text("TeamId")},{"Member",r.Text("Member")},
+                            {"Version",editVersion},{"Mask",mask},{"Agent",agent}})){accessFocus="";EndRow();}
+                        return;
+                    }
                     args["Mask"]=mask;args["Agent"]=agent;args["Pair"]=r.Text("Pair");args["Target"]=r.Text("Target");
                     args["Member"]=remove?"":memberValues[editChoice.SelectedIndex];
                 }else{
                     if(!Yes(TV,"Center"))return;
-                    args["Id"]=r.Text("Id");args["Role"]=roleMember.Text;args["Enabled"]=editEnabled.Checked;
+                    args["Id"]=r.Text("Id");args["Role"]=role;args["Enabled"]=editEnabled.Checked;
                 }
                 if(SendTeam(access?"绑定":"成员",args)){accessFocus="";EndRow();}
             }

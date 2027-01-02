@@ -193,8 +193,7 @@ namespace ComsolCli {
                 if(grid==tg&&shownTab==MembersTab&&e.ColumnIndex==2){
                     e.PaintBackground(e.CellBounds,true);
                     var b=e.CellBounds;
-                    bool live=Yes(r,"Enabled");
-                    var tone=live?Jade:Slate;
+                    var tone=!Yes(r,"Enabled")?Slate:Convert.ToString(e.Value)=="已接入"?Jade:Warning;
                     int h=U(24),w=Math.Min(U(62),b.Width-U(8));
                     DrawSurface(e.Graphics,Color.FromArgb(24,tone),b.Left+U(6),b.Top+(b.Height-h)/2,w,h,h/2,Color.Empty);
                     TextRenderer.DrawText(e.Graphics,Convert.ToString(e.Value),metaFont,
@@ -446,7 +445,7 @@ namespace ComsolCli {
                     tg.Visible=!blank||v.Rows("Pairs").Any();
                     teamSearch.Visible=teamFind.Visible=tab>0;
                     tabsTeam.Visible=!blank;
-                    canEditRows=online&&admin&&((tab==MembersTab&&center)||(tab==AccessTab&&Yes(v,"CanBind")));
+                    canEditRows=online&&admin&&((tab==MembersTab&&center)||(tab==AccessTab&&(Yes(v,"CanBind")||Yes(v,"SelfAgent"))));
                     addPerson.Visible=canEditRows&&tab==MembersTab;
                     teamDetail.Visible=tab==ScheduleTab;
                     storageTools.Visible=tab==ResourcesTab&&!center&&local&&CanManage;
@@ -476,10 +475,10 @@ namespace ComsolCli {
                     tg.ShowCellToolTips=!canEditRows;
                     TeamColumns(tg,columns,U(100));
                     if(tab==MembersTab){
-                        int[] min={126,72,72,56,68,55,78,60};
+                        int[] min={126,86,84,56,68,55,78,60};
                         for(int i=0;i<min.Length;i++)tg.Columns[i].MinimumWidth=U(min[i]);
                         tg.Columns[0].FillWeight=195;
-                        if(CanManage)AddTools(tg,center?92:64);
+                        if(CanManage)AddTools(tg,center?138:64);
                     }
                     if(tab==ResourcesTab&&CanManage)AddTools(tg,center?68:90);
                     if(tab==AccessTab&&canEditRows)AddTools(tg,72);
@@ -502,8 +501,8 @@ namespace ComsolCli {
                 string connection=!online?"离线快照  "+v.Text("Time")+"    ":"";
                 teamSection.Text=blank?"开始协作":tab==ResourcesTab?"处理器组":"计算设备";
                 teamInfo.Text=connection+(blank?(local?"在管理电脑上创建团队，计算端通过配对接入。":"此设备尚未接入团队。"):
-                    tab==OverviewTab?"已连接 "+devices.Count(d=>Yes(d,"Online"))+" 台    ·    仅统计在线计算端    ·    双击查看作业进度":
-                    tab==MembersTab?v.Rows("Members").Count()+" 位成员    ·    "+(center?"双击编辑成员    ·    等待时间按已启动作业计算":"本机累计用量    ·    双击查看设备授权"):
+                    tab==OverviewTab?(center?"已接入成员 "+JoinedCount(v)+"    ·    ":"")+"在线计算端 "+devices.Count(d=>Yes(d,"Online"))+" 台    ·    双击查看作业进度":
+                    tab==MembersTab?TeamPeople(v).Count()+" 位成员    ·    "+(center?"双击编辑成员    ·    等待时间按已启动作业计算":"本机累计用量    ·    双击查看设备授权"):
                     tab==AccessTab?"":
                     tab==ResourcesTab?(center?"在线计算端汇总    ·    双击切换设备":"按组调整并行数，按成员设置存储配额"):
                     "运行 "+v.Text("Running")+"     排队 "+v.Text("Pending")+"     今日完成 "+v.Text("Today")+"     "+
@@ -555,10 +554,12 @@ namespace ComsolCli {
                 case MembersTab:
                     if(addingMember)add(tg,new Map{{"Draft",true}},new string[8]);
                     var usage=v.Rows("Stats").ToLookup(s=>s.Text("Id"));
-                    foreach(var r in v.Rows("Members")){
+                    var joined=JoinedMembers(v);
+                    foreach(var r in TeamPeople(v)){
                         var stats=usage[r.Text("Id")];
                         double started=stats.Sum(s=>Num(s,"Started")),done=stats.Sum(s=>Num(s,"Done")),finished=done+stats.Sum(s=>Num(s,"Failed"));
-                        add(tg,r,new[]{r.Text("Name"),r.Text("Role"),Yes(r,"Enabled")?"正常":"已停用",stats.Sum(s=>Num(s,"Count")).ToString("N0"),stats.Sum(s=>Num(s,"Hours")).ToString("N1"),
+                        string state=!Yes(r,"Enabled")?"已停用":joined.Contains(r.Text("Id"))?"已接入":"待接入";
+                        add(tg,r,new[]{r.Text("Name"),IsOwner(v,r)?"所有者":r.Text("Role"),state,stats.Sum(s=>Num(s,"Count")).ToString("N0"),stats.Sum(s=>Num(s,"Hours")).ToString("N1"),
                             stats.Sum(s=>Num(s,"Cores")).ToString("N1"),started==0?"—":(stats.Sum(s=>Num(s,"WaitMinutes"))/started).ToString("N1"),finished==0?"—":(done/finished).ToString("0%")});
                     }break;
                 case ResourcesTab:
@@ -696,8 +697,8 @@ namespace ComsolCli {
                             var modes=new[]{"指定设备","团队自动","独占组"};
                             choice("Mode","本次使用",modes,modes,ui.TeamMode);field("Cores","核数，0 为自动",ui.TeamCores.ToString());break;
                         case "创建":
-                            DialogNote(body,ref y,"创建团队后本机默认为管理中控");
-                            field("Name","团队名称","");field("Owner","管理员姓名",Environment.UserName);break;
+                            DialogNote(body,ref y,"你将成为团队所有者，本机自动接入并担任管理中控。");
+                            field("Name","团队名称","");field("Owner","所有者姓名",Environment.UserName);break;
                         case "加入团队":
                             DialogNote(body,ref y,"向管理员获取成员邀请。加入后将自动连接在线计算端。");
                             field("Code","成员邀请","");break;

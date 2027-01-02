@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.7.0" src="https://img.shields.io/badge/version-v5.7.0-70DCC5?style=flat-square"></a>
+  <a href="docs/API.md#7-变更记录"><img alt="版本 v5.8.0" src="https://img.shields.io/badge/version-v5.8.0-70DCC5?style=flat-square"></a>
   <img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/Windows-PowerShell%205.1-87B7FA?style=flat-square">
   <img alt="COMSOL 6.1–6.4" src="https://img.shields.io/badge/COMSOL-6.1%E2%80%936.4-F2BE70?style=flat-square">
 </p>
@@ -24,7 +24,7 @@
 
 ## 团队模式
 
-管理中控创建团队，点「接入计算端」生成邀请。计算端打开「本机工作站 → 团队模式 → 接入管理中控」，选空目录，粘贴邀请并接入。成员通过「加入团队」连接在线计算端。
+创建团队后，你自动成为所有者，本机作为管理中控接入。可在「权限管理」编辑本机 Agent 权限。点「接入计算端」生成邀请。计算端打开「本机工作站 → 团队模式 → 接入管理中控」，选空目录，粘贴邀请并接入。其他成员通过「加入团队」连接在线计算端。
 
 [团队模式与首次接入](docs/团队模式.md)。
 
